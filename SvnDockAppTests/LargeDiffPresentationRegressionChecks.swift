@@ -13,7 +13,10 @@ enum LargeDiffPresentationRegressionChecks {
         try unicodeExcerptPreservesValidCharacters()
         try ordinaryDiffRetainsFullPresentation()
         try inlineHighlightsAndCopyScope()
+#if !SVNDOCK_APP_SMOKE
+        // The CLT entry point stays headless; XCTest exercises native controls.
         try nativeColumnsAlignAndPreserveSelection()
+#endif
         try await modelRemainsResponsiveAndDiscardsObsoleteLoads()
         print("Large diff presentation regression checks passed")
     }
