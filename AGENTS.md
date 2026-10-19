@@ -30,10 +30,13 @@
   Then package the committed source and push the completed work without asking
   for confirmation. For multiple related changes in one task, package the final
   revision and perform one push after all relevant checks succeed.
-- Use `Scripts/build-release-app.sh` for the current Mac architecture, placing
-  the portable App in a new version- and revision-labelled directory under
-  `dist/`. Also create a ZIP archive using `ditto` so the App can be copied or
-  installed easily. Preserve existing packages and never commit build artifacts.
+- Use `Scripts/package-dist.sh` for the current Mac architecture. It builds
+  committed source through `build-release-app.sh`, creates
+  `dist/SvnDock-<version>-<revision>-<arch>/` with the App, a `ditto` ZIP,
+  `SHA256SUMS` and source metadata, and verifies the package. Use an isolated
+  clean checkout when unrelated changes are present. Preserve existing packages
+  and never commit build artifacts. Package cleanup is opt-in: use `--keep N`
+  only when the user asks to remove older packages.
 - Check the package's architecture, App and Finder extension signatures, and
   embedded source revision. Verify the ZIP can be extracted with its App
   signature intact. Package the intended committed code only; preserve unrelated
