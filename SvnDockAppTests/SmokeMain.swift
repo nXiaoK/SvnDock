@@ -42,6 +42,7 @@ struct AppRegressionSmoke {
         try await StoreRegressionChecks.failedMetadataPreservesRepositoryIdentity()
         try await StoreRegressionChecks.selectionAndTreeSnapshotsRemainStable()
         try await StoreRegressionChecks.syntheticGroupCannotExpandCommitScope()
+        try await StoreRegressionChecks.pendingPresentationReleasesWorkspaceSafely()
         try await StoreRegressionChecks.diffEncodingChangesReuseOriginalBytes()
         try await StoreRegressionChecks.backgroundRefreshPreservesReadingState()
         try await StoreRegressionChecks.externalRefreshDoesNotWaitForPresentation()

@@ -427,7 +427,9 @@ final class FinderCommandRouter {
     ) {
         guard let claim,
               finalizingFinderCommandIDs.insert(claim.command.id).inserted else { return }
-        Task { @MainActor [weak self] in
+        Task { @MainActor [weak self, weak workspace = workspace] in
+            guard let workspace else { return }
+            defer { withExtendedLifetime(workspace) {} }
             guard let self else { return }
             let retainedWorkspace = workspace
             defer { withExtendedLifetime(retainedWorkspace) {} }

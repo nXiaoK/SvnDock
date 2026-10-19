@@ -1,6 +1,9 @@
 import XCTest
 
 final class StoreRegressionTests: XCTestCase {
+    func testPendingPresentationReleasesWorkspaceSafely() async throws {
+        try await StoreRegressionChecks.pendingPresentationReleasesWorkspaceSafely()
+    }
     func testSyntheticGroupCannotExpandCommitScope() async throws {
         try await StoreRegressionChecks.syntheticGroupCannotExpandCommitScope()
     }

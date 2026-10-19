@@ -237,12 +237,11 @@ final class WorkspaceStore {
 
     func startFinderBadgeRefreshIfNeeded() {
         guard workspace.finderBadgeRequestStore != nil, finderBadgeRefreshTask == nil else { return }
-        finderBadgeRefreshTask = Task { [weak self] in
+        finderBadgeRefreshTask = Task { [weak self, weak workspace = workspace] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(3)) } catch { return }
-                guard let self else { return }
-            let retainedWorkspace = workspace
-            defer { withExtendedLifetime(retainedWorkspace) {} }
+                guard let self, let retainedWorkspace = workspace else { return }
+                defer { withExtendedLifetime(retainedWorkspace) {} }
                 await self.refreshFinderBadgesIfNeeded()
             }
         }
@@ -443,7 +442,9 @@ final class WorkspaceStore {
         ), for: workingCopy.id)
         isPresentingRemovalConfirmation = false
 
-        Task { [weak self] in
+        Task { [weak self, weak workspace = workspace] in
+            guard let workspace else { return }
+            defer { withExtendedLifetime(workspace) {} }
             await self?.executeConfirmedRemoval(workingCopy)
         }
     }
@@ -584,7 +585,7 @@ final class WorkspaceStore {
         guard !isCheckingOut else { return }
         isPresentingCheckout = false
         checkoutError = nil
-        Task { await workspace.processPendingFinderCommands() }
+        Task { [workspace] in await workspace.processPendingFinderCommands() }
     }
 
     func cancelCheckout() {
@@ -601,7 +602,11 @@ final class WorkspaceStore {
         checkoutError = nil
         isCancellingCheckout = false
         workspace.operations.setManualState(.init(kind: .checkingOut, detail: request.destinationURL.lastPathComponent), for: nil)
-        checkoutTask = Task { [weak self] in await self?.executeCheckout(request) }
+        checkoutTask = Task { [weak self, weak workspace = workspace] in
+            guard let workspace else { return }
+            defer { withExtendedLifetime(workspace) {} }
+            await self?.executeCheckout(request)
+        }
     }
 
     func executeCheckout(_ request: SvnDockCheckoutRequest) async {

@@ -153,12 +153,12 @@ final class StatusListStore {
         ignoredLoadGeneration = generation
         isLoadingIgnoredEntries = true
         ignoredEntriesError = nil
-        ignoredLoadTask = Task { [weak self, service = workspace.service] in
+        ignoredLoadTask = Task { [weak self, weak workspace = workspace, service = workspace.service] in
             do {
                 let entries = try await service.ignoredEntries(for: workingCopy)
                 try Task.checkCancellation()
-                guard let self, self.ignoredLoadGeneration == generation,
-                      self.workspace.selectedWorkingCopyID == workingCopy.id else { return }
+                guard let self, let workspace, self.ignoredLoadGeneration == generation,
+                      workspace.selectedWorkingCopyID == workingCopy.id else { return }
                 self.ignoredEntries = entries.filter {
                     $0.workingCopyID == workingCopy.id && $0.status == .ignored
                 }.sorted { $0.relativePath.localizedStandardCompare($1.relativePath) == .orderedAscending }
@@ -172,8 +172,8 @@ final class StatusListStore {
                     self.rebuildStatusPresentation(resetLimit: true, debounce: false)
                 }
             } catch {
-                guard let self, self.ignoredLoadGeneration == generation,
-                      self.workspace.selectedWorkingCopyID == workingCopy.id else { return }
+                guard let self, let workspace, self.ignoredLoadGeneration == generation,
+                      workspace.selectedWorkingCopyID == workingCopy.id else { return }
                 self.isLoadingIgnoredEntries = false
                 self.ignoredLoadTask = nil
                 if !(error is CancellationError) {
@@ -306,7 +306,9 @@ final class StatusListStore {
         loadingDirectoryIDs.insert(entry.id)
         directoryVisibleLimits[entry.id] = SvnDockStore.initialDirectoryChildLimit
 
-        let task = Task { [weak self] in
+        let task = Task { [weak self, weak workspace = workspace] in
+            guard let workspace else { return }
+            defer { withExtendedLifetime(workspace) {} }
             guard let self else { return }
             let retainedWorkspace = workspace
             defer { withExtendedLifetime(retainedWorkspace) {} }
@@ -539,7 +541,7 @@ final class StatusListStore {
         }
 
         isFilteringStatusEntries = true
-        statusPresentationTask = Task.detached(priority: .userInitiated) { [weak self] in
+        statusPresentationTask = Task.detached(priority: .userInitiated) { [weak workspace = workspace] in
             do {
                 if debounce {
                     try await Task.sleep(for: .milliseconds(200))
@@ -560,7 +562,7 @@ final class StatusListStore {
                     }
                 }
                 try Task.checkCancellation()
-                await self?.applyFilteredStatusEntries(
+                await workspace?.applyFilteredStatusEntries(
                     matchingEntries,
                     generation: generation
                 )

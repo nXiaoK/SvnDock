@@ -410,7 +410,9 @@ final class InspectorStore {
         isLoadingMoreHistory = request.beforeRevision != nil
         if request == .refresh { historyIsStale = historyHasLoaded }
 
-        let task = Task { [weak self] in
+        let task = Task { [weak self, weak workspace = workspace] in
+            guard let workspace else { return }
+            defer { withExtendedLifetime(workspace) {} }
             guard let self else { return }
             await self.performHistoryLoad(target: target, request: request, generation: generation)
         }

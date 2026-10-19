@@ -84,6 +84,25 @@ enum StoreRegressionChecks {
     }
 
     @MainActor
+    static func pendingPresentationReleasesWorkspaceSafely() async throws {
+        let copy = SvnDockWorkingCopy(name: "released-fixture", rootURL: URL(fileURLWithPath: "/tmp/released-store-fixture"))
+        let entries = (0..<2_000).map {
+            SvnDockStatusEntry(workingCopyID: copy.id, relativePath: "file-\($0).txt", nodeKind: .file,
+                               status: .modified)
+        }
+        var store: SvnDockStore? = SvnDockStore(service: MockSvnDockService(
+            workingCopies: [copy], entriesByWorkingCopyID: [copy.id: entries]))
+        _ = await store?.load()
+        store?.searchQuery = "file-1"
+        let pending = store?.statusPresentationTask
+        weak var releasedStore = store
+        defer { releasedStore = nil }
+        store = nil
+        await pending?.value
+        try check(releasedStore == nil, "cancelled list work cannot retain or callback a released workspace")
+    }
+
+    @MainActor
     static func syntheticGroupCannotExpandCommitScope() async throws {
         let store = SvnDockStore(service: ControlledStoreService())
         await store.load()
