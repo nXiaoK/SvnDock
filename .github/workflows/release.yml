@@ -2,12 +2,14 @@ name: Build and release DMGs
 
 on:
   push:
+    tags:
+      - 'v[0-9]*'
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# Every push keeps its own build; a newer push must not cancel an older release.
+# Each requested release keeps its build; newer tags do not cancel earlier ones.
 concurrency:
   group: release-${{ github.run_id }}
   cancel-in-progress: false
@@ -36,7 +38,14 @@ jobs:
       - name: Check out the exact pushed commit
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Validate version tags
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          source Scripts/lib/common.sh
+          test "$GITHUB_REF_NAME" = "v$(svndock_project_setting MARKETING_VERSION)"
 
       - name: Verify native architecture and toolchain
         run: |
@@ -52,6 +61,7 @@ jobs:
           fi
           svn --version --quiet
           svnadmin --version --quiet
+          case "$(svn --version --quiet)" in 1.14.*) ;; *) exit 1 ;; esac
 
       - name: Run unit and SVN integration tests
         run: swift test --disable-sandbox
@@ -59,14 +69,8 @@ jobs:
       - name: Verify portable shared-directory boundaries
         run: ./Scripts/test-portable-shared-directory.sh
 
-      - name: Run core smoke checks
-        env:
-          SVNDOCK_TARGETS_INTEGRATION: "1"
-        run: |
-          swift run --disable-sandbox -c release \
-            -Xswiftc -swift-version -Xswiftc 6 \
-            -Xswiftc -strict-concurrency=complete -Xswiftc -warnings-as-errors \
-            SvnDockCoreSmoke
+      - name: Run core smoke and disposable SVN integration checks
+        run: python3 Scripts/test-core-integration.py
 
       - name: Build a portable App and Finder extension
         run: ./Scripts/build-release-app.sh "$ASSET_ARCH" "$RUNNER_TEMP/portable-app"

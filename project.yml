@@ -53,10 +53,6 @@ targets:
           - Info.plist
           - FinderExtension.entitlements
           - FinderExtension.entitlements.example
-    info:
-      path: FinderExtension/Info.plist
-    entitlements:
-      path: FinderExtension/FinderExtension.entitlements
     dependencies:
       - sdk: AppKit.framework
       - sdk: FinderSync.framework
@@ -64,7 +60,9 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: "$(SVNDOCK_BUNDLE_ID_PREFIX).app.finder"
         PRODUCT_NAME: SvnDock Finder
-        PRODUCT_MODULE_NAME: SvnDockFinderExtension
+        PRODUCT_MODULE_NAME: SvnDockFinderSyncExtension
+        INFOPLIST_FILE: FinderExtension/Info.plist
+        CODE_SIGN_ENTITLEMENTS: FinderExtension/FinderExtension.entitlements
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
 
@@ -80,10 +78,6 @@ targets:
           - Resources/SvnDock.iconset
           - Resources/SvnDockIcon.png
           - Resources/SvnDockIcon.svg
-    info:
-      path: SvnDockApp/Resources/Info.plist
-    entitlements:
-      path: SvnDockApp/Resources/SvnDock.entitlements
     dependencies:
       - target: SvnDockCore
         embed: true
@@ -95,6 +89,9 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: "$(SVNDOCK_BUNDLE_ID_PREFIX).app"
         PRODUCT_NAME: SvnDock
+        PRODUCT_MODULE_NAME: SvnDockApp
+        INFOPLIST_FILE: SvnDockApp/Resources/Info.plist
+        CODE_SIGN_ENTITLEMENTS: SvnDockApp/Resources/SvnDock.entitlements
         COMBINE_HIDPI_IMAGES: YES
 
   SvnDockAgent:
@@ -128,12 +125,79 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: "$(SVNDOCK_BUNDLE_ID_PREFIX).core-tests"
         GENERATE_INFOPLIST_FILE: YES
 
+  SvnDockAppTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: SvnDockAppTests
+        excludes:
+          - SmokeMain.swift
+    dependencies:
+      - target: SvnDock
+      - target: SvnDockCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(SVNDOCK_BUNDLE_ID_PREFIX).app-tests"
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/SvnDock.app/Contents/MacOS/SvnDock"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+
+  SvnDockFinderTestSupport:
+    type: framework
+    platform: macOS
+    sources:
+      - path: FinderExtension
+        excludes:
+          - README.md
+          - Info.plist
+          - FinderExtension.entitlements
+          - FinderExtension.entitlements.example
+          - FinderSync.swift
+    dependencies:
+      - sdk: AppKit.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(SVNDOCK_BUNDLE_ID_PREFIX).finder-test-support"
+        PRODUCT_NAME: SvnDockFinderExtension
+        PRODUCT_MODULE_NAME: SvnDockFinderExtension
+        INFOPLIST_FILE: ""
+        GENERATE_INFOPLIST_FILE: YES
+        SKIP_INSTALL: YES
+
+  SvnDockFinderExtensionTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: FinderExtensionTests
+    dependencies:
+      - target: SvnDockFinderTestSupport
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(SVNDOCK_BUNDLE_ID_PREFIX).finder-tests"
+        GENERATE_INFOPLIST_FILE: YES
+
+  SvnDockUITests:
+    type: bundle.ui-testing
+    platform: macOS
+    sources:
+      - path: SvnDockUITests
+    dependencies:
+      - target: SvnDock
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(SVNDOCK_BUNDLE_ID_PREFIX).ui-tests"
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: SvnDock
+
 schemes:
   SvnDock:
     build:
       targets:
         SvnDock: all
         SvnDockCoreTests: [test]
+        SvnDockAppTests: [test]
+        SvnDockFinderExtensionTests: [test]
+        SvnDockUITests: [test]
     run:
       config: Debug
     test:
@@ -141,5 +205,8 @@ schemes:
       gatherCoverageData: true
       targets:
         - SvnDockCoreTests
+        - SvnDockAppTests
+        - SvnDockFinderExtensionTests
+        - SvnDockUITests
     archive:
       config: Release

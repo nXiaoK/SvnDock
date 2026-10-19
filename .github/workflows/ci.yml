@@ -18,14 +18,29 @@ jobs:
   build-test-package:
     name: Build, test and package
     runs-on: macos-15
-    timeout-minutes: 20
+    timeout-minutes: 35
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
 
     steps:
       - name: Check out source
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Cache Swift build products
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4
+        with:
+          path: .build
+          key: swift-${{ runner.os }}-${{ runner.arch }}-xcode16.4-${{ hashFiles('Package.swift', '**/*.swift') }}
+          restore-keys: swift-${{ runner.os }}-${{ runner.arch }}-xcode16.4-
 
       - name: Show toolchain
-        run: swift --version
+        run: |
+          xcodebuild -version
+          swift --version
+          xcrun --sdk macosx --show-sdk-version
 
       - name: Ensure real SVN integration tests can run
         run: |
@@ -34,6 +49,12 @@ jobs:
           fi
           svn --version --quiet
           svnadmin --version --quiet
+          case "$(svn --version --quiet)" in 1.14.*) ;; *) exit 1 ;; esac
+
+      - name: Check regression registrations
+        run: |
+          python3 Scripts/check-test-registration.py
+          python3 Scripts/test-package-dist.py
 
       - name: Run unit tests
         run: swift test --disable-sandbox
@@ -45,15 +66,24 @@ jobs:
             -Xswiftc -strict-concurrency=complete \
             -Xswiftc -warnings-as-errors
 
-      - name: Run core smoke checks
-        env:
-          SVNDOCK_TARGETS_INTEGRATION: "1"
+      - name: Run core smoke and disposable SVN integration checks
+        run: python3 Scripts/test-core-integration.py
+
+      - name: Run Command Line Tools regression entry points
         run: |
-          swift run --disable-sandbox -c release \
-            -Xswiftc -swift-version -Xswiftc 6 \
-            -Xswiftc -strict-concurrency=complete \
-            -Xswiftc -warnings-as-errors \
-            SvnDockCoreSmoke
+          ./Scripts/test-app-regressions.sh
+          ./Scripts/test-finder-regressions.sh
+          ./Scripts/test-portable-shared-directory.sh
+
+      - name: Generate and compile Xcode test targets
+        run: |
+          brew install xcodegen
+          xcodegen --version
+          xcodegen generate
+          xcodebuild build-for-testing -project SvnDock.xcodeproj -scheme SvnDock \
+            -configuration Debug -destination 'platform=macOS' \
+            CURRENT_PROJECT_VERSION="$(git rev-list --count HEAD)" CODE_SIGNING_ALLOWED=NO \
+            SWIFT_TREAT_WARNINGS_AS_ERRORS=YES
 
       - name: Validate property lists
         run: |
@@ -63,3 +93,6 @@ jobs:
 
       - name: Validate local app packaging
         run: ./Scripts/build-local-signed-app.sh "$RUNNER_TEMP/dist"
+
+      - name: Validate portable distribution package
+        run: ./Scripts/package-dist.sh --output-root "$RUNNER_TEMP/portable-dist"
