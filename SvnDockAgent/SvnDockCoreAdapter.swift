@@ -110,7 +110,7 @@ public struct SvnDockCoreCommandExecutor: FinderCommandExecuting, Sendable {
         for command: ValidatedFinderCommand
     ) throws -> SVNOperationKind {
         let rootPath = command.workingCopyURL.standardizedFileURL.path
-        let selectedPaths = command.selectedURLs.map { $0.standardizedFileURL.path }
+        let selectedPaths = command.request.paths
 
         switch command.kind {
         case .update:

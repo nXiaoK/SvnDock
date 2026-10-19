@@ -188,7 +188,7 @@ actor CoreSvnDockService: SvnDockServicing {
         }
 
         let switchedPaths = Set(listing.entries.filter(\.isSwitched).map {
-            relativePath(for: $0.fileURL(relativeTo: coreCopy), root: coreCopy.localPath)
+            relativePath(forSVNPath: $0.path, in: coreCopy)
         })
         let uiEntries = listing.entries.compactMap { entry -> SvnDockStatusEntry? in
             guard var value = makeUIStatusEntry(
@@ -382,7 +382,7 @@ actor CoreSvnDockService: SvnDockServicing {
             let propertiesChanged = property != .normal && property != .none
             guard contentChanged || propertiesChanged else { return nil }
             return SvnDockRemoteStatusEntry(
-                relativePath: relativePath(for: entry.fileURL(relativeTo: coreCopy), root: coreCopy.localPath),
+                relativePath: relativePath(forSVNPath: entry.path, in: coreCopy),
                 status: mapStatus(status), propertiesChanged: propertiesChanged
             )
         }
@@ -1514,7 +1514,7 @@ actor CoreSvnDockService: SvnDockServicing {
 
         return SvnDockStatusEntry(
             workingCopyID: workingCopy.id,
-            relativePath: relativePath(for: fileURL, root: workingCopy.localPath),
+            relativePath: relativePath(forSVNPath: entry.path, in: workingCopy),
             nodeKind: nodeKind(
                 missingInfo?.kind ?? entry.kind,
                 resourceValues: values,
@@ -1554,10 +1554,8 @@ actor CoreSvnDockService: SvnDockServicing {
             let statusEntry = statusByPath.removeValue(forKey: child.fileURL.path)
             result.append(SvnDockStatusEntry(
                 workingCopyID: workingCopy.id,
-                relativePath: relativePath(
-                    for: child.fileURL,
-                    root: workingCopy.localPath
-                ),
+                relativePath: statusEntry.map { relativePath(forSVNPath: $0.path, in: workingCopy) }
+                    ?? relativePath(for: child.fileURL, root: workingCopy.localPath),
                 nodeKind: child.isDirectory && !child.isSymbolicLink
                     ? .directory
                     : .file,
@@ -1576,14 +1574,10 @@ actor CoreSvnDockService: SvnDockServicing {
         // Preserve scheduled deletions and missing nodes even though they no
         // longer have a corresponding item in the directory enumeration.
         for (path, statusEntry) in statusByPath {
-            let fileURL = URL(fileURLWithPath: path).standardizedFileURL
             let missingInfo = listing.missingInfoByPath[path]
             result.append(SvnDockStatusEntry(
                 workingCopyID: workingCopy.id,
-                relativePath: relativePath(
-                    for: fileURL,
-                    root: workingCopy.localPath
-                ),
+                relativePath: relativePath(forSVNPath: statusEntry.path, in: workingCopy),
                 nodeKind: nodeKind(missingInfo?.kind ?? statusEntry.kind, resourceValues: nil),
                 status: directoryStatusKind(statusEntry),
                 repositoryStatus: statusEntry.repositoryStatus.map(mapStatus),
@@ -1974,6 +1968,13 @@ actor CoreSvnDockService: SvnDockServicing {
         return workingCopy.localPath
             .appendingPathComponent(path)
             .standardizedFileURL
+    }
+
+    private func relativePath(forSVNPath path: String, in copy: SvnDockCore.WorkingCopy) -> String {
+        // XML path text is execution identity. File URLs are only for metadata;
+        // constructing one can decompose an existing NFC filename on macOS.
+        guard path.hasPrefix("/") else { return path }
+        return (try? SVNLocalPathResolver(rootURL: copy.localPath).relativePath(path)) ?? path
     }
 
     private func relativePath(for fileURL: URL, root: URL) -> String {

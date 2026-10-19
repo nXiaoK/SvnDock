@@ -1,5 +1,4 @@
 import Foundation
-import Darwin
 
 public enum SVNCommandBuilderError: Error, LocalizedError, Equatable, Sendable {
     case executableIsNotAbsoluteFileURL
@@ -550,46 +549,9 @@ public struct SVNCommandBuilder: Sendable {
             return emptyMeansRoot ? ["."] : []
         }
 
-        let rootComponents = root.pathComponents
-        // Foundation sometimes simplifies /private/tmp to /tmp only when the
-        // complete path exists. Retain the same root's physical spelling too,
-        // so deleting a selected file cannot suddenly make it appear outside
-        // the working copy. Resolve the root once, never every selected file.
-        let physicalRootComponents: [String]? = root.path.withCString { path in
-            guard let resolved = realpath(path, nil) else { return nil }
-            defer { free(resolved) }
-            return ["/"] + String(cString: resolved).split(separator: "/").map(String.init)
-        }
+        let resolver = try SVNLocalPathResolver(rootURL: root)
         return try paths.map { path in
-            try validate(argument: path)
-            guard !path.isEmpty else {
-                throw SVNCommandBuilderError.invalidArgument("path cannot be empty")
-            }
-
-            // URL.pathComponents may use the filesystem's decomposed Unicode
-            // spelling. Normalize only separators and dot components here so
-            // SVN receives the caller's original bytes for every filename.
-            var candidateComponents = path.hasPrefix("/") ? ["/"] : rootComponents
-            for component in path.split(separator: "/").map(String.init) {
-                switch component {
-                case ".": continue
-                case "..":
-                    if candidateComponents.count > 1 { candidateComponents.removeLast() }
-                default: candidateComponents.append(component)
-                }
-            }
-            let rootComponentCount: Int
-            if candidateComponents.starts(with: rootComponents) {
-                rootComponentCount = rootComponents.count
-            } else if let physicalRootComponents, candidateComponents.starts(with: physicalRootComponents) {
-                rootComponentCount = physicalRootComponents.count
-            } else {
-                throw SVNCommandBuilderError.pathOutsideWorkingCopy(path)
-            }
-
-            let relativeComponents = candidateComponents.dropFirst(rootComponentCount)
-            let relativePath = relativeComponents.isEmpty ? "." : relativeComponents.joined(separator: "/")
-            // A trailing empty peg keeps a literal @ in the filename.
+            let relativePath = try resolver.relativePath(path)
             return escapePegRevision && relativePath.contains("@") ? relativePath + "@" : relativePath
         }
     }
