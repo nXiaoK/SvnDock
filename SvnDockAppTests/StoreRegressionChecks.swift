@@ -6,6 +6,33 @@ import SvnDockCore
 
 enum StoreRegressionChecks {
     @MainActor
+    static func externalRefreshDoesNotWaitForPresentation() async throws {
+        let service = ControlledStoreService()
+        let store = SvnDockStore(service: service)
+        await store.load()
+        let copy = try unwrap(store.selectedWorkingCopy)
+        let entry = try unwrap(store.entries.first { $0.nodeKind == .file })
+        await service.useLegacyDiff(Data("--- file\n+++ file\n@@ -1 +1 @@\n+merged\n".utf8))
+        store.selectedEntryIDs = [entry.id]
+        store.requestCommit()
+        defer { store.cancelCommit() }
+        var completed = false
+        let refresh = Task { await store.refreshAfterExternalMutation(in: copy); completed = true }
+        try await RegressionWait.until(timeout: .seconds(5), interval: .milliseconds(1),
+                                       timeoutError: RegressionFailure(message: "external refresh waited on its own presentation")) {
+            completed
+        }
+        await refresh.value
+        try check(store.isPresentingCommit && store.hasLoadedStatus && store.selectedEntryIDs == [entry.id]
+                    && store.diffText.contains("merged"),
+                  "external verification refreshes status and diff behind a retained presentation")
+        await service.failNextStatus()
+        await store.refreshAfterExternalMutation(in: copy)
+        try check(!store.hasLoadedStatus && store.backgroundRefreshWarning != nil && store.presentedError == nil,
+                  "post-apply read failure remains an unknown-status warning rather than an apply failure")
+    }
+
+    @MainActor
     static func backgroundRefreshPreservesReadingState() async throws {
         let service = ControlledStoreService()
         let store = SvnDockStore(service: service)

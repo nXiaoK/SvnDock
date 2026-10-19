@@ -1,6 +1,9 @@
 import XCTest
 
 final class StoreRegressionTests: XCTestCase {
+    func testExternalRefreshDoesNotWaitForPresentation() async throws {
+        try await StoreRegressionChecks.externalRefreshDoesNotWaitForPresentation()
+    }
     func testBackgroundRefreshPreservesReadingState() async throws {
         try await StoreRegressionChecks.backgroundRefreshPreservesReadingState()
     }

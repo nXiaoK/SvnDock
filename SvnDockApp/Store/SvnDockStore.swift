@@ -1512,7 +1512,9 @@ final class SvnDockStore {
             do { return .success(try await service.status(for: workingCopy)) }
             catch { return .failure(error) }
         }.value
-        guard workingCopies.contains(where: { $0.id == workingCopy.id && $0.rootURL == workingCopy.rootURL }) else { return nil }
+        guard workingCopies.contains(where: { $0.id == workingCopy.id && $0.rootURL == workingCopy.rootURL }) else {
+            return "该工作副本已停止管理，无法核验\(operationTitle)后的状态。"
+        }
         switch result {
         case let .success(snapshot):
             if selectedWorkingCopyID == workingCopy.id {
@@ -1529,6 +1531,20 @@ final class SvnDockStore {
             let message = "无法确认\(operationTitle)后的状态，旧变更列表已失效。请刷新成功后再选择项目执行操作。\n\(error.localizedDescription)"
             if selectedWorkingCopyID == workingCopy.id { statusRecoveryMessage = message }
             return message
+        }
+    }
+
+    func refreshAfterExternalMutation(in copy: SvnDockWorkingCopy) async {
+        let token = operations.begin(.resolving, detail: "正在核验外部合并结果…", for: [copy.id])
+        defer { operations.finish(token) }
+        let selection = selectedWorkingCopyID == copy.id ? selectedEntryIDs : []
+        let warning = await refreshAfterMutation(in: copy, operationTitle: "应用外部合并结果")
+        guard selectedWorkingCopyID == copy.id else { return }
+        backgroundRefreshWarning = warning
+        guard warning == nil else { return }
+        selectedEntryIDs = Set(selection.filter { statusSnapshot.containsEntry(withID: $0) })
+        if inspectorTab == .diff, selectedEntryIDs.count == 1 {
+            _ = await inspector.loadDiffForSelection(allowDuringFinderRouting: true, preservingContent: true)
         }
     }
 
