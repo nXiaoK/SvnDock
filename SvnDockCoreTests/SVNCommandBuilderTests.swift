@@ -228,6 +228,8 @@ final class SVNCommandBuilderTests: XCTestCase {
         XCTAssertFalse(invocation.arguments.contains(message))
         XCTAssertEqual(invocation.standardInput, Data(message.utf8))
         XCTAssertTrue(invocation.arguments.contains("/dev/stdin"))
+        XCTAssertTrue(invocation.arguments.contains("--encoding"))
+        XCTAssertTrue(invocation.arguments.contains("UTF-8"))
     }
 
     func testLargeCommitUsesOneTargetsFile() throws {
@@ -435,7 +437,7 @@ final class SVNCommandBuilderTests: XCTestCase {
         XCTAssertEqual(
             set.arguments,
             [
-                "propset", "svn:ignore", "--file", "/dev/stdin",
+                "propset", "svn:ignore", "--file", "/dev/stdin", "--encoding", "UTF-8",
                 "--non-interactive", "--", "."
             ]
         )

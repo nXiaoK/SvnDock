@@ -27,8 +27,19 @@ enum SVNReviewRegressionSmoke {
         _ = try await checked(ProcessInvocation(executableURL: executable,
             arguments: ["checkout", repository.absoluteString, copy.localPath.path],
             environment: ["LC_ALL": "en_US.UTF-8"]))
+        let configuration = directory.appendingPathComponent("configuration")
+        try FileManager.default.createDirectory(at: configuration, withIntermediateDirectories: false)
+        try Data("[miscellany]\nlog-encoding = GBK\n".utf8)
+            .write(to: configuration.appendingPathComponent("config"))
         func run(_ operation: SVNOperationKind) async throws -> ProcessResult {
-            try await checked(builder.makeInvocation(for: operation, in: copy))
+            let template = try builder.makeInvocation(for: operation, in: copy)
+            return try await checked(ProcessInvocation(
+                executableURL: template.executableURL,
+                arguments: Array(template.arguments.prefix(1)) + ["--config-dir", configuration.path] + template.arguments.dropFirst(),
+                currentDirectoryURL: template.currentDirectoryURL, environment: template.environment,
+                standardInput: template.standardInput,
+                argumentFiles: template.argumentFiles.map { .init(argumentIndex: $0.argumentIndex + 2, contents: $0.contents) },
+                outputByteLimit: template.outputByteLimit))
         }
         let names = ["caf\u{e9}.txt", "\u{d55c}\u{ae00}.txt", "\u{30ac}.txt"]
         func write(_ text: String, named name: String) throws {
@@ -40,7 +51,19 @@ enum SVNReviewRegressionSmoke {
         }
         for name in names { try write("before\n", named: name) }
         _ = try await run(.add(paths: names, parents: false, force: false, depth: nil))
-        _ = try await run(.commit(paths: names, message: "Unicode filenames", keepLocks: false))
+        let message = "中文提交：Unicode filenames"
+        _ = try await run(.commit(paths: names, message: message, keepLocks: false))
+        let log = try await run(.log(paths: [], limit: 1))
+        guard try SVNXMLParser.parseLog(log.standardOutput).first?.message == message else {
+            throw Failure(description: "UTF-8 commit messages must override a GBK log-encoding preference")
+        }
+        let patterns = ["中文缓存", "*.临时"]
+        _ = try await run(.setIgnore(path: ".", patterns: patterns))
+        let properties = try await run(.properties(paths: ["."]))
+        guard try SVNXMLParser.parseProperties(properties.standardOutput).first?.value(forProperty: "svn:ignore")
+                == patterns.joined(separator: "\n") + "\n" else {
+            throw Failure(description: "UTF-8 ignore properties must retain non-ASCII patterns")
+        }
         for name in names {
             try write("after\n", named: name)
             let diff = try await run(.diff(paths: [name]))
@@ -51,7 +74,7 @@ enum SVNReviewRegressionSmoke {
             let text = try String(contentsOf: copy.localPath.appendingPathComponent(name), encoding: .utf8)
             guard text == "before\n" else { throw Failure(description: "Unicode path must revert: \(name)") }
         }
-        print("SVN review regressions passed: NFC filenames add, commit, diff and revert")
+        print("SVN review regressions passed: NFC filenames and explicit UTF-8 messages/properties under GBK configuration")
     }
 }
 #endif

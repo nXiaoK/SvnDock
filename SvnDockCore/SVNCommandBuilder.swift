@@ -175,7 +175,7 @@ public struct SVNCommandBuilder: Sendable {
             try validate(argument: normalizedMessage)
             // Keep commit text out of argv/process listings. Subversion reads
             // the log message from the process pipe exposed as `/dev/stdin`.
-            arguments = ["commit", "--file", "/dev/stdin"]
+            arguments = ["commit", "--file", "/dev/stdin", "--encoding", "UTF-8"]
             if let depth {
                 arguments.append(contentsOf: ["--depth", depth.rawValue])
             }
@@ -424,7 +424,7 @@ public struct SVNCommandBuilder: Sendable {
                     throw SVNCommandBuilderError.invalidIgnorePattern(pattern)
                 }
             }
-            arguments = ["propset", "svn:ignore", "--file", "/dev/stdin"]
+            arguments = ["propset", "svn:ignore", "--file", "/dev/stdin", "--encoding", "UTF-8"]
             standardInput = Data((patterns.joined(separator: "\n") + "\n").utf8)
             appendCommonOptions(to: &arguments)
             arguments.append("--")
