@@ -1,6 +1,12 @@
 import XCTest
 
 final class StoreRegressionTests: XCTestCase {
+    func testBackgroundRefreshPreservesReadingState() async throws {
+        try await StoreRegressionChecks.backgroundRefreshPreservesReadingState()
+    }
+    func testDiffEncodingChangesReuseOriginalBytes() async throws {
+        try await StoreRegressionChecks.diffEncodingChangesReuseOriginalBytes()
+    }
     func testSelectionAndTreeSnapshotsRemainStable() async throws {
         try await StoreRegressionChecks.selectionAndTreeSnapshotsRemainStable()
     }

@@ -6,6 +6,53 @@ import SvnDockCore
 
 enum StoreRegressionChecks {
     @MainActor
+    static func backgroundRefreshPreservesReadingState() async throws {
+        let service = ControlledStoreService()
+        let store = SvnDockStore(service: service)
+        await store.load()
+        let entry = try unwrap(store.entries.first { $0.nodeKind == .file })
+        await service.useLegacyDiff(Data("--- file\n+++ file\n@@ -1 +1 @@\n+text\n".utf8))
+        store.selectedEntryIDs = [entry.id]
+        _ = await store.loadDiffForSelection()
+        let text = store.diffText
+        await store.refreshSelectedWorkingCopyInBackground()
+        let diffRequests = await service.diffRequestCount
+        try check(store.selectedEntryIDs == [entry.id] && store.diffText == text
+                    && diffRequests == 1,
+                  "unchanged background scans retain selection and the loaded diff")
+        await service.failNextStatus()
+        await store.refreshSelectedWorkingCopyInBackground()
+        try check(store.hasLoadedStatus && store.selectedEntryIDs == [entry.id] && store.diffText == text
+                    && store.backgroundRefreshWarning != nil && store.presentedError == nil,
+                  "background scan errors warn without replacing the trusted reading state")
+    }
+
+    @MainActor
+    static func diffEncodingChangesReuseOriginalBytes() async throws {
+        let service = ControlledStoreService()
+        let store = SvnDockStore(service: service)
+        await store.load()
+        let entry = try unwrap(store.entries.first { $0.nodeKind == .file })
+        let bytes = Data("--- file\n+++ file\n@@ -1 +1 @@\n+".utf8) + Data([0xc4, 0xe3, 0xba, 0xc3])
+        await service.useLegacyDiff(bytes)
+        store.selectedEntryIDs = [entry.id]
+        try check(await store.loadDiffForSelection(), "legacy diff loads through the decoded service boundary")
+        try check(store.diffEncoding == .gb18030 && store.diffText.hasSuffix("你好"),
+                  "the inspector exposes the detected encoding without replacement characters")
+        do {
+            try store.setDiffEncoding(.utf8)
+            throw RegressionFailure(message: "invalid UTF-8 must fail explicitly")
+        } catch is SVNTextDecodingError {}
+        try store.setDiffEncoding(.gb18030)
+        try store.setDiffEncoding(nil)
+        try check(await service.diffRequestCount == 1 && store.diffText.hasSuffix("你好"),
+                  "encoding choices decode the cached bytes without another SVN process")
+        store.selectedEntryIDs = []
+        try check(store.diffEncoding == nil && store.diffText.isEmpty,
+                  "selection changes release the original bytes and their encoding")
+    }
+
+    @MainActor
     static func selectionAndTreeSnapshotsRemainStable() async throws {
         let copy = SvnDockWorkingCopy(name: "large-fixture", rootURL: URL(fileURLWithPath: "/tmp/large-store-fixture"))
         let entries = (0..<10_000).map {
@@ -195,10 +242,20 @@ private actor ControlledStoreService: SvnDockServicing {
     var directoryContinuations: [Int: CheckedContinuation<[SvnDockStatusEntry], Error>] = [:]
     private var nextStatusFailure: Bool?
     private var nextMetadataFailure = false
+    private var legacyDiffData: Data?
     private var fileStatus: SvnDockStatusKind = .modified
     private(set) var updateCount = 0
     func failNextStatus(cancelled: Bool = false) { nextStatusFailure = cancelled }
     func failNextMetadata() { nextMetadataFailure = true }
+    func useLegacyDiff(_ data: Data) { legacyDiffData = data }
+    func decodedDiff(relativePath: String, in workingCopy: SvnDockWorkingCopy,
+                     encoding: SVNTextEncoding?) async throws -> SVNDecodedText {
+        if let legacyDiffData {
+            diffRequestCount += 1
+            return try SVNTextDecoder.decode(legacyDiffData, encoding: encoding)
+        }
+        return SVNDecodedText(text: try await diff(relativePath: relativePath, in: workingCopy))
+    }
     func refreshWorkingCopyMetadata(for workingCopy: SvnDockWorkingCopy) async throws -> SvnDockWorkingCopy {
         if nextMetadataFailure {
             nextMetadataFailure = false

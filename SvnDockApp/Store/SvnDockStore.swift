@@ -11,7 +11,6 @@ final class SvnDockStore {
     private static let visibleEntryBatchSize = 500
     private static let initialDirectoryChildLimit = 250
     private static let directoryChildBatchSize = 250
-    private static let historyPageSize = 100
 
     private static let finderHandoffNotification = Notification.Name(
         "com.svndock.command-handoff"
@@ -77,6 +76,8 @@ final class SvnDockStore {
     }
     private(set) var hasLoadedStatus = false
     private(set) var statusRecoveryMessage: String?
+    private(set) var backgroundRefreshWarning: String?
+    @ObservationIgnored private var isRefreshingStatusInBackground = false
     private(set) var filteredEntryCount = 0
     private(set) var isFilteringStatusEntries = false
     private(set) var ignoredEntries: [SvnDockStatusEntry] = []
@@ -106,25 +107,57 @@ final class SvnDockStore {
     private var directoryVisibleLimits: [SvnDockStatusEntry.ID: Int] = [:] {
         didSet { rebuildStatusTree() }
     }
-    var inspectorTab: SvnDockInspectorTab = .diff {
-        didSet {
-            if oldValue == .diff, inspectorTab != .diff { clearDiff() }
-            if oldValue == .history, inspectorTab != .history {
-                cancelHiddenHistoryLoad()
-            }
-        }
+    private(set) var diffText: String {
+        get { inspector.diffText }
+        set { inspector.diffText = newValue }
     }
-    private(set) var diffText = ""
-    private(set) var diffLoadError: String?
-    private(set) var isLoadingDiff = false
-    private(set) var historyEntries: [SvnDockLogEntry] = []
-    private(set) var historyTarget: SvnDockHistoryTarget?
-    private(set) var historyHasMore = false
-    private(set) var historyHasLoaded = false
-    private(set) var historyIsStale = false
-    private(set) var isLoadingMoreHistory = false
-    private(set) var isLoadingHistory = false
-    private(set) var historyErrorMessage: String?
+    private(set) var isLoadingDiff: Bool {
+        get { inspector.isLoadingDiff }
+        set { inspector.isLoadingDiff = newValue }
+    }
+    private(set) var historyHasMore: Bool {
+        get { inspector.historyHasMore }
+        set { inspector.historyHasMore = newValue }
+    }
+    private(set) var historyHasLoaded: Bool {
+        get { inspector.historyHasLoaded }
+        set { inspector.historyHasLoaded = newValue }
+    }
+    private(set) var historyIsStale: Bool {
+        get { inspector.historyIsStale }
+        set { inspector.historyIsStale = newValue }
+    }
+    private(set) var isLoadingMoreHistory: Bool {
+        get { inspector.isLoadingMoreHistory }
+        set { inspector.isLoadingMoreHistory = newValue }
+    }
+    private(set) var isLoadingHistory: Bool {
+        get { inspector.isLoadingHistory }
+        set { inspector.isLoadingHistory = newValue }
+    }
+    var inspectorTab: SvnDockInspectorTab {
+        get { inspector.inspectorTab }
+        set { inspector.inspectorTab = newValue }
+    }
+    private(set) var historyEntries: [SvnDockLogEntry] {
+        get { inspector.historyEntries }
+        set { inspector.historyEntries = newValue }
+    }
+    private(set) var diffLoadError: String? {
+        get { inspector.diffLoadError }
+        set { inspector.diffLoadError = newValue }
+    }
+    var diffEncoding: SVNTextEncoding? { inspector.diffEncoding }
+    var diffEncodingOverride: SVNTextEncoding? { inspector.diffEncodingOverride }
+    func setDiffEncoding(_ encoding: SVNTextEncoding?) throws { try inspector.setDiffEncoding(encoding) }
+    private(set) var historyTarget: SvnDockHistoryTarget? {
+        get { inspector.historyTarget }
+        set { inspector.historyTarget = newValue }
+    }
+    private(set) var historyErrorMessage: String? {
+        get { inspector.historyErrorMessage }
+        set { inspector.historyErrorMessage = newValue }
+    }
 
     private(set) var activeOperation: SvnDockOperationState? {
         didSet {
@@ -168,6 +201,7 @@ final class SvnDockStore {
 
     private let service: any SvnDockServicing
     let transferProgress = SvnDockTransferProgressModel()
+    @ObservationIgnored lazy var inspector = InspectorStore(workspace: self, service: service)
     let selection = SelectionStore()
     let statusListPresentation = StatusListPresentationModel()
     let commitDraftStore: SvnDockCommitDraftStore
@@ -188,7 +222,7 @@ final class SvnDockStore {
         }
     }
     private var rejectedFinderCommandIDs: Set<UUID> = []
-    private var suppressedSelectionReloadID: UUID?
+    var suppressedSelectionReloadID: UUID?
     private var startupTask: Task<Void, Never>?
     private var hasStarted = false
     private var pendingUnscheduleAdd: PendingUnscheduleAdd?
@@ -201,7 +235,7 @@ final class SvnDockStore {
     private var ignoredEntryIndex: [SvnDockStatusEntry.ID: SvnDockStatusEntry] = [:]
     private var ignoredLoadTask: Task<Void, Never>?
     private var ignoredLoadGeneration = UUID()
-    private var statusSnapshot = SvnDockStatusSnapshot.empty
+    private(set) var statusSnapshot = SvnDockStatusSnapshot.empty
     private var differenceSnapshotWorkingCopyID: UUID?
     private var differenceKindsByID: [SvnDockStatusEntry.ID: SVNLocalDifferenceKind] = [:]
     private var hiddenDifferenceEntryIDs: Set<SvnDockStatusEntry.ID> = []
@@ -216,25 +250,6 @@ final class SvnDockStore {
     private var discoveredEntryIndex: [SvnDockStatusEntry.ID: SvnDockStatusEntry] = [:]
     private var directoryLoadTasks: [SvnDockStatusEntry.ID: Task<Void, Never>] = [:]
     private var directoryLoadGenerations: [SvnDockStatusEntry.ID: UUID] = [:]
-    private var historyLoadGeneration: UUID?
-    private var diffLoadGeneration = UUID()
-    private var diffLoadTask: Task<String, Error>?
-    private var historyLoadTask: Task<Void, Never>?
-    private var historyNeedsReload = false
-    private var historyPageRequest: HistoryPageRequest = .refresh
-    private var historyRetryRequest: HistoryPageRequest?
-
-    private enum HistoryPageRequest: Equatable {
-        case refresh
-        case older(beforeRevision: Int)
-
-        var beforeRevision: Int? {
-            switch self {
-            case .refresh: nil
-            case .older(let revision): revision
-            }
-        }
-    }
     private var isFinderQueueRecoveryPaused = false
     private var finderQueueRecoveryErrorID: UUID?
     private var isDrainingFinderQueue = false
@@ -717,6 +732,30 @@ final class SvnDockStore {
             invalidateRemoteStatus(for: expectedID)
             invalidateHistory(for: expectedID)
             await refreshMetadata(for: workingCopy)
+        }
+    }
+
+    func refreshSelectedWorkingCopyInBackground() async {
+        guard !isInteractionBlocked, !isRefreshingStatusInBackground,
+              let copy = selectedWorkingCopy else { return }
+        isRefreshingStatusInBackground = true
+        defer { isRefreshingStatusInBackground = false }
+        let generation = statusLoadGeneration
+        let previousSelected = selectedEntries
+        do {
+            let snapshot = try await service.status(for: copy)
+            try Task.checkCancellation()
+            guard selectedWorkingCopyID == copy.id, statusLoadGeneration == generation,
+                  !isInteractionBlocked else { return }
+            apply(snapshot, to: copy.id)
+            backgroundRefreshWarning = nil
+            if inspectorTab == .diff, selectedEntryIDs.count == 1,
+               previousSelected.first != primarySelectedEntry {
+                _ = await inspector.loadDiffForSelection(allowDuringFinderRouting: true, preservingContent: true)
+            }
+        } catch {
+            guard selectedWorkingCopyID == copy.id, statusLoadGeneration == generation else { return }
+            backgroundRefreshWarning = "后台刷新未完成，当前仍显示先前状态：\(error.localizedDescription)"
         }
     }
 
@@ -2303,427 +2342,36 @@ final class SvnDockStore {
     }
 
     @discardableResult
-    func loadDiffForSelection(
-        allowDuringFinderRouting: Bool = false
-    ) async -> Bool {
-        if !allowDuringFinderRouting,
-           !(await waitForFinderRoutingToFinish()) {
-            return false
-        }
-        guard !Task.isCancelled else { return false }
-        clearDiff()
-        let generation = UUID()
-        diffLoadGeneration = generation
-        guard
-            selectedEntryIDs.count == 1,
-            let workingCopy = selectedWorkingCopy,
-            let entry = primarySelectedEntry,
-            entry.status != .unversioned,
-            entry.status != .ignored,
-            entry.status != .missing
-        else {
-            diffText = ""
-            isLoadingDiff = false
-            return false
-        }
-
-        let expectedEntryID = entry.id
-        isLoadingDiff = true
-        diffText = ""
-        defer {
-            if diffLoadGeneration == generation {
-                isLoadingDiff = false
-                diffLoadTask = nil
-            }
-        }
-
-        func isCurrentRequest() -> Bool {
-            !Task.isCancelled && diffLoadGeneration == generation
-                && selectedWorkingCopyID == workingCopy.id
-                && selectedEntryIDs.count == 1
-                && primarySelectedEntry?.id == expectedEntryID
-        }
-
-        do {
-            let service = service
-            let task = Task {
-                if entry.isDirectoryDeletion { return entry.directoryDeletionSummary }
-                return try await service.diff(relativePath: entry.relativePath, in: workingCopy)
-            }
-            diffLoadTask = task
-            let loadedDiff = try await withTaskCancellationHandler {
-                try await task.value
-            } onCancel: {
-                task.cancel()
-            }
-            guard isCurrentRequest() else { return false }
-            diffText = loadedDiff
-            return true
-        } catch is CancellationError {
-            return false
-        } catch {
-            guard isCurrentRequest() else { return false }
-            diffText = ""
-            diffLoadError = error.localizedDescription
-            return false
-        }
+    func loadDiffForSelection(allowDuringFinderRouting: Bool = false) async -> Bool {
+        await inspector.loadDiffForSelection(allowDuringFinderRouting: allowDuringFinderRouting)
     }
-
-    private func clearDiff() {
-        diffLoadTask?.cancel()
-        diffLoadTask = nil
-        diffLoadGeneration = UUID()
-        diffLoadError = nil
-        if !diffText.isEmpty { diffText = "" }
-        if isLoadingDiff { isLoadingDiff = false }
+    private func clearDiff() { inspector.clearDiff() }
+    func diffText(for request: SvnDockDiffRequest) async throws -> String { try await inspector.diffText(for: request) }
+    func revisionDetails(for request: SvnDockRevisionRequest) async throws -> SVNRevisionDetails { try await inspector.revisionDetails(for: request) }
+    func revisionDiff(for request: SvnDockRevisionRequest, change: SVNChangedPath, repositoryRoot: URL) async throws -> String {
+        try await inspector.revisionDiff(for: request, change: change, repositoryRoot: repositoryRoot)
     }
-
-    func diffText(for request: SvnDockDiffRequest) async throws -> String {
-        try Task.checkCancellation()
-        guard let workingCopy = workingCopies.first(where: {
-            $0.id == request.workingCopyID
-        }) else {
-            throw SvnDockServiceError.unavailable(
-                "该工作副本已不在 SvnDock 的登记列表中。"
-            )
-        }
-        if let entry = statusSnapshot.entry(withID: "\(workingCopy.id.uuidString)::\(request.relativePath)"),
-           entry.isDirectoryDeletion {
-            return entry.directoryDeletionSummary
-        }
-        return try await service.diff(
-            relativePath: request.relativePath,
-            in: workingCopy
-        )
+    func decodedRevisionDiff(for request: SvnDockRevisionRequest, change: SVNChangedPath,
+                             repositoryRoot: URL) async throws -> SVNDecodedText {
+        try await inspector.decodedRevisionDiff(for: request, change: change, repositoryRoot: repositoryRoot)
     }
-
-    func revisionDetails(for request: SvnDockRevisionRequest) async throws -> SVNRevisionDetails {
-        guard let copy = workingCopies.first(where: { $0.id == request.workingCopyID }) else {
-            throw SvnDockServiceError.unavailable("该工作副本已不在登记列表中。")
-        }
-        return try await service.revisionDetails(revision: request.revision, in: copy)
+    func showHistoryForSelection(allowDuringFinderRouting: Bool = false) async {
+        await inspector.showHistoryForSelection(allowDuringFinderRouting: allowDuringFinderRouting)
     }
-
-    func revisionDiff(for request: SvnDockRevisionRequest, change: SVNChangedPath,
-                      repositoryRoot: URL) async throws -> String {
-        guard let copy = workingCopies.first(where: { $0.id == request.workingCopyID }) else {
-            throw SvnDockServiceError.unavailable("该工作副本已不在登记列表中。")
-        }
-        return try await service.revisionDiff(revision: request.revision, change: change,
-                                              repositoryRoot: repositoryRoot, in: copy)
+    func showHistory(for workingCopy: SvnDockWorkingCopy) async { await inspector.showHistory(for: workingCopy) }
+    func ensureHistoryForSelection() async { await inspector.ensureHistoryForSelection() }
+    func refreshHistory() async { await inspector.refreshHistory() }
+    func retryHistory() async { await inspector.retryHistory() }
+    func loadMoreHistory() async { await inspector.loadMoreHistory() }
+    private func showHistory(for workingCopy: SvnDockWorkingCopy, relativePaths: [String], title: String,
+                             source: SvnDockHistoryTargetSource, preferredRepositoryPath: String? = nil,
+                             allowDuringFinderRouting: Bool) async {
+        await inspector.showHistory(for: workingCopy, relativePaths: relativePaths, title: title, source: source,
+                                    preferredRepositoryPath: preferredRepositoryPath,
+                                    allowDuringFinderRouting: allowDuringFinderRouting)
     }
-
-    func showHistoryForSelection(
-        allowDuringFinderRouting: Bool = false
-    ) async {
-        guard let workingCopy = selectedWorkingCopy else {
-            clearHistory()
-            return
-        }
-        guard selectedEntryIDs.count <= 1 else {
-            clearHistory()
-            historyErrorMessage = "一次只能查看一个项目的提交历史。"
-            inspectorTab = .history
-            return
-        }
-
-        if let entry = primarySelectedEntry {
-            guard entry.status != .ignored && entry.status != .unversioned else {
-                clearHistory()
-                historyErrorMessage = "此项目尚未纳入 SVN，无法查看提交历史。"
-                inspectorTab = .history
-                return
-            }
-            await showHistory(
-                for: workingCopy,
-                relativePaths: [entry.relativePath],
-                title: entry.fileName,
-                source: .selection,
-                preferredRepositoryPath: finderSelectedTarget?.entry.id == entry.id
-                    ? finderSelectedTarget?.repositoryRelativePath : nil,
-                allowDuringFinderRouting: allowDuringFinderRouting
-            )
-        } else {
-            await showHistory(
-                for: workingCopy,
-                relativePaths: [],
-                title: workingCopy.name,
-                source: .selection,
-                allowDuringFinderRouting: allowDuringFinderRouting
-            )
-        }
-    }
-
-    func showHistory(for workingCopy: SvnDockWorkingCopy) async {
-        guard await waitForFinderRoutingToFinish() else { return }
-        if selectedWorkingCopyID != workingCopy.id {
-            clearHistory()
-            clearStatusEntries()
-            selectedEntryIDs = []
-            diffText = ""
-            suppressedSelectionReloadID = workingCopy.id
-            selectedWorkingCopyID = workingCopy.id
-            await reloadSelectedWorkingCopy()
-        }
-        guard selectedWorkingCopyID == workingCopy.id else { return }
-        // A sidebar/root-history action is explicit and must not inherit a
-        // stale file selection from the diff or information inspector.
-        selectedEntryIDs = []
-        await showHistory(
-            for: workingCopy,
-            relativePaths: [],
-            title: workingCopy.name,
-            source: .workingCopy,
-            allowDuringFinderRouting: false
-        )
-    }
-
-    func ensureHistoryForSelection() async {
-        guard inspectorTab == .history,
-              let workingCopy = selectedWorkingCopy else { return }
-
-        if historyNeedsReload,
-           let target = historyTarget,
-           target.workingCopy.id == workingCopy.id,
-           historyTargetMatchesCurrentSelection(target) {
-            await loadHistory(target: target, request: historyRetryRequest ?? .refresh)
-            return
-        }
-
-        // Explicit Finder and sidebar targets can have no corresponding
-        // changed status row. Preserve only those sources while selection is
-        // empty; a normal selection target should return to WC history when
-        // the user clears the row selection.
-        if selectedEntryIDs.isEmpty,
-           historyTarget?.workingCopy.id == workingCopy.id,
-           historyTarget?.source != .selection {
-            return
-        }
-        await showHistoryForSelection()
-    }
-
-    private func historyTargetMatchesCurrentSelection(
-        _ target: SvnDockHistoryTarget
-    ) -> Bool {
-        guard selectedEntryIDs.count <= 1 else { return false }
-
-        switch target.source {
-        case .selection:
-            if selectedEntryIDs.isEmpty {
-                return target.relativePaths.isEmpty
-            }
-            guard let entry = primarySelectedEntry else { return false }
-            return target.relativePaths == [entry.relativePath]
-        case .finderExplicit, .workingCopy:
-            return selectedEntryIDs.isEmpty
-        }
-    }
-
-    func refreshHistory() async {
-        guard let target = historyTarget else {
-            await showHistoryForSelection()
-            return
-        }
-        await loadHistory(target: target, request: .refresh)
-    }
-
-    func retryHistory() async {
-        guard let target = historyTarget else {
-            await showHistoryForSelection()
-            return
-        }
-        await loadHistory(target: target, request: historyRetryRequest ?? .refresh)
-    }
-
-    func loadMoreHistory() async {
-        guard let target = historyTarget, canLoadMoreHistory,
-              let revision = historyEntries.last?.revision else { return }
-        await loadHistory(target: target, request: .older(beforeRevision: revision))
-    }
-
-    private func showHistory(
-        for workingCopy: SvnDockWorkingCopy,
-        relativePaths: [String],
-        title: String,
-        source: SvnDockHistoryTargetSource,
-        preferredRepositoryPath: String? = nil,
-        allowDuringFinderRouting: Bool
-    ) async {
-        if !allowDuringFinderRouting,
-           !(await waitForFinderRoutingToFinish()) {
-            return
-        }
-        let target = SvnDockHistoryTarget(
-            workingCopy: workingCopy,
-            relativePaths: relativePaths,
-            title: title,
-            source: source,
-            preferredRepositoryPath: preferredRepositoryPath
-        )
-        inspectorTab = .history
-        // Returning to the same target keeps its loaded pages. The explicit
-        // refresh action starts a new first page at HEAD.
-        if historyTarget?.id == target.id, historyHasLoaded, !historyNeedsReload {
-            return
-        }
-        let request = historyTarget?.id == target.id ? historyRetryRequest ?? .refresh : .refresh
-        // Publish the target before InspectorView can launch its matching task.
-        await loadHistory(target: target, request: request, allowDuringFinderRouting: true)
-    }
-
-    private func loadHistory(
-        target: SvnDockHistoryTarget,
-        request: HistoryPageRequest,
-        allowDuringFinderRouting: Bool = false
-    ) async {
-        if !allowDuringFinderRouting,
-           !(await waitForFinderRoutingToFinish()) {
-            return
-        }
-        guard !Task.isCancelled, selectedWorkingCopyID == target.workingCopy.id else { return }
-        if isLoadingHistory,
-           historyTarget?.id == target.id,
-           historyPageRequest == request,
-           let existingTask = historyLoadTask {
-            let existingGeneration = historyLoadGeneration
-            await existingTask.value
-            guard !Task.isCancelled else { return }
-            // Restart a cancelled shared request only if a newer caller has
-            // not already taken ownership of its target and page.
-            guard existingTask.isCancelled,
-                  historyLoadGeneration == existingGeneration,
-                  historyTarget?.id == target.id,
-                  historyPageRequest == request,
-                  !isLoadingHistory else { return }
-        }
-
-        historyLoadTask?.cancel()
-        if historyTarget?.id != target.id {
-            historyEntries = []
-            historyHasLoaded = false
-            historyHasMore = false
-            historyIsStale = false
-        }
-        let generation = UUID()
-        historyLoadGeneration = generation
-        historyNeedsReload = false
-        historyTarget = target
-        historyPageRequest = request
-        historyRetryRequest = nil
-        historyErrorMessage = nil
-        isLoadingHistory = true
-        isLoadingMoreHistory = request.beforeRevision != nil
-        if request == .refresh { historyIsStale = historyHasLoaded }
-
-        let task = Task { [weak self] in
-            guard let self else { return }
-            await self.performHistoryLoad(target: target, request: request, generation: generation)
-        }
-        historyLoadTask = task
-        await withTaskCancellationHandler {
-            await task.value
-        } onCancel: {
-            task.cancel()
-        }
-    }
-
-    private func performHistoryLoad(
-        target: SvnDockHistoryTarget,
-        request: HistoryPageRequest,
-        generation: UUID
-    ) async {
-        do {
-            // One look-ahead row distinguishes a full final page from a page
-            // with more visible history, even when revision numbers have gaps.
-            let loaded = try await service.historyPage(
-                for: target.workingCopy,
-                relativePaths: target.relativePaths,
-                limit: Self.historyPageSize + 1,
-                beforeRevision: request.beforeRevision
-            )
-            try Task.checkCancellation()
-            guard historyLoadGeneration == generation,
-                  historyTarget?.id == target.id,
-                  selectedWorkingCopyID == target.workingCopy.id else { return }
-            guard loaded.allSatisfy({ entry in
-                entry.revision > 0 && request.beforeRevision.map { entry.revision < $0 } != false
-            }) else {
-                throw SvnDockServiceError.unavailable("返回的历史记录超出了请求版本范围，请重试。")
-            }
-            var seen = Set<Int>()
-            let unique = loaded.sorted { $0.revision > $1.revision }
-                .filter { seen.insert($0.revision).inserted }
-            let page = Array(unique.prefix(Self.historyPageSize))
-            if request == .refresh {
-                historyEntries = page
-            } else {
-                let existing = Set(historyEntries.map(\.revision))
-                historyEntries.append(contentsOf: page.filter { !existing.contains($0.revision) })
-            }
-            historyHasMore = loaded.count > Self.historyPageSize
-                && (historyEntries.last?.revision ?? 0) > 1
-            historyHasLoaded = true
-            historyIsStale = false
-            finishHistoryLoad()
-            historyNeedsReload = false
-            historyRetryRequest = nil
-        } catch is CancellationError {
-            guard historyLoadGeneration == generation else { return }
-            finishHistoryLoad()
-            historyNeedsReload = true
-            historyRetryRequest = request
-        } catch {
-            guard historyLoadGeneration == generation,
-                  historyTarget?.id == target.id else { return }
-            // A failed page must never advance its cursor or discard useful
-            // rows. Retrying repeats this exact page, including failed refreshes.
-            historyErrorMessage = error.localizedDescription
-            historyRetryRequest = request
-            finishHistoryLoad()
-            historyNeedsReload = false
-        }
-    }
-
-    private func finishHistoryLoad() {
-        isLoadingHistory = false
-        isLoadingMoreHistory = false
-        historyLoadTask = nil
-    }
-
-    private func cancelHiddenHistoryLoad() {
-        guard let task = historyLoadTask else { return }
-        historyRetryRequest = historyPageRequest
-        historyLoadGeneration = nil
-        historyNeedsReload = true
-        finishHistoryLoad()
-        task.cancel()
-    }
-
-    private func clearHistory() {
-        historyLoadTask?.cancel()
-        historyLoadGeneration = nil
-        historyNeedsReload = false
-        historyPageRequest = .refresh
-        historyRetryRequest = nil
-        historyTarget = nil
-        historyEntries = []
-        historyHasMore = false
-        historyHasLoaded = false
-        historyIsStale = false
-        historyErrorMessage = nil
-        finishHistoryLoad()
-    }
-
-    private func invalidateHistory(for workingCopyID: UUID) {
-        guard historyTarget?.workingCopy.id == workingCopyID else { return }
-        historyLoadTask?.cancel()
-        historyLoadGeneration = nil
-        historyRetryRequest = .refresh
-        historyNeedsReload = true
-        historyIsStale = historyHasLoaded
-        historyErrorMessage = nil
-        finishHistoryLoad()
-    }
+    private func clearHistory() { inspector.clearHistory() }
+    private func invalidateHistory(for workingCopyID: UUID) { inspector.invalidateHistory(for: workingCopyID) }
 
     @discardableResult
     private func perform(
@@ -2984,7 +2632,7 @@ final class SvnDockStore {
         workingCopies[index].lastRefreshedAt = .now
     }
 
-    private func clearStatusEntries() {
+    func clearStatusEntries() {
         cancelDifferenceClassification(clearResults: true)
         differenceSnapshotWorkingCopyID = nil
         hasLoadedStatus = false
@@ -3407,7 +3055,7 @@ final class SvnDockStore {
         }
     }
 
-    private func waitForFinderRoutingToFinish() async -> Bool {
+    func waitForFinderRoutingToFinish() async -> Bool {
         while activeFinderCommandID != nil
             || !finalizingFinderCommandIDs.isEmpty
             || hasBlockingPresentation {
@@ -3593,7 +3241,7 @@ final class SvnDockStore {
                 allowDuringFinderRouting: true
             )
             try Task.checkCancellation()
-            guard historyErrorMessage == nil, !historyNeedsReload else {
+            guard historyErrorMessage == nil, !inspector.needsReload else {
                 throw FinderCommandRouteError.alreadyReported
             }
         case .resolve:
