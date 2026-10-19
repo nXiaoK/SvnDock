@@ -19,6 +19,7 @@ enum SharedContainerError: LocalizedError {
     case cannotEncodeRequest(Error)
     case cannotWriteRequest(Error)
     case invalidBadgeRequestDirectory
+    case invalidBadgeDocument
 
     var errorDescription: String? {
         switch self {
@@ -42,13 +43,15 @@ enum SharedContainerError: LocalizedError {
             return "Cannot write the Finder command: \(error.localizedDescription)"
         case .invalidBadgeRequestDirectory:
             return "The Finder badge request directory must be private and owned by the current user."
+        case .invalidBadgeDocument:
+            return "The Finder badge document has invalid ownership or relative paths."
         }
     }
 }
 
 /// Owns all I/O performed by the Finder extension.
 ///
-/// Files are intentionally small, bounded, and replace-only. The extension
+/// Files are versioned, bounded, and replace-only. The extension
 /// never touches `.svn`, invokes a process, or communicates with a repository.
 final class SharedContainer: SharedStateLoading {
     static let appGroupInfoKey = "SvnDockAppGroupIdentifier"
@@ -69,7 +72,6 @@ final class SharedContainer: SharedStateLoading {
     private let configurationError: SharedContainerError?
     private let localSharedDirectoryURL: URL?
     private let fileManager: FileManager
-    private let decoder: JSONDecoder
     private let encoder: JSONEncoder
 
     init(bundle: Bundle = .main, fileManager: FileManager = .default) {
@@ -138,7 +140,6 @@ final class SharedContainer: SharedStateLoading {
         } else {
             self.containerURL = nil
         }
-        self.decoder = JSONDecoder()
         self.encoder = JSONEncoder()
         self.encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
     }
@@ -232,6 +233,10 @@ final class SharedContainer: SharedStateLoading {
         guard let url = badgeSnapshotURL else {
             throw SharedContainerError.missingApplicationGroup(appGroupIdentifier)
         }
+        struct Version: Decodable { let schemaVersion: Int }
+        if let version: Version = try readJSONIfPresent(Version.self, from: url), version.schemaVersion == 2 {
+            return try loadShardedBadgeSnapshot(from: url)
+        }
         guard let document: BadgeSnapshotDocument = try readJSONIfPresent(
             BadgeSnapshotDocument.self,
             from: url
@@ -254,6 +259,20 @@ final class SharedContainer: SharedStateLoading {
         for (path, kind) in document.entries where path.hasPrefix("/") {
             canonicalEntries[URL(fileURLWithPath: path).standardizedFileURL.path] = kind
         }
+        let registrations = try loadRegisteredRoots()
+        let owners = (document.entryOwners ?? [:]).reduce(into: [String: UUID]()) { result, entry in
+            guard entry.key.hasPrefix("/") else { return }
+            result[URL(fileURLWithPath: entry.key).standardizedFileURL.path] = entry.value
+        }
+        var trustedDates: [String: String] = [:]
+        for root in registrations {
+            let paths = canonicalEntries.keys.filter { path in
+                RegisteredRootResolver.deepestRoot(containing: URL(fileURLWithPath: path), among: registrations)?.id == root.id
+            }
+            if !paths.isEmpty, paths.allSatisfy({ owners[$0] == root.id }) {
+                trustedDates[root.path] = document.perRootUpdatedAt?[root.path]
+            }
+        }
         return BadgeSnapshotDocument(
             schemaVersion: document.schemaVersion,
             generatedAt: document.generatedAt,
@@ -265,14 +284,56 @@ final class SharedContainer: SharedStateLoading {
                 }
                 return canonical
             },
-            perRootUpdatedAt: document.perRootUpdatedAt.map { entries in
-                var canonical: [String: String] = [:]
-                for (path, date) in entries where path.hasPrefix("/") {
-                    canonical[URL(fileURLWithPath: path).standardizedFileURL.path] = date
-                }
-                return canonical
-            }
+            perRootUpdatedAt: trustedDates,
+            entryOwners: owners,
+            rootOwners: Dictionary(uniqueKeysWithValues: registrations.filter { trustedDates[$0.path] != nil }.map { ($0.path, $0.id) })
         )
+    }
+
+    private func loadShardedBadgeSnapshot(from url: URL) throws -> BadgeSnapshotDocument {
+        guard let index: FinderBadgeSnapshotIndexDocument = try readJSONIfPresent(FinderBadgeSnapshotIndexDocument.self, from: url),
+              index.schemaVersion == 2, let directory = sharedDirectoryURL else {
+            throw SharedContainerError.invalidBadgeDocument
+        }
+        let registrations = try loadRegisteredRoots()
+        var entries: [String: BadgeKind] = [:]
+        var direct: [String: BadgeKind] = [:]
+        var dates: [String: String] = [:]
+        var rootOwners: [String: UUID] = [:]
+        var owners = Set<UUID>()
+        for root in index.roots where registrations.contains(where: { $0.id == root.id && $0.path == root.path }) {
+            guard owners.insert(root.id).inserted else { throw SharedContainerError.invalidBadgeDocument }
+            let shardURL = directory.appendingPathComponent("badge-snapshots", isDirectory: true)
+                .appendingPathComponent(root.id.uuidString.lowercased()).appendingPathExtension("json")
+            guard let shard: FinderBadgeSnapshotShardDocument = try readJSONIfPresent(
+                FinderBadgeSnapshotShardDocument.self, from: shardURL, limit: FinderBadgeSnapshotShardDocument.maximumBytes) else { continue }
+            guard shard.schemaVersion == 2, shard.workingCopyID == root.id, shard.rootPath == root.path else {
+                throw SharedContainerError.invalidBadgeDocument
+            }
+            let nested = registrations.filter { $0.path != root.path && $0.path.hasPrefix(root.path.hasSuffix("/") ? root.path : root.path + "/") }
+            for record in shard.entries {
+                guard (2...3).contains(record.count), let badge = BadgeKind(rawValue: record[1]) else {
+                    throw SharedContainerError.invalidBadgeDocument
+                }
+                let relative = record[0]
+                let components = relative.split(separator: "/", omittingEmptySubsequences: false)
+                guard relative == "." || (!relative.hasPrefix("/") && !relative.contains("\0")
+                    && components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." })) else {
+                    throw SharedContainerError.invalidBadgeDocument
+                }
+                let path = relative == "." ? root.path : root.path + (root.path.hasSuffix("/") ? "" : "/") + relative
+                guard !nested.contains(where: { path == $0.path || path.hasPrefix($0.path + "/") }) else { continue }
+                entries[path] = badge
+                if record.count == 3 {
+                    guard let exact = BadgeKind(rawValue: record[2]) else { throw SharedContainerError.invalidBadgeDocument }
+                    direct[path] = exact
+                }
+            }
+            dates[root.path] = shard.updatedAt
+            rootOwners[root.path] = root.id
+        }
+        return .init(schemaVersion: BadgeSnapshotDocument.currentSchemaVersion, generatedAt: index.generatedAt,
+                     entries: entries, directEntries: direct, perRootUpdatedAt: dates, rootOwners: rootOwners)
     }
 
     /// Writes a bounded observation heartbeat, never a command or app wakeup.
@@ -366,18 +427,32 @@ final class SharedContainer: SharedStateLoading {
         }
     }
 
-    private func readJSONIfPresent<T: Decodable>(_ type: T.Type, from url: URL) throws -> T? {
-        guard fileManager.fileExists(atPath: url.path) else { return nil }
-
-        let attributes = try fileManager.attributesOfItem(atPath: url.path)
-        if let size = attributes[.size] as? NSNumber,
-           size.intValue > Self.maximumSharedFileSize {
-            return nil
+    private func readJSONIfPresent<T: Decodable>(
+        _ type: T.Type, from url: URL, limit: Int = SharedContainer.maximumSharedFileSize
+    ) throws -> T? {
+        let descriptor = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        guard descriptor >= 0 else {
+            if errno == ENOENT { return nil }
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
-
-        let data = try Data(contentsOf: url, options: [.mappedIfSafe])
-        return try decoder.decode(type, from: data)
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        defer { try? handle.close() }
+        var metadata = stat()
+        guard fstat(descriptor, &metadata) == 0,
+              metadata.st_uid == geteuid(), metadata.st_nlink == 1,
+              metadata.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else {
+            throw SharedContainerError.invalidBadgeDocument
+        }
+        guard metadata.st_size <= limit else { return nil }
+        var data = Data()
+        while data.count <= limit {
+            guard let chunk = try handle.read(upToCount: min(65_536, limit + 1 - data.count)), !chunk.isEmpty else { break }
+            data.append(chunk)
+        }
+        guard data.count <= limit else { return nil }
+        return try JSONDecoder().decode(type, from: data)
     }
+
 }
 
 protocol SharedStateLoading: AnyObject {
@@ -389,22 +464,69 @@ protocol SharedStateLoading: AnyObject {
 
 /// Thread-safe in-memory view used by Finder callbacks. File revisions avoid
 /// reading and decoding the same snapshot for every directory/menu callback.
-/// Snapshot access is protected by `lock`; all loader access and file revision
-/// comparisons are serialized by `reloadLock`.
+/// Snapshot access is protected by `lock`; badge reloads are ordered by
+/// `reloadLock`. A synchronous registry validation can advance independently,
+/// and an older background reload cannot overwrite that newer root identity.
 final class SharedStateStore: @unchecked Sendable {
     private let container: any SharedStateLoading
     private let lock = NSLock()
     // Keep file reads ordered without blocking the fast in-memory badge path.
     private let reloadLock = NSLock()
+    private let reloadQueue = DispatchQueue(label: "com.svndock.finder.snapshot-loader", qos: .utility)
+    private var reloadScheduled = false
+    private var reloadRequested = false
     private var roots: [RegisteredRoot] = []
     private var badgeEntries: [String: BadgeKind] = [:]
     private var directBadgeEntries: [String: BadgeKind] = [:]
     private var rootUpdateDates: [String: Date] = [:]
+    private var badgeRootOwners: [String: UUID] = [:]
     private var rootsRevision: SharedFileRevision?
     private var badgesRevision: SharedFileRevision?
 
     init(container: any SharedStateLoading) {
         self.container = container
+    }
+
+    func scheduleReload(notifying target: NSObject, selector: Selector) {
+        lock.lock()
+        guard !reloadScheduled else { reloadRequested = true; lock.unlock(); return }
+        reloadScheduled = true
+        lock.unlock()
+        let notification = SharedStateReloadNotification(target: target, selector: selector)
+        reloadQueue.async { [self] in
+            while true {
+                reload()
+                lock.lock()
+                let again = reloadRequested
+                reloadRequested = false
+                if !again { reloadScheduled = false }
+                lock.unlock()
+                notification.post()
+                if !again { return }
+            }
+        }
+    }
+
+    /// Commands revalidate the small registry synchronously before enqueueing;
+    /// activating a cached menu never waits for badge decoding.
+    func reloadRegisteredRoots() {
+        let revision = container.registeredRootsURL.flatMap(SharedFileRevision.init)
+        lock.lock()
+        let unchanged = revision != nil && revision == rootsRevision
+        lock.unlock()
+        guard !unchanged else { return }
+        let loaded = (try? container.loadRegisteredRoots()) ?? []
+        lock.lock()
+        let previous = (badgeEntries, directBadgeEntries, rootUpdateDates, badgeRootOwners)
+        roots = loaded
+        rootsRevision = revision
+        badgeEntries = [:]
+        directBadgeEntries = [:]
+        rootUpdateDates = [:]
+        badgeRootOwners = [:]
+        badgesRevision = nil
+        lock.unlock()
+        withExtendedLifetime(previous) {}
     }
 
     @discardableResult
@@ -416,23 +538,38 @@ final class SharedStateStore: @unchecked Sendable {
         // the next reload sees the new identity and refreshes again.
         let currentRootsRevision = container.registeredRootsURL.flatMap(SharedFileRevision.init)
         let currentBadgesRevision = container.badgeSnapshotURL.flatMap(SharedFileRevision.init)
-        let rootsChanged = currentRootsRevision == nil || currentRootsRevision != rootsRevision
-        let badgesChanged = currentBadgesRevision == nil || currentBadgesRevision != badgesRevision
+        lock.lock()
+        let cachedRootsRevision = rootsRevision
+        let cachedBadgesRevision = badgesRevision
+        lock.unlock()
+        let rootsChanged = currentRootsRevision == nil || currentRootsRevision != cachedRootsRevision
+        let badgesChanged = rootsChanged || currentBadgesRevision == nil || currentBadgesRevision != cachedBadgesRevision
         let loadedRoots = rootsChanged ? (try? container.loadRegisteredRoots()) ?? [] : nil
         let loadedBadges = badgesChanged ? (try? container.loadBadgeSnapshot())
             ?? BadgeSnapshotDocument(schemaVersion: 1, generatedAt: nil, entries: [:]) : nil
 
+        let loadedDates = loadedBadges.map { ($0.perRootUpdatedAt ?? [:]).compactMapValues(FinderBadgeFreshness.date(from:)) }
+        let latestRootsRevision = container.registeredRootsURL.flatMap(SharedFileRevision.init)
         lock.lock()
-        defer { lock.unlock() }
-        if let loadedRoots { roots = loadedRoots }
-        if let loadedBadges {
+        let previous = (roots, badgeEntries, directBadgeEntries, rootUpdateDates, badgeRootOwners)
+        let canApply = rootsRevision == cachedRootsRevision && latestRootsRevision == currentRootsRevision
+        if let loadedRoots, canApply {
+            roots = loadedRoots
+            rootsRevision = currentRootsRevision
+        }
+        if let loadedBadges, canApply {
             badgeEntries = loadedBadges.entries
             directBadgeEntries = loadedBadges.directEntries ?? [:]
-            rootUpdateDates = (loadedBadges.perRootUpdatedAt ?? [:]).compactMapValues(FinderBadgeFreshness.date(from:))
+            rootUpdateDates = loadedDates ?? [:]
+            badgeRootOwners = loadedBadges.rootOwners ?? [:]
         }
-        rootsRevision = currentRootsRevision
-        badgesRevision = currentBadgesRevision
-        return roots
+        if canApply { badgesRevision = currentBadgesRevision }
+        let result = roots
+        lock.unlock()
+        // Release large old dictionaries after the swap lock is available to
+        // menu and badge callbacks; their destruction is proportional to size.
+        withExtendedLifetime(previous) {}
+        return result
     }
 
     func registeredRoots() -> [RegisteredRoot] {
@@ -461,7 +598,8 @@ final class SharedStateStore: @unchecked Sendable {
               let root = RegisteredRootResolver.deepestRoot(containing: url, among: roots) else {
             return FinderBadgeIdentifier.none
         }
-        guard FinderBadgeFreshness.isFresh(rootUpdateDates[root.path], at: now) else {
+        guard badgeRootOwners[root.path] == root.id,
+              FinderBadgeFreshness.isFresh(rootUpdateDates[root.path], at: now) else {
             return FinderBadgeIdentifier.stale
         }
         return badgeEntries[url.standardizedFileURL.path]?.finderBadgeIdentifier ?? FinderBadgeIdentifier.unknown
@@ -471,13 +609,29 @@ final class SharedStateStore: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard let root = RegisteredRootResolver.deepestRoot(containing: url, among: roots) else { return false }
-        return FinderBadgeFreshness.isFresh(rootUpdateDates[root.path], at: now)
+        return badgeRootOwners[root.path] == root.id && FinderBadgeFreshness.isFresh(rootUpdateDates[root.path], at: now)
     }
 
     func root(containing url: URL) -> RegisteredRoot? {
         lock.lock()
         defer { lock.unlock() }
         return RegisteredRootResolver.deepestRoot(containing: url, among: roots)
+    }
+}
+
+/// The background loader only posts an Objective-C main-thread selector; it
+/// never reads or mutates the Finder extension's UI bookkeeping.
+private final class SharedStateReloadNotification: @unchecked Sendable {
+    private weak var target: NSObject?
+    private let selector: Selector
+
+    init(target: NSObject, selector: Selector) {
+        self.target = target
+        self.selector = selector
+    }
+
+    func post() {
+        target?.performSelector(onMainThread: selector, with: nil, waitUntilDone: false)
     }
 }
 

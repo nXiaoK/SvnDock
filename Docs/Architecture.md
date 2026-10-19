@@ -49,6 +49,8 @@ Group container:
 ```text
 registered-roots.json
 badge-snapshot.json
+badge-snapshots/
+  <working-copy-uuid>.json
 badge-snapshot.lock
 operation-locks/
   <working-copy-uuid>.lock
@@ -171,20 +173,36 @@ acquisition, and cancellation before acquisition cannot publish a mutation.
 
 ## Badge consistency
 
-`badge-snapshot.lock` protects the registered-root ownership check and the
-entire read-modify-write of `badge-snapshot.json` across processes. Normal App
-and Agent writers replace only one registered working copy's slice and must
-provide both its UUID and canonical root path.
+`badge-snapshot.lock` protects registration ownership checks and publication
+across processes. Badge storage has its own version: `badge-snapshot.json` is a
+compact version-2 manifest, and `badge-snapshots/<uuid>.json` contains one owner's
+relative-path records. Each record stores its path once with the display and
+optional exact state; the shard stores its UUID, root and freshness once.
+Refreshing one working copy rewrites only its shard and the small manifest.
 
-The snapshot carries optional `entryOwners` metadata for backward-compatible
-ownership tracking. A refresh:
+Writers validate that the UUID and canonical root still name an enabled
+registration and exclude independently registered nested roots. Readers repeat
+that ownership check, so delayed unregister cleanup or an older parent shard
+cannot replace a newer nested working copy's badges. Unregister removes only
+the retired UUID's reference and shard. A shard is bounded to 32 MiB; the
+manifest remains bounded to 8 MiB. A 50,000-entry regression retains every
+changed path instead of dropping records to fit one global document.
 
-- verifies that UUID and path still name the same enabled registration;
-- replaces entries under that root while preserving independently registered
-  nested working-copy slices;
-- records the owning UUID for every replacement entry;
-- prevents delayed unregister cleanup from deleting entries now owned by a
-  parent or a newly registered UUID at the same path.
+Version-1 absolute-path snapshots remain readable. The first writer migrates
+valid registered slices under the same lock, preserving exact states and
+per-root freshness only when ownership is proven; missing ownership or
+freshness remains unknown. Corrupt manifests are
+quarantined and rebuilt from the current authoritative refresh, while future
+versions and invalid ownership/path metadata fail closed. A version-1 Finder
+extension rejects a version-2 manifest, so the app and embedded extension must
+come from the same package.
+
+Finder decodes snapshots on a serial background queue and swaps its in-memory
+state briefly under a lock. Old large dictionaries are released after that
+lock is available again. Menu creation and badge callbacks read the cache;
+command dispatch independently reloads only the small registry before enqueueing
+and cannot be held up by a badge decode. An older background read cannot
+restore roots disabled by that newer registry validation.
 
 After a successful Agent mutation, the Agent publishes the refreshed snapshot
 and posts `com.svndock.shared-state-changed`. If SVN mutation succeeds but the

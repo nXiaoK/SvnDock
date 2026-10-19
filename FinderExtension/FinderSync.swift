@@ -348,8 +348,7 @@ final class FinderSync: FIFinderSync {
     }
 
     private func reloadSharedState() {
-        state.reload()
-        performOnMain(#selector(applySharedState), value: nil)
+        state.scheduleReload(notifying: self, selector: #selector(applySharedState))
     }
 
     @objc fileprivate func pollSharedState() {
@@ -368,7 +367,7 @@ final class FinderSync: FIFinderSync {
     }
 
     @objc private func observeDirectory(_ url: URL) {
-        state.reload()
+        reloadSharedState()
         badgeTracker.observe(url, roots: state.registeredRoots())
         Self.logger.notice("Finder began observing a directory; registered roots: \(self.state.registeredRoots().count)")
         applySharedState()

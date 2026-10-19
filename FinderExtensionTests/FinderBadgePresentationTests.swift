@@ -234,6 +234,58 @@ final class FinderBadgePresentationTests: XCTestCase {
         XCTAssertEqual(try fixture.container.loadRegisteredRoots(), [root])
     }
 
+    func testShardedSnapshotLoadsRelativeRecordsAndRejectsTraversal() throws {
+        let fixture = try ContainerFixture()
+        defer { fixture.remove() }
+        try JSONEncoder().encode(RegisteredRootsDocument(schemaVersion: 1, roots: [root]))
+            .write(to: fixture.container.registeredRootsURL!)
+        let shardDirectory = fixture.directory.appendingPathComponent("badge-snapshots")
+        try FileManager.default.createDirectory(at: shardDirectory, withIntermediateDirectories: false)
+        let shardURL = shardDirectory.appendingPathComponent(root.id.uuidString.lowercased() + ".json")
+        let manifest: [String: Any] = ["schemaVersion": 2, "generatedAt": timestamp(now),
+            "roots": [["id": root.id.uuidString, "path": root.path, "enabled": true]]]
+        try JSONSerialization.data(withJSONObject: manifest).write(to: fixture.container.badgeSnapshotURL!)
+        var shard: [String: Any] = ["schemaVersion": 2, "workingCopyID": root.id.uuidString,
+            "rootPath": root.path, "updatedAt": timestamp(now),
+            "entries": (0..<50_000).map { ["Sources/file-\($0).txt", "added", "added"] }]
+        try JSONSerialization.data(withJSONObject: shard).write(to: shardURL)
+        let snapshot = try fixture.container.loadBadgeSnapshot()
+        XCTAssertEqual(snapshot.entries.count, 50_000)
+        XCTAssertEqual(snapshot.entries[root.path + "/Sources/file-49999.txt"], .added)
+        XCTAssertEqual(snapshot.directEntries?[root.path + "/Sources/file-49999.txt"], .added)
+        XCTAssertEqual(snapshot.perRootUpdatedAt?[root.path], timestamp(now))
+        shard["entries"] = [["../outside", "clean"]]
+        try JSONSerialization.data(withJSONObject: shard).write(to: shardURL, options: .atomic)
+        var rejected = false
+        do { _ = try fixture.container.loadBadgeSnapshot() } catch SharedContainerError.invalidBadgeDocument { rejected = true }
+        XCTAssertTrue(rejected)
+        shard["entries"] = [["file.txt", "clean"]]
+        shard["workingCopyID"] = UUID().uuidString
+        try JSONSerialization.data(withJSONObject: shard).write(to: shardURL, options: .atomic)
+        rejected = false
+        do { _ = try fixture.container.loadBadgeSnapshot() } catch SharedContainerError.invalidBadgeDocument { rejected = true }
+        XCTAssertTrue(rejected)
+    }
+
+    func testLegacySnapshotCannotGrantFreshnessToReplacementOwner() throws {
+        let fixture = try ContainerFixture()
+        defer { fixture.remove() }
+        let replacement = RegisteredRoot(id: UUID(), path: root.path, displayName: nil, enabled: true)
+        try JSONEncoder().encode(RegisteredRootsDocument(schemaVersion: 1, roots: [replacement]))
+            .write(to: fixture.container.registeredRootsURL!)
+        let path = root.path + "/file.txt"
+        for owners in [nil, [path: root.id]] as [[String: UUID]?] {
+            try JSONEncoder().encode(BadgeSnapshotDocument(schemaVersion: 1, generatedAt: timestamp(now),
+                entries: [path: .clean], directEntries: [path: .clean],
+                perRootUpdatedAt: [root.path: timestamp(now)], entryOwners: owners))
+                .write(to: fixture.container.badgeSnapshotURL!, options: .atomic)
+            let state = SharedStateStore(container: fixture.container)
+            state.reload()
+            XCTAssertTrue(!state.isFresh(for: URL(fileURLWithPath: path), at: now))
+            XCTAssertEqual(state.badgeIdentifier(for: URL(fileURLWithPath: path), at: now), FinderBadgeIdentifier.stale)
+        }
+    }
+
     private final class ContainerFixture {
         let parent: URL
         let directory: URL
@@ -263,7 +315,7 @@ final class FinderBadgePresentationTests: XCTestCase {
 
     private func snapshot(entries: [String: BadgeKind], direct: [String: BadgeKind]) -> BadgeSnapshotDocument {
         BadgeSnapshotDocument(schemaVersion: 1, generatedAt: timestamp(now), entries: entries,
-            directEntries: direct, perRootUpdatedAt: [root.path: timestamp(now)])
+            directEntries: direct, perRootUpdatedAt: [root.path: timestamp(now)], rootOwners: [root.path: root.id])
     }
 
     private func makeLoader(entries: [String: BadgeKind], direct: [String: BadgeKind]) -> BadgeMemoryLoader {

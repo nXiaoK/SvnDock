@@ -134,7 +134,7 @@ enum FinderBadgeRegressionChecks {
         try await store.replaceBadgeEntries(forWorkingCopyID: first.id, underWorkingCopyRoot: first.canonicalPath,
             with: [first.canonicalPath: .modified], directEntries: [first.canonicalPath: .clean], updatedAt: firstDate)
         let longName = String(repeating: "目录\\\"", count: 15)
-        let statuses = (0..<20_000).map { StatusEntry(path: "src/\(longName)-\($0).txt", status: .added) }
+        let statuses = (0..<50_000).map { StatusEntry(path: "src/\(longName)-\($0).txt", status: .added) }
             + [StatusEntry(path: "src/conflict.txt", status: .conflicted), StatusEntry(path: "src", status: .normal)]
         let badges = FinderBadgeBuilder.build(from: statuses, in: second)
         try await store.replaceBadgeEntries(forWorkingCopyID: second.id, underWorkingCopyRoot: second.canonicalPath,
@@ -142,8 +142,8 @@ enum FinderBadgeRegressionChecks {
         let data = try Data(contentsOf: temporary.appendingPathComponent(FinderSharedSchema.badgeSnapshotFileName))
         let snapshot = try await store.loadBadgeSnapshot()
         try check(data.count <= FinderSharedSchema.maximumBadgeSnapshotBytes
-                    && snapshot.entries.count < badges.entries.count,
-                  "large Unicode/escaped paths are compacted below the Finder reader's actual byte limit")
+                    && snapshot.entries.count == badges.entries.count + 1,
+                  "relative per-root shards retain all 50,000 Unicode/escaped paths without a global snapshot cap")
         try check(snapshot.entries[first.canonicalPath] == .modified
                     && snapshot.directEntries?[first.canonicalPath] == .clean
                     && snapshot.perRootUpdatedAt?[first.canonicalPath] == firstDate,
@@ -157,9 +157,8 @@ enum FinderBadgeRegressionChecks {
         try check(snapshot.entryOwners?.allSatisfy { snapshot.entries[$0.key] != nil } == true
                     && snapshot.directEntries?.allSatisfy { snapshot.entries[$0.key] != nil } == true,
                   "ownership and direct-state metadata are compacted with their matching display entries")
-        let omitted = badges.entries.keys.first { snapshot.entries[$0] == nil }
-        try check(omitted != nil && snapshot.directEntries?[omitted!] == nil,
-                  "omitted badges remain unknown, never clean or eligible through an ancestor summary")
+        try check(badges.entries.allSatisfy { snapshot.entries[$0.key] == $0.value },
+                  "every changed path retains its exact badge without compaction loss")
     }
 
     private static func requestsRemainBoundedAndRegistered() async throws {

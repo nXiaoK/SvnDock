@@ -505,140 +505,182 @@ public actor FinderSharedStore {
                 // removed without touching the replacement's newer entries.
                 break
             }
-            let nestedRoots = enabledRoots
-                .filter {
-                    $0.path != standardizedRoot
-                        && Self.path($0.path, isInside: standardizedRoot)
-                }
-            var entries: [String: BadgeKind]
-            var owners: [String: UUID]
-            var direct: [String: BadgeKind]
-            var updatedByRoot: [String: Date]
-            if let snapshot = try loadBadgeSnapshotForMutationUnlocked() {
-                entries = snapshot.entries
-                owners = snapshot.entryOwners ?? [:]
-                direct = snapshot.directEntries ?? [:]
-                updatedByRoot = snapshot.perRootUpdatedAt ?? [:]
-                try validateBadgeMetadata(snapshot)
-                for path in entries.keys {
-                    try validateAbsolute(path)
-                }
-                for path in owners.keys {
-                    try validateAbsolute(path)
-                    guard entries[path] != nil else {
-                        throw FinderSharedStoreError.badgeOwnerWithoutEntry(path)
-                    }
-                }
-            } else {
-                entries = [:]
-                owners = [:]
-                direct = [:]
-                updatedByRoot = [:]
-            }
-
+            let registeredRoots = enabledRoots.map { RegisteredRoot(id: $0.id, path: $0.path) }
+            var index = try loadBadgeIndexForMutation(registeredRoots: registeredRoots)
             switch mode {
             case let .registered(id):
-                // A status refresh is authoritative for this root except for
-                // independently registered nested working copies.
-                entries = entries.filter { path, _ in
-                    !Self.path(path, isInside: standardizedRoot)
-                        || nestedRoots.contains(where: {
-                            Self.path(path, isInside: $0.path)
-                        })
+                let nestedRoots = registeredRoots.filter {
+                    $0.path != standardizedRoot && Self.path($0.path, isInside: standardizedRoot)
                 }
-                owners = owners.filter { entries[$0.key] != nil }
-                direct = direct.filter { entries[$0.key] != nil }
-                let ownedReplacement = standardizedReplacement.filter { path, _ in
-                    !nestedRoots.contains(where: {
-                        Self.path(path, isInside: $0.path)
-                    })
+                let root = RegisteredRoot(id: id, path: standardizedRoot)
+                let records = standardizedReplacement.compactMap { path, badge -> FinderBadgeSnapshotRecord? in
+                    guard !nestedRoots.contains(where: { Self.path(path, isInside: $0.path) }) else { return nil }
+                    return .init(path: Self.relativeBadgePath(path, root: standardizedRoot),
+                                 badge: badge, directBadge: standardizedDirect[path])
                 }
-                entries.merge(ownedReplacement) { _, replacement in replacement }
-                for path in ownedReplacement.keys {
-                    owners[path] = id
-                    // A normal sparse App refresh intentionally drops cached
-                    // green nodes until the next observed-directory refresh.
-                    direct[path] = standardizedDirect[path]
-                }
-                updatedByRoot[standardizedRoot] = updatedAt
-
+                try writeBadgeShard(.init(root: root, updatedAt: updatedAt, entries: records))
+                index.roots.removeAll { $0.id == id }
+                index.roots.append(root)
             case let .unregistered(id):
-                // Remove only entries that still belong to the retired UUID.
-                // For legacy ownerless snapshots, delete a path only when no
-                // live registered root can own it; this fails safe during
-                // migration and a later live-root refresh removes any stale
-                // visual state.
-                entries = entries.filter { path, _ in
-                    guard Self.path(path, isInside: standardizedRoot) else {
-                        return true
-                    }
-                    if let owner = owners[path] {
-                        return owner != id
-                    }
-                    return enabledRoots.contains(where: {
-                        Self.path(path, isInside: $0.path)
-                    })
+                index.roots.removeAll { $0.id == id && $0.path == standardizedRoot }
+            }
+            let manifest = try encode(FinderBadgeSnapshotIndex(roots: index.roots))
+            guard manifest.count <= FinderSharedSchema.maximumBadgeSnapshotBytes else {
+                throw FinderSharedStoreError.badgeSnapshotMetadataTooLarge
+            }
+            try manifest.write(to: badgeSnapshotURL, options: .atomic)
+            if case let .unregistered(id) = mode, !index.roots.contains(where: { $0.id == id }) {
+                try? FileManager.default.removeItem(at: badgeShardURL(id: id))
+            }
+        }
+    }
+
+    private var badgeShardDirectoryURL: URL {
+        directoryURL.appendingPathComponent("badge-snapshots", isDirectory: true)
+    }
+
+    private func badgeShardURL(id: UUID) -> URL {
+        badgeShardDirectoryURL.appendingPathComponent(id.uuidString.lowercased()).appendingPathExtension("json")
+    }
+
+    private static func relativeBadgePath(_ path: String, root: String) -> String {
+        path == root ? "." : String(path.dropFirst(root.count + (root.hasSuffix("/") ? 0 : 1)))
+    }
+
+    private func writeBadgeShard(_ shard: FinderBadgeSnapshotShard) throws {
+        if mkdir(badgeShardDirectoryURL.path, 0o700) != 0, errno != EEXIST {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        var metadata = stat()
+        guard lstat(badgeShardDirectoryURL.path, &metadata) == 0,
+              metadata.st_uid == geteuid(), metadata.st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR),
+              metadata.st_mode & 0o077 == 0 else {
+            throw FinderSharedStoreError.unsafeBadgeSnapshotFile
+        }
+        let data = try encode(shard)
+        guard data.count <= FinderBadgeSnapshotShard.maximumBytes else { throw FinderSharedStoreError.badgeSnapshotMetadataTooLarge }
+        let url = badgeShardURL(id: shard.workingCopyID)
+        try data.write(to: url, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
+
+    private func loadBadgeIndexForMutation(registeredRoots: [RegisteredRoot]) throws -> FinderBadgeSnapshotIndex {
+        guard let data = try readBadgeData(from: badgeSnapshotURL, limit: FinderSharedSchema.maximumBadgeSnapshotBytes) else {
+            return .init(roots: [])
+        }
+        do {
+            let version = try decode(BadgeSnapshotVersion.self, from: data).schemaVersion
+            if version == FinderBadgeSnapshotIndex.version {
+                var index = try decode(FinderBadgeSnapshotIndex.self, from: data)
+                try validate(index.roots)
+                index.roots = index.roots.filter { root in registeredRoots.contains { $0.id == root.id && $0.path == root.path } }
+                return index
+            }
+            try validateSchema(version)
+            let legacy = try decode(BadgeSnapshot.self, from: data)
+            try validateBadgeMetadata(legacy)
+            for path in legacy.entries.keys { try validateAbsolute(path) }
+            for (path, _) in legacy.entryOwners ?? [:] {
+                try validateAbsolute(path)
+                guard legacy.entries[path] != nil else { throw FinderSharedStoreError.badgeOwnerWithoutEntry(path) }
+            }
+            var migrated: [RegisteredRoot] = []
+            for root in registeredRoots {
+                let nested = registeredRoots.filter { $0.path != root.path && Self.path($0.path, isInside: root.path) }
+                let records = legacy.entries.compactMap { path, badge -> FinderBadgeSnapshotRecord? in
+                    guard Self.path(path, isInside: root.path),
+                          !nested.contains(where: { Self.path(path, isInside: $0.path) }),
+                          legacy.entryOwners?[path] == nil || legacy.entryOwners?[path] == root.id else { return nil }
+                    return .init(path: Self.relativeBadgePath(path, root: root.path), badge: badge, directBadge: legacy.directEntries?[path])
                 }
-                owners = owners.filter { entries[$0.key] != nil }
-                direct = direct.filter { entries[$0.key] != nil }
-                if !enabledRoots.contains(where: { $0.path == standardizedRoot }) {
-                    updatedByRoot.removeValue(forKey: standardizedRoot)
+                if !records.isEmpty || legacy.perRootUpdatedAt?[root.path] != nil {
+                    let owned = !records.isEmpty && records.allSatisfy { record in
+                        let absolute = record.path == "." ? root.path : root.path + (root.path.hasSuffix("/") ? "" : "/") + record.path
+                        return legacy.entryOwners?[absolute] == root.id
+                    }
+                    try writeBadgeShard(.init(root: root, updatedAt: owned ? legacy.perRootUpdatedAt?[root.path] : nil, entries: records))
+                    migrated.append(root)
                 }
             }
-
-            try writeBadgeSnapshotUnlocked(BadgeSnapshot(entries: entries, entryOwners: owners,
-                directEntries: direct, perRootUpdatedAt: updatedByRoot))
+            return .init(roots: migrated)
+        } catch is DecodingError {
+            let quarantine = directoryURL.appendingPathComponent("badge-snapshot.corrupt-\(UUID().uuidString.lowercased()).json")
+            try FileManager.default.moveItem(at: badgeSnapshotURL, to: quarantine)
+            return .init(roots: [])
         }
+    }
+
+    private func readBadgeData(from url: URL, limit: Int) throws -> Data? {
+        let descriptor = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        guard descriptor >= 0 else {
+            if errno == ENOENT { return nil }
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        defer { try? handle.close() }
+        var metadata = stat()
+        guard fstat(descriptor, &metadata) == 0 else { throw POSIXError(.EIO) }
+        guard metadata.st_uid == geteuid(), metadata.st_nlink == 1,
+              metadata.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else {
+            throw FinderSharedStoreError.unsafeBadgeSnapshotFile
+        }
+        guard metadata.st_size <= limit else { throw CocoaError(.fileReadTooLarge) }
+        var data = Data()
+        while data.count <= limit {
+            guard let chunk = try handle.read(upToCount: min(65_536, limit + 1 - data.count)), !chunk.isEmpty else { break }
+            data.append(chunk)
+        }
+        guard data.count <= limit else { throw CocoaError(.fileReadTooLarge) }
+        return data
+    }
+
+    private func loadShardedBadgeSnapshot(_ index: FinderBadgeSnapshotIndex) throws -> BadgeSnapshot {
+        try validate(index.roots)
+        let registrations = try loadRegisteredRootsUnlocked().roots.filter(\.enabled)
+        var entries: [String: BadgeKind] = [:]
+        var owners: [String: UUID] = [:]
+        var direct: [String: BadgeKind] = [:]
+        var dates: [String: Date] = [:]
+        for root in index.roots where registrations.contains(where: { $0.id == root.id && $0.path == root.path }) {
+            guard let data = try readBadgeData(from: badgeShardURL(id: root.id), limit: FinderBadgeSnapshotShard.maximumBytes) else { continue }
+            let shard = try decode(FinderBadgeSnapshotShard.self, from: data)
+            guard shard.schemaVersion == FinderBadgeSnapshotIndex.version,
+                  shard.workingCopyID == root.id, shard.rootPath == root.path else {
+                throw FinderSharedStoreError.badgeRootNotRegistered(root.path)
+            }
+            let nested = registrations.filter { $0.path != root.path && Self.path($0.path, isInside: root.path) }
+            for record in shard.entries {
+                let components = record.path.split(separator: "/", omittingEmptySubsequences: false)
+                guard record.path == "." || (!record.path.hasPrefix("/") && !record.path.contains("\0")
+                    && components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." })) else {
+                    throw FinderSharedStoreError.badgePathOutsideWorkingCopy(path: record.path, root: root.path)
+                }
+                let path = record.path == "." ? root.path : root.path + (root.path.hasSuffix("/") ? "" : "/") + record.path
+                guard !nested.contains(where: { Self.path(path, isInside: $0.path) }) else { continue }
+                entries[path] = record.badge
+                owners[path] = root.id
+                direct[path] = record.directBadge
+            }
+            dates[root.path] = shard.updatedAt
+        }
+        return .init(generatedAt: index.generatedAt, entries: entries, entryOwners: owners,
+                     directEntries: direct, perRootUpdatedAt: dates)
     }
 
     private struct BadgeSnapshotVersion: Decodable {
         let schemaVersion: Int
     }
 
-    /// Recovery is restricted to decoding damage in this disposable cache.
-    /// Registry validation has already succeeded under the same writer lock;
-    /// filesystem errors, unsupported versions and invalid paths still fail.
-    private func loadBadgeSnapshotForMutationUnlocked() throws -> BadgeSnapshot? {
-        let descriptor = open(badgeSnapshotURL.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
-        guard descriptor >= 0 else {
-            let code = errno
-            if code == ENOENT { return nil }
-            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
-        }
-        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-        defer { try? handle.close() }
-        var attributes = stat()
-        guard fstat(descriptor, &attributes) == 0 else {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-        }
-        guard attributes.st_uid == geteuid(), attributes.st_nlink == 1,
-              (attributes.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG) else {
-            throw FinderSharedStoreError.unsafeBadgeSnapshotFile
-        }
-        let data = try handle.readToEnd() ?? Data()
-        do {
-            // Decode the version first: future versions can change other
-            // fields, and must never be mistaken for current-schema damage.
-            let version = try decode(BadgeSnapshotVersion.self, from: data)
-            try validateSchema(version.schemaVersion)
-            return try decode(BadgeSnapshot.self, from: data)
-        } catch is DecodingError {
-            let quarantineURL = directoryURL.appendingPathComponent(
-                "badge-snapshot.corrupt-\(UUID().uuidString.lowercased()).json"
-            )
-            try FileManager.default.moveItem(at: badgeSnapshotURL, to: quarantineURL)
-            // Starting empty discards all untrusted ownership and freshness.
-            // Only the current authoritative replacement will become fresh;
-            // unregister cleanup leaves every remaining root unknown.
-            return nil
-        }
-    }
-
     public func loadBadgeSnapshot() throws -> BadgeSnapshot {
         guard FileManager.default.fileExists(atPath: badgeSnapshotURL.path) else {
             return BadgeSnapshot(entries: [:])
         }
-        let snapshot = try decode(BadgeSnapshot.self, from: badgeSnapshotURL)
+        let data = try readBadgeData(from: badgeSnapshotURL, limit: FinderSharedSchema.maximumBadgeSnapshotBytes) ?? Data()
+        let version = try decode(BadgeSnapshotVersion.self, from: data).schemaVersion
+        if version == FinderBadgeSnapshotIndex.version {
+            return try loadShardedBadgeSnapshot(decode(FinderBadgeSnapshotIndex.self, from: data))
+        }
+        let snapshot = try decode(BadgeSnapshot.self, from: data)
         try validateSchema(snapshot.schemaVersion)
         for path in snapshot.entries.keys {
             try validateAbsolute(path)
@@ -847,7 +889,7 @@ public actor FinderSharedStore {
             var container = encoder.singleValueContainer()
             try container.encode(FinderSharedDateCoding.string(from: date))
         }
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.outputFormatting = [.withoutEscapingSlashes]
         return try encoder.encode(value)
     }
 

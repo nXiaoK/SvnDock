@@ -31,7 +31,7 @@ final class FinderCommandDispatcher {
     func dispatch(kind: FinderCommandKind, urls: [URL], expectedRoot: RegisteredRoot?) -> Bool {
         // Reload immediately before a write so stale Finder menus cannot target
         // a root the user has since disabled in the main application.
-        state.reload()
+        state.reloadRegisteredRoots()
         let canonicalURLs = Self.uniqueCanonicalURLs(urls)
         guard !canonicalURLs.isEmpty,
               let currentRoot = validatedCommonRoot(for: canonicalURLs),

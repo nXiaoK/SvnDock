@@ -53,14 +53,19 @@ struct BadgeSnapshotDocument: Codable, Sendable {
     /// Exact SVN states are separate from ancestor display summaries.
     let directEntries: [String: BadgeKind]?
     let perRootUpdatedAt: [String: String]?
+    let entryOwners: [String: UUID]?
+    let rootOwners: [String: UUID]?
 
     init(schemaVersion: Int, generatedAt: String?, entries: [String: BadgeKind],
-         directEntries: [String: BadgeKind]? = nil, perRootUpdatedAt: [String: String]? = nil) {
+         directEntries: [String: BadgeKind]? = nil, perRootUpdatedAt: [String: String]? = nil,
+         entryOwners: [String: UUID]? = nil, rootOwners: [String: UUID]? = nil) {
         self.schemaVersion = schemaVersion
         self.generatedAt = generatedAt
         self.entries = entries
         self.directEntries = directEntries
         self.perRootUpdatedAt = perRootUpdatedAt
+        self.entryOwners = entryOwners
+        self.rootOwners = rootOwners
     }
 }
 
@@ -376,4 +381,19 @@ private enum SVNDockTimestamp {
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
         return formatter.string(from: Date())
     }
+}
+
+struct FinderBadgeSnapshotIndexDocument: Decodable {
+    let schemaVersion: Int
+    let generatedAt: String
+    let roots: [RegisteredRoot]
+}
+
+struct FinderBadgeSnapshotShardDocument: Decodable {
+    static let maximumBytes = 32 * 1_024 * 1_024
+    let schemaVersion: Int
+    let workingCopyID: UUID
+    let rootPath: String
+    let updatedAt: String?
+    let entries: [[String]]
 }

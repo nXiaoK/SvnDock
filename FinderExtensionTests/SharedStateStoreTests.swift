@@ -17,7 +17,8 @@ final class SharedStateStoreTests: XCTestCase {
             entries: [rootURL.path: .conflicted, fixture.fileURL.path: .clean, secondFile.path: .clean],
             directEntries: [rootURL.path: .clean, fixture.fileURL.path: .clean, secondFile.path: .clean],
             perRootUpdatedAt: [fixture.root.path: formatter.string(from: now.addingTimeInterval(-59)),
-                               second.path: formatter.string(from: now)]
+                               second.path: formatter.string(from: now)],
+            rootOwners: [fixture.root.path: fixture.root.id, second.path: second.id]
         )).write(to: fixture.loader.badgeSnapshotURL!, options: .atomic)
         fixture.state.reload()
         XCTAssertEqual(fixture.state.badgeIdentifier(for: rootURL, at: now), FinderBadgeIdentifier.conflicted)
@@ -119,7 +120,7 @@ final class SharedStateStoreTests: XCTestCase {
         XCTAssertEqual(fixture.state.reload(), [fixture.root])
         try FileManager.default.removeItem(at: fixture.loader.registeredRootsURL!)
         XCTAssertTrue(fixture.state.reload().isEmpty)
-        XCTAssertEqual(fixture.loader.badgeLoads, 1)
+        XCTAssertEqual(fixture.loader.badgeLoads, 4)
     }
 
     func testReplacementDuringReadIsDetectedOnNextReload() throws {
@@ -132,7 +133,7 @@ final class SharedStateStoreTests: XCTestCase {
             try fixture.writeRoots([])
         }
 
-        XCTAssertEqual(fixture.state.reload(), [fixture.root])
+        XCTAssertTrue(fixture.state.reload().isEmpty)
         XCTAssertTrue(fixture.state.reload().isEmpty)
         XCTAssertEqual(fixture.loader.rootLoads, 2)
     }
@@ -171,6 +172,59 @@ final class SharedStateStoreTests: XCTestCase {
         XCTAssertEqual(firstDone.wait(timeout: .now() + 5), .success)
         XCTAssertEqual(secondDone.wait(timeout: .now() + 5), .success)
         XCTAssertTrue(fixture.state.registeredRoots().isEmpty)
+    }
+
+    func testSamePathNewOwnerCannotReuseCachedFreshness() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.writeRoots([fixture.root])
+        let now = Date()
+        try JSONEncoder().encode(BadgeSnapshotDocument(schemaVersion: 1, generatedAt: nil,
+            entries: [fixture.fileURL.path: .clean], directEntries: [fixture.fileURL.path: .clean],
+            perRootUpdatedAt: [fixture.root.path: ISO8601DateFormatter().string(from: now)],
+            rootOwners: [fixture.root.path: fixture.root.id]))
+            .write(to: fixture.loader.badgeSnapshotURL!)
+        fixture.state.reload()
+        XCTAssertTrue(fixture.state.isFresh(for: fixture.fileURL, at: now))
+        let replacement = RegisteredRoot(id: UUID(), path: fixture.root.path, displayName: nil, enabled: true)
+        try fixture.writeRoots([replacement])
+        fixture.loader.acceptedOwnerID = fixture.root.id
+        fixture.state.reloadRegisteredRoots()
+        XCTAssertTrue(!fixture.state.isFresh(for: fixture.fileURL, at: now))
+        XCTAssertNil(fixture.state.badge(for: fixture.fileURL))
+        fixture.state.reload()
+        XCTAssertTrue(!fixture.state.isFresh(for: fixture.fileURL, at: now))
+        XCTAssertNil(fixture.state.badge(for: fixture.fileURL))
+        XCTAssertEqual(fixture.state.registeredRoots(), [replacement])
+    }
+
+    func testRegistryRevalidationDoesNotWaitForBadgeDecodeOrRestoreOldRoots() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        try fixture.writeRoots([fixture.root])
+        try fixture.writeBadges(.modified)
+        let decoding = DispatchSemaphore(value: 0)
+        let finish = DispatchSemaphore(value: 0)
+        let done = DispatchSemaphore(value: 0)
+        defer { finish.signal() }
+        fixture.loader.afterLoadingBadges = {
+            fixture.loader.afterLoadingBadges = nil
+            decoding.signal()
+            finish.wait()
+        }
+        let state = fixture.state
+        DispatchQueue.global().async { state.reload(); done.signal() }
+        XCTAssertEqual(decoding.wait(timeout: .now() + 5), .success)
+        try fixture.writeRoots([])
+        let start = Date()
+        state.reloadRegisteredRoots()
+        XCTAssertTrue(Date().timeIntervalSince(start) < 0.5)
+        XCTAssertTrue(state.registeredRoots().isEmpty)
+        finish.signal()
+        XCTAssertEqual(done.wait(timeout: .now() + 5), .success)
+        XCTAssertTrue(state.registeredRoots().isEmpty)
+        XCTAssertNil(state.badge(for: fixture.fileURL))
+        XCTAssertTrue(!state.isFresh(for: fixture.fileURL))
     }
 
     private final class Fixture {
@@ -212,6 +266,8 @@ final class SharedStateStoreTests: XCTestCase {
         var rootLoads = 0
         var badgeLoads = 0
         var afterLoadingRoots: (() throws -> Void)?
+        var afterLoadingBadges: (() throws -> Void)?
+        var acceptedOwnerID: UUID?
 
         init(directory: URL) {
             registeredRootsURL = directory.appendingPathComponent("registered-roots.json")
@@ -229,9 +285,18 @@ final class SharedStateStoreTests: XCTestCase {
 
         func loadBadgeSnapshot() throws -> BadgeSnapshotDocument {
             badgeLoads += 1
-            return try JSONDecoder().decode(
+            let snapshot = try JSONDecoder().decode(
                 BadgeSnapshotDocument.self, from: Data(contentsOf: badgeSnapshotURL!)
             )
+            if let acceptedOwnerID {
+                let roots = try JSONDecoder().decode(RegisteredRootsDocument.self,
+                    from: Data(contentsOf: registeredRootsURL!)).roots
+                if !roots.contains(where: { $0.id == acceptedOwnerID }) {
+                    return BadgeSnapshotDocument(schemaVersion: 1, generatedAt: nil, entries: [:])
+                }
+            }
+            try afterLoadingBadges?()
+            return snapshot
         }
     }
 }
