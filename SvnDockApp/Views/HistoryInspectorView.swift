@@ -253,7 +253,7 @@ struct HistoryInspectorView: View {
                     cancelCompactSelection()
                     showsCompactDetail = true
                 } label: {
-                    Label("查看所选提交 r\(request.revision)", systemImage: "doc.text.magnifyingglass")
+                    Label("查看所选提交 r\(String(request.revision))", systemImage: "doc.text.magnifyingglass")
                         .font(.system(size: 11))
                         .frame(maxWidth: .infinity, minHeight: 28)
                         .contentShape(Rectangle())

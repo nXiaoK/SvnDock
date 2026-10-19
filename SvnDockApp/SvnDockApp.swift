@@ -51,7 +51,7 @@ struct SvnDockApplication: App {
             if let request {
                 HistoryRevisionView(store: store, request: request, expanded: true)
                     .frame(minWidth: 960, minHeight: 560)
-                    .navigationTitle("r\(request.revision) — 提交详情")
+                    .navigationTitle("r\(String(request.revision)) — 提交详情")
             }
         }
         .defaultSize(width: 1_240, height: 800)

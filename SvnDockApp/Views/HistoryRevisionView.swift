@@ -268,7 +268,7 @@ struct HistoryRevisionView: View {
                             .truncationMode(.middle)
                             .help(change.path)
                         if let source = change.copyFromPath, let revision = change.copyFromRevision {
-                            Text("来源 r\(revision) · \(source)")
+                            Text("来源 r\(String(revision)) · \(source)")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
@@ -311,7 +311,7 @@ struct HistoryRevisionView: View {
             Divider()
             if let change = model.selectedChange {
                 if model.isLoadingDiff {
-                    ProgressView("正在读取 r\(request.revision) 的文件差异…")
+                    ProgressView("正在读取 r\(String(request.revision)) 的文件差异…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let error = model.diffErrorMessage {
                     errorState("无法读取历史差异", message: error) { model.select(change.path, force: true) }

@@ -44,7 +44,7 @@ private struct FileRestoreSheet: View {
                     .disabled(isLoading || SvnDockFileRestorePlan.parseRevision(revisionInput) == nil)
             }
             if let revision = SvnDockFileRestorePlan.parseRevision(revisionInput) {
-                Text("还原至 r\(revision) 提交之前，即 r\(revision - 1) 的状态。")
+                Text("还原至 r\(String(revision)) 提交之前，即 r\(String(revision - 1)) 的状态。")
             }
             Text("文件内容和 SVN 属性将恢复为历史状态，形成待提交的本地变更。仓库不会自动提交；有未提交修改的文件需先提交或另行保存。")
                 .font(.callout).foregroundStyle(.secondary)
@@ -52,7 +52,7 @@ private struct FileRestoreSheet: View {
             if let plan {
                 GroupBox {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("当前工作版本 r\(plan.baseRevision) → 目标 r\(plan.targetRevision)").bold()
+                        Text("当前工作版本 r\(String(plan.baseRevision)) → 目标 r\(String(plan.targetRevision))").bold()
                         Text("已确认目标文件存在。还原后可查看差异并提交；也可使用普通“还原”放弃此次本地变更。")
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(4)
                 }
