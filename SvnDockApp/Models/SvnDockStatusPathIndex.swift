@@ -5,10 +5,14 @@ import Foundation
 struct SvnDockStatusPathIndex: Sendable {
     private let idsByPath: [String: SvnDockStatusEntry.ID]
     private let paths: [String]
+    let orderedEntryIDs: [SvnDockStatusEntry.ID]
 
     init(entries: [SvnDockStatusEntry]) {
-        idsByPath = Dictionary(entries.map { ($0.relativePath, $0.id) }, uniquingKeysWith: { first, _ in first })
-        paths = idsByPath.keys.sorted()
+        let idsByPath = Dictionary(entries.map { ($0.relativePath, $0.id) }, uniquingKeysWith: { first, _ in first })
+        self.idsByPath = idsByPath
+        let paths = idsByPath.keys.sorted()
+        self.paths = paths
+        orderedEntryIDs = paths.compactMap { idsByPath[$0] }
     }
 
     func exactID(for relativePath: String) -> SvnDockStatusEntry.ID? { idsByPath[relativePath] }

@@ -148,6 +148,13 @@ enum StoreRegressionChecks {
         store.inspectorTab = .information
         try check(store.statusListPresentation.revision == revision,
                   "selection and inspector changes never rebuild the tree")
+        store.selectedEntryIDs = Set(entries.map(\.id))
+        var refreshed = Array(entries.dropLast())
+        refreshed[0].status = .replaced
+        store.apply(SvnDockStatusSnapshot(entries: refreshed), to: copy.id)
+        try check(store.selectedEntries.count == refreshed.count
+                    && store.selectedEntries.first { $0.id == refreshed[0].id }?.status == .replaced,
+                  "a source refresh resolves surviving values even when stale IDs are removed incrementally")
     }
 
     @MainActor

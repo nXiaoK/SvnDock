@@ -418,9 +418,11 @@ final class StatusListStore {
         statusRecoveryMessage = nil
         resetDirectoryTree()
         statusSnapshot = loadedSnapshot
-        workspace.selectedEntryIDs = Set(workspace.selectedEntryIDs.filter {
+        let retainedSelection = Set(workspace.selectedEntryIDs.filter {
             loadedSnapshot.containsEntry(withID: $0)
         })
+        workspace.selectedEntryIDs = retainedSelection
+        workspace.selection.reconcile(retainedSelection, resolving: statusEntry(withID:))
         filteredStatusEntries = []
         filteredEntryCount = 0
         displayedEntries = []

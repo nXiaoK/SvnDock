@@ -329,7 +329,7 @@ struct SvnDockStatusEntry: Identifiable, Hashable, Sendable {
 /// Immutable, precomputed status data returned by a service refresh.
 ///
 /// Sorting and indexing can be expensive for large working copies, so the
-/// service builds this value on its actor before publishing it to SwiftUI.
+/// service builds this value off its actor before publishing it to SwiftUI.
 struct SvnDockStatusSnapshot: Sendable {
     static let empty = SvnDockStatusSnapshot(entries: [])
 
