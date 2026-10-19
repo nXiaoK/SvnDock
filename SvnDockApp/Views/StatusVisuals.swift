@@ -232,7 +232,7 @@ struct SvnDockSegmentedControl<Value: Hashable>: View {
                         .font(.system(size: 11, weight: selection == value ? .semibold : .regular))
                         .foregroundStyle(selection == value ? SvnDockTheme.accent : SvnDockTheme.secondaryText)
                         .padding(.horizontal, 8)
-                        .frame(height: 28)
+                        .frame(height: 24)
                         .background(selection == value ? SvnDockTheme.accent.opacity(0.12) : .clear,
                                     in: RoundedRectangle(cornerRadius: 6))
                         .contentShape(Rectangle())

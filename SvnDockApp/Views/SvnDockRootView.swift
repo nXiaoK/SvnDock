@@ -6,40 +6,13 @@ import UniformTypeIdentifiers
 struct SvnDockRootView: View {
     @Bindable var store: SvnDockStore
 
-    @FocusState private var isSearchFocused: Bool
     @State private var isRemoteStatusPresented = false
-
+    @State private var showsWorkingCopyInfo = false
+    @State private var showsOperationRecords = false
     var body: some View {
         let importRequest = store.fileImportRequest
-        VStack(spacing: 0) {
-            commandBar
-            Divider().overlay(SvnDockTheme.border)
-            HSplitView {
-                WorkingCopySidebar(store: store)
-                    .frame(minWidth: 200, idealWidth: 232, maxWidth: 260)
-                VStack(spacing: 0) {
-                    workingCopyHeader
-                    Divider().overlay(SvnDockTheme.border)
-                    HSplitView {
-                        StatusListView(store: store)
-                            .frame(minWidth: 300, idealWidth: 370, maxWidth: 560)
-                        InspectorView(store: store)
-                            .frame(minWidth: 430, maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                }
-                .frame(minWidth: 760, maxWidth: .infinity, maxHeight: .infinity)
-            }
-            Divider().overlay(SvnDockTheme.border)
-            SvnDockTransferProgressView(model: store.transferProgress)
-            OperationRecordBar(store: store)
-        }
-        .background(SvnDockTheme.surface)
-        .foregroundStyle(SvnDockTheme.text)
-        .tint(SvnDockTheme.accent)
-        .frame(minWidth: 1080, minHeight: 680)
-        .task {
-            await store.startIfNeeded()
-        }
+        workspace
+        .task { await store.startIfNeeded() }
         .onChange(of: store.selectedWorkingCopyID) {
             isRemoteStatusPresented = false
             let selectedID = store.selectedWorkingCopyID
@@ -164,246 +137,124 @@ struct SvnDockRootView: View {
         .modifier(MissingDeletionPresentationModifier(store: store))
     }
 
-    private var commandBar: some View {
-        HStack(spacing: 18) {
-            HStack(spacing: 12) {
-                Image(systemName: "externaldrive.fill")
-                    .font(.system(size: 28, weight: .medium))
-                    .foregroundStyle(SvnDockTheme.accent.gradient)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("SvnDock")
-                        .font(.system(size: 19, weight: .semibold))
-                }
-            }
-            Spacer(minLength: 12)
-            HStack(spacing: 8) {
-                command("刷新本地", symbol: "arrow.clockwise",
-                        disabled: store.selectedWorkingCopy == nil || store.isInteractionBlocked) {
-                    Task { await store.reloadSelectedWorkingCopy() }
-                }
-                command("检查服务器", symbol: "network",
-                        disabled: store.selectedWorkingCopy == nil || store.isInteractionBlocked
-                            || store.selectedRemoteStatus.isChecking) {
-                    isRemoteStatusPresented = true
-                    Task { await store.checkSelectedRemoteStatus() }
-                }
-                command("更新", symbol: "arrow.triangle.2.circlepath",
-                        disabled: store.selectedWorkingCopy == nil || store.isInteractionBlocked) {
-                    Task { await store.updateSelectedWorkingCopy() }
-                }
-                command("提交", symbol: "icloud.and.arrow.up",
-                        disabled: !store.hasPendingChanges || store.isInteractionBlocked) {
-                    store.requestCommit()
-                }
-                command("历史", symbol: "clock",
-                        disabled: store.selectedWorkingCopy == nil || store.selectedEntryIDs.count > 1 || store.isInteractionBlocked) {
-                    Task { await store.showHistoryForSelection() }
-                }
-                Menu {
-                    Button("从 SVN 仓库检出…") { store.requestCheckout() }
-                        .disabled(store.isInteractionBlocked)
-                    Button("还原文件至指定版本前…") {
-                        if let copy = store.selectedWorkingCopy { store.requestFileRestoreImporter(for: copy) }
+    private var workspace: some View {
+        VStack(spacing: 0) {
+            HSplitView {
+                WorkingCopySidebar(store: store)
+                    .frame(minWidth: 200, idealWidth: 232, maxWidth: 260)
+                VStack(spacing: 0) {
+                    HSplitView {
+                        StatusListView(store: store)
+                            .frame(minWidth: 300, idealWidth: 370, maxWidth: 560)
+                        InspectorView(store: store)
+                            .frame(minWidth: 430, maxWidth: .infinity, maxHeight: .infinity)
                     }
-                    .disabled(store.selectedWorkingCopy == nil || store.isInteractionBlocked)
-                    Button("清理工作副本…") {
-                        Task { await store.cleanupSelectedWorkingCopy() }
-                    }
-                    .disabled(store.selectedWorkingCopy == nil || store.isInteractionBlocked)
-                    Divider()
-                    Button("添加工作副本…") { store.requestDirectoryImport() }
-                        .disabled(store.isInteractionBlocked)
-                } label: {
-                    commandLabel("更多", symbol: "ellipsis")
                 }
-                .menuStyle(.button)
-                .buttonStyle(SvnDockPlainButtonStyle())
-                .menuIndicator(.hidden)
-                .fixedSize()
+                .frame(minWidth: 760, maxWidth: .infinity, maxHeight: .infinity)
             }
-            HStack(spacing: 9) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 15))
-                TextField("搜索文件或路径…", text: $store.searchQuery)
-                    .textFieldStyle(.plain)
-                    .focused($isSearchFocused)
-                    .accessibilityLabel("搜索文件或路径")
-                if !store.searchQuery.isEmpty {
-                    Button {
-                        store.searchQuery = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .frame(width: 32, height: 32)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(SvnDockPlainButtonStyle())
-                    .accessibilityLabel("清除搜索")
-                }
-                Button {
-                    isSearchFocused = true
-                } label: {
-                    Text("⌘ K")
-                        .font(.system(size: 11, weight: .medium))
-                        .padding(.horizontal, 6)
-                        .frame(minWidth: 38, minHeight: 32)
-                        .contentShape(Rectangle())
-                        .background(SvnDockTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 4))
-                }
-                .buttonStyle(SvnDockPlainButtonStyle(cornerRadius: 4))
-                .keyboardShortcut("k", modifiers: .command)
-                .accessibilityLabel("聚焦搜索")
-            }
-            .foregroundStyle(SvnDockTheme.secondaryText)
-            .padding(.horizontal, 12)
-            .frame(minWidth: 230, idealWidth: 330, maxWidth: 390)
-            .frame(height: 38)
-            .svnDockSurface(cornerRadius: 12)
+            SvnDockTransferProgressView(model: store.transferProgress)
+            OperationRecordBar(store: store)
         }
-        .padding(.horizontal, 22)
-        .frame(height: 66)
-        .background(LinearGradient(
-            colors: [SvnDockTheme.sidebar.opacity(0.8), SvnDockTheme.subtleSurface],
-            startPoint: .leading, endPoint: .trailing
-        ))
+        .background(SvnDockTheme.surface)
+        .foregroundStyle(SvnDockTheme.text)
+        .tint(SvnDockTheme.accent)
+        .frame(minWidth: 1080, minHeight: 680)
+        .navigationTitle(store.selectedWorkingCopy?.name ?? "SvnDock")
+        .navigationSubtitle(workspaceSubtitle)
+        .searchable(text: $store.searchQuery, placement: .toolbar, prompt: "搜索文件或路径")
+        .toolbar { workspaceToolbar }
     }
 
-    private func command(_ title: String, symbol: String, disabled: Bool,
-                         action: @escaping () -> Void) -> some View {
-        Button(action: action) { commandLabel(title, symbol: symbol) }
-            .buttonStyle(SvnDockPlainButtonStyle())
-            .disabled(disabled)
-            .help(title)
-    }
-
-    private func commandLabel(_ title: String, symbol: String) -> some View {
-        VStack(spacing: 5) {
-            Image(systemName: symbol)
-                .font(.system(size: 20, weight: .regular))
-                .frame(height: 23)
-            Text(title)
-                .font(.system(size: 11))
-                .foregroundStyle(SvnDockTheme.secondaryText)
-        }
-        .frame(width: title.count > 4 ? 68 : 48, height: 54)
-        .contentShape(Rectangle())
-    }
-
-    private var workingCopyHeader: some View {
-        HStack(spacing: 16) {
-            SvnDockFolderIcon(size: 31)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 12) {
-                    Text(store.selectedWorkingCopy?.name ?? "选择工作副本")
-                        .font(.system(size: 19, weight: .semibold))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    if let copy = store.selectedWorkingCopy {
-                        revisionLabel(copy)
-                    }
-                }
-                if let copy = store.selectedWorkingCopy {
-                    identityLine(copy.repositoryURL?.absoluteString ?? "仓库地址尚未读取",
-                                 symbol: "network", copyLabel: "复制仓库地址",
-                                 canCopy: copy.repositoryURL != nil)
-                    identityLine(copy.rootURL.path(percentEncoded: false),
-                                 symbol: "folder", copyLabel: "复制本地路径")
-                } else {
-                    Text("添加本地 SVN 目录，开始管理变更")
-                        .font(.system(size: 12))
-                        .foregroundStyle(SvnDockTheme.secondaryText)
-                }
+    @ToolbarContentBuilder
+    private var workspaceToolbar: some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button { Task { await store.reloadSelectedWorkingCopy() } } label: {
+                Label("刷新本地", systemImage: "arrow.clockwise")
             }
-            Spacer(minLength: 12)
+            .disabled(store.selectedWorkingCopy == nil || store.isInteractionBlocked)
+            .help("读取本地 SVN 状态（⌘R）")
+            Button {
+                isRemoteStatusPresented = true
+                Task { await store.checkSelectedRemoteStatus() }
+            } label: { Label("检查服务器", systemImage: "network") }
+            .disabled(store.selectedWorkingCopy == nil || store.isInteractionBlocked || store.selectedRemoteStatus.isChecking)
+            .help(store.selectedRemoteStatus.summary + "；手动检查服务器（⇧⌘R）")
+            .popover(isPresented: $isRemoteStatusPresented) { RemoteStatusPopover(store: store) }
+            Button { Task { await store.updateSelectedWorkingCopy() } } label: {
+                Label("更新", systemImage: "arrow.down.to.line")
+            }
+            .disabled(store.selectedWorkingCopy == nil || store.isInteractionBlocked)
+            Button { store.requestCommit() } label: { Label("提交", systemImage: "arrow.up.to.line") }
+                .disabled(!store.hasPendingChanges || store.isInteractionBlocked)
+                .help(commitHelp)
+                .accessibilityIdentifier("workspace.commit")
+            Button { Task { await store.showHistoryForSelection() } } label: {
+                Label("历史", systemImage: "clock.arrow.circlepath")
+            }
+            .disabled(store.selectedWorkingCopy == nil || store.selectedEntryIDs.count > 1 || store.isReadOnlyInteractionBlocked)
+            .help("查看所选项目或工作副本历史（⌘Y）")
+            Menu {
+                Button("推荐忽略项…") { store.requestIgnoreRecommendations() }
+                Button("还原文件至指定版本前…") {
+                    if let copy = store.selectedWorkingCopy { store.requestFileRestoreImporter(for: copy) }
+                }
+                Button("清理工作副本…") { Task { await store.cleanupSelectedWorkingCopy() } }
+                Button("更新全部工作副本") {
+                    Task { await store.update(workingCopyIDs: Set(store.workingCopies.map(\.id))) }
+                }
+            } label: { Label("更多操作", systemImage: "ellipsis") }
+            .disabled(store.selectedWorkingCopy == nil || store.isInteractionBlocked)
+            Button { showsWorkingCopyInfo = true } label: { Label("工作副本信息", systemImage: "info.circle") }
+                .disabled(store.selectedWorkingCopy == nil)
+                .popover(isPresented: $showsWorkingCopyInfo) { workingCopyInformation }
+            Button { showsOperationRecords = true } label: {
+                Label("操作记录", systemImage: store.operationRecords.contains { $0.outcome != .success }
+                      ? "exclamationmark.circle" : "clock")
+            }
+            .help("查看本次运行的操作记录")
+            .popover(isPresented: $showsOperationRecords) { OperationRecordPopover(records: store.operationRecords) }
+        }
+    }
+
+    private var workspaceSubtitle: String {
+        guard let copy = store.selectedWorkingCopy else { return "添加或检出 SVN 工作副本" }
+        var parts = [copy.branchDisplayName]
+        if let revision = copy.revision { parts.append("r\(revision)") }
+        if let date = copy.lastRefreshedAt { parts.append("本地 \(date.formatted(date: .omitted, time: .shortened))") }
+        parts.append(store.selectedRemoteStatus.summary)
+        return parts.joined(separator: " · ")
+    }
+
+    private var commitHelp: String {
+        if store.selectedWorkingCopy == nil { return "请先选择工作副本" }
+        if store.isInteractionBlocked { return "当前副本正在执行操作或等待确认" }
+        if !store.hasPendingChanges { return "没有可提交的变更；未纳管文件需要先添加" }
+        return "选择文件并填写提交说明（⌘↩）"
+    }
+
+    private var workingCopyInformation: some View {
+        VStack(alignment: .leading, spacing: 12) {
             if let copy = store.selectedWorkingCopy {
-                Divider().frame(height: 54)
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 6) {
-                        if store.isBusy {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Image(systemName: copy.counts.conflicts > 0 ? "exclamationmark.triangle" : "internaldrive")
-                                .foregroundStyle(copy.counts.conflicts > 0 ? SvnDockTheme.red : SvnDockTheme.secondaryText)
-                        }
-                        Text(copy.localStatusSummary)
-                            .font(.system(size: 12, weight: .medium))
-                    }
-                    .help(copy.localStatusDetail)
-                    remoteStatusButton
-                    if let operation = store.activeOperation {
-                        Text(operation.kind.displayName)
-                            .font(.system(size: 10))
-                            .foregroundStyle(SvnDockTheme.secondaryText)
-                    } else if let refreshedAt = copy.lastRefreshedAt {
-                        Text("本地刷新 \(refreshedAt.formatted(date: .omitted, time: .shortened))")
-                            .font(.system(size: 10))
-                            .foregroundStyle(SvnDockTheme.secondaryText)
-                    }
+                Text(copy.name).font(.headline)
+                Text(copy.rootURL.path(percentEncoded: false)).textSelection(.enabled)
+                if let repository = copy.repositoryURL {
+                    Text(repository.absoluteString).textSelection(.enabled)
+                    Button("复制仓库地址") { SvnDockFileActions.copy(repository.absoluteString) }
                 }
-                .fixedSize(horizontal: true, vertical: false)
-            } else if let operation = store.activeOperation {
-                ProgressView().controlSize(.small)
-                Text(operation.detail ?? operation.kind.displayName)
-                    .font(.system(size: 12))
-                    .foregroundStyle(SvnDockTheme.secondaryText)
+                Button("复制本地路径") { SvnDockFileActions.copy(copy.rootURL.path(percentEncoded: false)) }
+                Button("在 Finder 中显示") { SvnDockFileActions.reveal(copy.rootURL) }
+                if let warning = store.metadataWarningsByWorkingCopyID[copy.id] {
+                    Label(warning, systemImage: "exclamationmark.triangle").foregroundStyle(SvnDockTheme.modified)
+                }
             }
-        }
-        .padding(.horizontal, 24)
-        .frame(height: 98)
-        .background(SvnDockTheme.subtleSurface.opacity(0.5))
-    }
-
-    private func revisionLabel(_ copy: SvnDockWorkingCopy) -> some View {
-        HStack(spacing: 7) {
-            Text("根目录基线").foregroundStyle(SvnDockTheme.secondaryText)
-            Text(verbatim: copy.revision.map { "r\($0)" } ?? "—")
-                .foregroundStyle(SvnDockTheme.accent)
-                .fontWeight(.semibold)
+            if let error = store.finderIntegrationError {
+                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(SvnDockTheme.red)
+                Button("重试 Finder 集成") { Task { await store.retryFinderIntegration() } }
+            }
         }
         .font(.system(size: 12))
-        .fixedSize()
-        .help("这是工作副本根目录的基线修订号；子目录和文件可能处于不同修订。")
-    }
-
-    private func identityLine(_ value: String, symbol: String, copyLabel: String,
-                              canCopy: Bool = true) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: symbol).frame(width: 13)
-            Text(verbatim: value)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .textSelection(.enabled)
-        }
-        .font(.system(size: 11))
-        .foregroundStyle(SvnDockTheme.secondaryText)
-        .help(value)
-        .contextMenu {
-            Button(copyLabel) {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(value, forType: .string)
-            }
-            .disabled(!canCopy)
-        }
-    }
-
-    private var remoteStatusButton: some View {
-        Button {
-            isRemoteStatusPresented = true
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: store.selectedRemoteStatus.lastError == nil ? "network" : "exclamationmark.triangle")
-                Text(store.selectedRemoteStatus.summary)
-                Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
-            }
-            .font(.system(size: 11))
-            .foregroundStyle(SvnDockTheme.accent)
-            .padding(.vertical, 3)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(SvnDockPlainButtonStyle())
-        .help("查看服务器检查时间与受影响路径；本地刷新不会检查服务器。")
-        .popover(isPresented: $isRemoteStatusPresented, arrowEdge: .bottom) {
-            RemoteStatusPopover(store: store)
-        }
+        .padding(16)
+        .frame(width: 420, alignment: .leading)
     }
 
     private func resumeFinderQueueAfterPresentation() {

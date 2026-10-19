@@ -4,61 +4,45 @@ import SwiftUI
 struct OperationRecordBar: View {
     @Bindable var store: SvnDockStore
     @State private var isPresented = false
+    @State private var showsLatest = false
 
     var body: some View {
-        Button {
-            isPresented = true
-        } label: {
-            HStack(spacing: 8) {
-                if let latest = store.operationRecords.first {
-                    Image(systemName: latest.outcome.symbol)
-                        .foregroundStyle(outcomeColor(latest.outcome))
-                    Text("\(latest.workingCopyName) · \(latest.summary)")
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Spacer(minLength: 12)
-                    Text(latest.finishedAt, style: .time)
-                        .foregroundStyle(SvnDockTheme.secondaryText)
-                } else {
-                    Image(systemName: "clock")
-                    Text("本次运行暂无更新、提交或冲突处理记录")
-                        .foregroundStyle(SvnDockTheme.secondaryText)
-                    Spacer(minLength: 12)
+        Group {
+            if let latest = store.operationRecords.first, showsLatest {
+                Button {
+                    isPresented = true
+                    showsLatest = false
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: latest.outcome.symbol)
+                            .foregroundStyle(outcomeColor(latest.outcome))
+                        Text("\(latest.workingCopyName) · \(latest.summary)")
+                            .lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 12)
+                        Text(latest.finishedAt, style: .time)
+                        Text("操作记录（\(store.operationRecords.count)）")
+                            .foregroundStyle(SvnDockTheme.accent)
+                    }
+                    .font(.system(size: 11))
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 32)
+                    .contentShape(Rectangle())
                 }
-                let failedCount = store.operationRecords.filter { $0.outcome == .failure }.count
-                let uncertainCount = store.operationRecords.filter { $0.outcome == .uncertain }.count
-                if failedCount > 0 {
-                    Label("\(failedCount) 失败", systemImage: "exclamationmark.circle")
-                        .foregroundStyle(SvnDockTheme.red)
-                        .fixedSize()
-                        .help("最近操作记录中的失败次数；点击查看对应工作副本。")
-                }
-                if uncertainCount > 0 {
-                    Label("\(uncertainCount) 待确认", systemImage: "questionmark.circle")
-                        .foregroundStyle(.orange)
-                        .fixedSize()
-                        .help("最近操作记录中仍需检查仓库历史或本地状态的结果。")
-                }
-                Text("操作记录\(store.operationRecords.isEmpty ? "" : "（\(store.operationRecords.count)）")")
-                    .foregroundStyle(SvnDockTheme.accent)
-                    .fixedSize()
-                Image(systemName: "chevron.up")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(SvnDockTheme.accent)
+                .buttonStyle(SvnDockPlainButtonStyle(cornerRadius: 0))
+                .background(SvnDockTheme.subtleSurface)
+                .help("查看本次运行最近 30 条操作结果")
+                .accessibilityIdentifier("operations.showRecords")
             }
-            .font(.system(size: 11))
-            .padding(.horizontal, 16)
-            .frame(minHeight: 34)
-            .frame(maxWidth: .infinity)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(SvnDockPlainButtonStyle(cornerRadius: 0))
-        .background(SvnDockTheme.subtleSurface)
-        .help("查看本次运行最近 30 条更新、提交与冲突处理结果")
-        .accessibilityIdentifier("operations.showRecords")
-        .popover(isPresented: $isPresented, arrowEdge: .top) {
-            OperationRecordPopover(records: store.operationRecords)
+        .task(id: store.operationRecords.first?.id) {
+            guard let latest = store.operationRecords.first else { showsLatest = false; return }
+            showsLatest = true
+            if latest.outcome == .success {
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                showsLatest = false
+            }
         }
+        .popover(isPresented: $isPresented) { OperationRecordPopover(records: store.operationRecords) }
     }
 }
 
