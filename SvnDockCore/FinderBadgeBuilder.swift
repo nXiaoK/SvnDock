@@ -26,10 +26,10 @@ public enum FinderBadgeBuilder {
         let preferred = Set(preferredPaths)
         // Finder's actually requested icons win over arbitrary dictionary
         // order when a directory exceeds the optional green-badge budget.
-        let ordered = statuses.filter { preferred.contains($0.fileURL(relativeTo: workingCopy).path) }
-            + statuses.filter { !preferred.contains($0.fileURL(relativeTo: workingCopy).path) }
-        for entry in ordered {
-            let path = entry.fileURL(relativeTo: workingCopy).standardizedFileURL.path
+        let paths = statuses.map { (entry: $0, path: $0.fileURL(relativeTo: workingCopy).standardizedFileURL.path) }
+        let ordered = preferred.isEmpty ? paths
+            : paths.filter { preferred.contains($0.path) } + paths.filter { !preferred.contains($0.path) }
+        for (entry, path) in ordered {
             guard contains(path, root: root), !excluded.contains(where: { contains(path, root: $0) }),
                   entry.isFileExternal != true, entry.status != .external else { continue }
             let badge: BadgeKind
@@ -52,11 +52,15 @@ public enum FinderBadgeBuilder {
 
         var display = direct
         for (path, badge) in direct where badge != .ignored && badge != .clean {
-            var parent = URL(fileURLWithPath: path).deletingLastPathComponent().path
+            var parent = (path as NSString).deletingLastPathComponent
             while contains(parent, root: root) {
-                display[parent] = higherPriority(display[parent], badge)
+                let summary = higherPriority(display[parent], badge)
+                // An equal or stronger ancestor state has either propagated
+                // already or will propagate from its own direct entry.
+                if display[parent] == summary { break }
+                display[parent] = summary
                 if parent == root { break }
-                parent = URL(fileURLWithPath: parent).deletingLastPathComponent().path
+                parent = (parent as NSString).deletingLastPathComponent
             }
         }
         return FinderBadgeEntries(entries: display, directEntries: direct)

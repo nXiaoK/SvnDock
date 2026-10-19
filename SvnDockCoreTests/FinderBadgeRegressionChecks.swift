@@ -48,6 +48,15 @@ enum FinderBadgeRegressionChecks {
                     && badges.entries["/tmp/finder-badges/directory-external"] == nil
                     && badges.entries["/tmp/outside.txt"] == nil,
                   "unknown states and foreign paths never acquire green or aggregate badges")
+        let overlapping = [StatusEntry(path: "src", status: .conflicted),
+            StatusEntry(path: "src/deep/modified.txt", status: .modified),
+            StatusEntry(path: "src/deep/nested/added.txt", status: .added)]
+        for statuses in [overlapping, Array(overlapping.reversed())] {
+            let aggregated = FinderBadgeBuilder.build(from: statuses, in: copy)
+            try check(aggregated.entries[copy.canonicalPath] == .conflicted
+                        && aggregated.entries[copy.canonicalPath + "/src/deep"] == .modified,
+                      "ancestor propagation keeps stronger direct states independent of input order")
+        }
         let ignoredOnly = FinderBadgeBuilder.build(from: [StatusEntry(path: "cache", status: .ignored)], in: copy)
         try check(ignoredOnly.entries[copy.canonicalPath] == nil, "ignored items do not dirty their ancestors")
 

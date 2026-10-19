@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 #if canImport(FoundationXML)
 import FoundationXML
 #endif
@@ -428,11 +429,11 @@ private final class StatusXMLDelegate: NSObject, XMLParserDelegate {
             url = workingCopyURL.appendingPathComponent(path).standardizedFileURL
         }
 
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
-            return .unknown
-        }
-        return isDirectory.boolValue ? .directory : .file
+        var metadata = stat()
+        guard lstat(url.path, &metadata) == 0 else { return .unknown }
+        // SVN versions the link itself as a file. Following its destination
+        // would grant directory behavior to a symlink into another tree.
+        return metadata.st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR) ? .directory : .file
     }
 
     private static func integer(_ value: String?) -> Int? {

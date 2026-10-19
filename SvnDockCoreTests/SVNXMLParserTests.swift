@@ -3,6 +3,23 @@ import XCTest
 @testable import SvnDockCore
 
 final class SVNXMLParserTests: XCTestCase {
+    func testNodeKindDescribesSymlinkInsteadOfItsDestination() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("SvnDock-kinds-\(UUID())")
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("directory"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data("file".utf8).write(to: root.appendingPathComponent("file"))
+        try FileManager.default.createSymbolicLink(atPath: root.appendingPathComponent("directory-link").path,
+                                                   withDestinationPath: "directory")
+        try FileManager.default.createSymbolicLink(atPath: root.appendingPathComponent("broken-link").path,
+                                                   withDestinationPath: "absent")
+        let paths = ["directory", "file", "directory-link", "broken-link", "absent"]
+        let xml = "<status><target path=\".\">" + paths.map {
+            "<entry path=\"\($0)\"><wc-status item=\"modified\" props=\"none\"/></entry>"
+        }.joined() + "</target></status>"
+        let entries = try SVNXMLParser.parseStatus(Data(xml.utf8), workingCopyURL: root)
+        XCTAssertEqual(entries.map(\.kind), [.directory, .file, .file, .file, .unknown])
+    }
+
     func testParsesStatusXMLIncludingChangelistAndRemoteState() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("SvnDockStatus-\(UUID().uuidString)", isDirectory: true)
