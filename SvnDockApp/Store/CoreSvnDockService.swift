@@ -12,6 +12,10 @@ actor CoreSvnDockService: SvnDockServicing {
     private let crossProcessLock: CrossProcessWorkingCopyLock
 
     private var coreWorkingCopies: [UUID: SvnDockCore.WorkingCopy] = [:]
+    private var retiredWorkingCopyIDs: Set<UUID> = []
+    private var registrationGeneration = 0
+    private let metadataCache: WorkingCopyMetadataCache
+    private var metadataPersistenceWarning: String?
 
     init(
         sharedStore: FinderSharedStore,
@@ -20,6 +24,8 @@ actor CoreSvnDockService: SvnDockServicing {
         scheduler: WorkingCopyOperationScheduler = WorkingCopyOperationScheduler()
     ) throws {
         self.sharedStore = sharedStore
+        self.metadataCache = WorkingCopyMetadataCache(url: sharedStore.directoryURL
+            .appendingPathComponent("app-working-copy-metadata-v1.json"))
         self.executableLocator = executableLocator
         self.processRunner = processRunner
         self.scheduler = scheduler
@@ -29,31 +35,34 @@ actor CoreSvnDockService: SvnDockServicing {
     }
 
     func loadRegisteredWorkingCopies() async throws -> [SvnDockWorkingCopy] {
-        let document = try await sharedStore.loadRegisteredRoots()
-        var copies: [SvnDockCore.WorkingCopy] = []
-        copies.reserveCapacity(document.roots.count)
-
-        for root in document.roots {
-            var copy = SvnDockCore.WorkingCopy(
-                id: root.id,
-                name: root.displayName,
-                localPath: URL(fileURLWithPath: root.path, isDirectory: true),
-                isEnabled: root.enabled
-            )
-
-            // `registered-roots.json` intentionally stays small and compatible
-            // with Finder. Rehydrate repository metadata from the local WC so
-            // URLs and revisions remain available after an app restart.
-            if root.enabled, let info = try? await loadInfo(for: copy) {
-                copy.repositoryURL = info.url
-                copy.repositoryRootURL = info.repositoryRootURL
-                copy.repositoryUUID = info.repositoryUUID
-                copy.revision = info.revision
-            }
-            copies.append(copy)
+        var generation = registrationGeneration
+        var document = try await sharedStore.loadRegisteredRoots()
+        while generation != registrationGeneration {
+            try Task.checkCancellation()
+            generation = registrationGeneration
+            document = try await sharedStore.loadRegisteredRoots()
         }
-        coreWorkingCopies = Dictionary(uniqueKeysWithValues: copies.map { ($0.id, $0) })
-        return copies.filter(\.isEnabled).map(makeUIWorkingCopy)
+        let cached: [UUID: WorkingCopyMetadataCache.Record]
+        var warning = metadataPersistenceWarning
+        do { cached = try metadataCache.load() }
+        catch {
+            cached = [:]
+            warning = "仓库信息缓存无法读取，正在重新读取工作副本信息：\(error.localizedDescription)"
+        }
+        let enabledIDs = Set(document.roots.filter(\.enabled).map(\.id))
+        retiredWorkingCopyIDs.formUnion(Set(coreWorkingCopies.keys).subtracting(enabledIDs))
+        retiredWorkingCopyIDs.formUnion(document.roots.filter { !$0.enabled }.map(\.id))
+        retiredWorkingCopyIDs.subtract(enabledIDs)
+        let copies = document.roots.map { root in
+            let copy = SvnDockCore.WorkingCopy(id: root.id, name: root.displayName,
+                localPath: URL(fileURLWithPath: root.path, isDirectory: true), isEnabled: root.enabled)
+            let metadata = coreWorkingCopies[root.id].flatMap { previous in
+                previous.localPath == copy.localPath ? WorkingCopyMetadataCache.Record(previous) : nil
+            } ?? cached[root.id]
+            return metadata?.applying(to: copy) ?? copy
+        }
+        coreWorkingCopies = Dictionary(copies.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return copies.filter(\.isEnabled).map { makeUIWorkingCopy($0, metadataWarning: warning) }
     }
 
     func registerWorkingCopy(at url: URL) async throws -> SvnDockWorkingCopy {
@@ -102,13 +111,19 @@ actor CoreSvnDockService: SvnDockServicing {
 
         _ = try await sharedStore.register(workingCopy)
         coreWorkingCopies[workingCopy.id] = workingCopy
+        retiredWorkingCopyIDs.remove(workingCopy.id)
+        registrationGeneration += 1
+        let warning = persistMetadata()
         postSharedStateChanged()
-        return makeUIWorkingCopy(workingCopy)
+        return makeUIWorkingCopy(workingCopy, metadataWarning: warning)
     }
 
     func unregisterWorkingCopy(id: UUID) async throws {
         _ = try await sharedStore.unregister(id: id)
         let removedCopy = coreWorkingCopies.removeValue(forKey: id)
+        retiredWorkingCopyIDs.insert(id)
+        registrationGeneration += 1
+        _ = persistMetadata()
 
         if let removedCopy {
             try await removeBadges(
@@ -120,7 +135,7 @@ actor CoreSvnDockService: SvnDockServicing {
     }
 
     func status(for workingCopy: SvnDockWorkingCopy) async throws -> SvnDockStatusSnapshot {
-        let coreCopy = coreWorkingCopy(for: workingCopy)
+        let coreCopy = try coreWorkingCopy(for: workingCopy)
         let executableURL = try executableLocator.locate()
         let builder = try SVNCommandBuilder(executableURL: executableURL)
         let invocation = try builder.makeInvocation(
@@ -200,7 +215,7 @@ actor CoreSvnDockService: SvnDockServicing {
 
     func refreshFinderBadges(for workingCopy: SvnDockWorkingCopy, directoryPaths: [String], preferredPaths: [String] = []) async throws {
         guard !directoryPaths.isEmpty else { return }
-        let copy = coreWorkingCopy(for: workingCopy)
+        let copy = try coreWorkingCopy(for: workingCopy)
         let builder = try SVNCommandBuilder(executableURL: executableLocator.locate())
         let requested = try builder.normalizedLocalPaths(Array(Set(directoryPaths)).sorted().prefix(32).map { $0 }, in: copy, command: "Finder status")
         let runner = processRunner
@@ -264,7 +279,7 @@ actor CoreSvnDockService: SvnDockServicing {
     }
 
     func finderTarget(relativePath: String, in workingCopy: SvnDockWorkingCopy) async throws -> SvnDockFinderTarget {
-        let copy = coreWorkingCopy(for: workingCopy)
+        let copy = try coreWorkingCopy(for: workingCopy)
         let builder = try SVNCommandBuilder(executableURL: executableLocator.locate())
         let target = try builder.normalizedLocalPaths([relativePath], in: copy, command: "Finder target")[0]
         let runner = processRunner
@@ -338,7 +353,7 @@ actor CoreSvnDockService: SvnDockServicing {
     }
 
     func refreshWorkingCopyMetadata(for workingCopy: SvnDockWorkingCopy) async throws -> SvnDockWorkingCopy {
-        var copy = coreWorkingCopy(for: workingCopy)
+        var copy = try coreWorkingCopy(for: workingCopy)
         let info = try await loadInfo(for: copy)
         copy.repositoryURL = info.url
         copy.repositoryRootURL = info.repositoryRootURL
@@ -348,11 +363,14 @@ actor CoreSvnDockService: SvnDockServicing {
         if coreWorkingCopies[copy.id]?.localPath == copy.localPath {
             coreWorkingCopies[copy.id] = copy
         }
-        return makeUIWorkingCopy(copy)
+        guard !retiredWorkingCopyIDs.contains(copy.id) else {
+            throw SvnDockServiceError.unavailable("该工作副本已停止管理，已忽略延迟返回的仓库信息。")
+        }
+        return makeUIWorkingCopy(copy, metadataWarning: persistMetadata())
     }
 
     func checkRemoteStatus(for workingCopy: SvnDockWorkingCopy) async throws -> SvnDockRemoteStatusSnapshot {
-        let coreCopy = coreWorkingCopy(for: workingCopy)
+        let coreCopy = try coreWorkingCopy(for: workingCopy)
         let result = try await run(.status(SVNStatusOptions(showRemoteUpdates: true)), in: coreCopy)
         let entries = try SVNXMLParser.parseStatus(
             result.standardOutput, workingCopyURL: coreCopy.localPath, resolveNodeKinds: false
@@ -375,7 +393,7 @@ actor CoreSvnDockService: SvnDockServicing {
         relativePath: String,
         in workingCopy: SvnDockWorkingCopy
     ) async throws -> [SvnDockStatusEntry] {
-        let coreCopy = coreWorkingCopy(for: workingCopy)
+        let coreCopy = try coreWorkingCopy(for: workingCopy)
         let executableURL = try executableLocator.locate()
         let builder = try SVNCommandBuilder(executableURL: executableURL)
         let invocation = try builder.makeInvocation(
@@ -461,7 +479,7 @@ actor CoreSvnDockService: SvnDockServicing {
 
     func decodedDiff(relativePath: String, in workingCopy: SvnDockWorkingCopy,
                      encoding: SVNTextEncoding? = nil) async throws -> SVNDecodedText {
-        let coreCopy = coreWorkingCopy(for: workingCopy)
+        let coreCopy = try coreWorkingCopy(for: workingCopy)
         do {
             let result = try await run(.diff(paths: [relativePath], depth: .empty), in: coreCopy,
                                        outputByteLimit: 8 * 1_024 * 1_024)
@@ -475,7 +493,7 @@ actor CoreSvnDockService: SvnDockServicing {
         relativePath: String,
         in workingCopy: SvnDockWorkingCopy
     ) async throws -> SVNLocalDifferenceKind {
-        let copy = coreWorkingCopy(for: workingCopy)
+        let copy = try coreWorkingCopy(for: workingCopy)
         let builder = try SVNCommandBuilder(executableURL: executableLocator.locate())
         let target = try builder.normalizedLocalPaths([relativePath], in: copy, command: "diff")[0]
         let runner = processRunner
@@ -593,7 +611,7 @@ actor CoreSvnDockService: SvnDockServicing {
         limit: Int,
         beforeRevision: Int?
     ) async throws -> [SvnDockLogEntry] {
-        let coreCopy = coreWorkingCopy(for: workingCopy)
+        let coreCopy = try coreWorkingCopy(for: workingCopy)
         if let beforeRevision, beforeRevision <= 1 {
             guard beforeRevision >= 0 else { throw SVNCommandBuilderError.invalidRevision(beforeRevision) }
             // The first real SVN revision has no earlier page. Validate the
@@ -627,7 +645,7 @@ actor CoreSvnDockService: SvnDockServicing {
     }
 
     func revisionDetails(revision: Int, in workingCopy: SvnDockWorkingCopy) async throws -> SVNRevisionDetails {
-        let copy = coreWorkingCopy(for: workingCopy)
+        let copy = try coreWorkingCopy(for: workingCopy)
         let info = try await loadInfo(for: copy)
         guard let root = info.repositoryRootURL else {
             throw SvnDockServiceError.unavailable("无法确定该工作副本的仓库根地址。")
@@ -665,7 +683,7 @@ actor CoreSvnDockService: SvnDockServicing {
         do {
             let result = try await run(
                 .revisionDiff(repositoryRoot: repositoryRoot, revision: revision, change: change),
-                in: coreWorkingCopy(for: workingCopy), outputByteLimit: 8 * 1_024 * 1_024
+                in: try coreWorkingCopy(for: workingCopy), outputByteLimit: 8 * 1_024 * 1_024
             )
             return try SVNTextDecoder.decodeDiff(result.standardOutput, encoding: encoding)
         } catch ProcessRunnerError.outputLimitExceeded {
@@ -684,7 +702,7 @@ actor CoreSvnDockService: SvnDockServicing {
         for copy in workingCopies {
             try Task.checkCancellation()
             progress(SVNProgressSnapshot())
-            let coreCopy = coreWorkingCopy(for: copy)
+            let coreCopy = try coreWorkingCopy(for: copy)
             _ = try await run(.update(revision: nil), in: coreCopy, progress: progress)
         }
     }
@@ -698,8 +716,9 @@ actor CoreSvnDockService: SvnDockServicing {
     }
 
     private func reviewedCommitWorkingCopy(_ workingCopy: SvnDockWorkingCopy) throws -> SvnDockCore.WorkingCopy {
+        _ = try coreWorkingCopy(for: workingCopy)
         guard workingCopy.repositoryURL != nil, workingCopy.repositoryUUID != nil else {
-            throw SVNSelectedCommitError.repositoryIdentityChanged
+            throw SvnDockServiceError.unavailable("仓库身份尚未读取，请先成功刷新仓库信息后再提交。草稿将保留。")
         }
         return SvnDockCore.WorkingCopy(id: workingCopy.id, name: workingCopy.name,
             localPath: workingCopy.rootURL, repositoryURL: workingCopy.repositoryURL,
@@ -736,7 +755,7 @@ actor CoreSvnDockService: SvnDockServicing {
     }
 
     func add(relativePaths: [String], in workingCopy: SvnDockWorkingCopy) async throws {
-        let coreCopy = coreWorkingCopy(for: workingCopy)
+        let coreCopy = try coreWorkingCopy(for: workingCopy)
         _ = try await run(
             .add(
                 paths: relativePaths,
@@ -766,7 +785,7 @@ actor CoreSvnDockService: SvnDockServicing {
         relativePaths: [String],
         in workingCopy: SvnDockWorkingCopy
     ) async throws {
-        let coreCopy = coreWorkingCopy(for: workingCopy)
+        let coreCopy = try coreWorkingCopy(for: workingCopy)
         let deletion = try SVNMissingDeletion(executableURL: executableLocator.locate(), runner: processRunner)
         let targets = try deletion.targets(for: relativePaths, in: coreCopy)
         let operationLock = crossProcessLock
@@ -784,7 +803,7 @@ actor CoreSvnDockService: SvnDockServicing {
         in workingCopy: SvnDockWorkingCopy,
         missingOnly: Bool
     ) async throws {
-        let coreCopy = coreWorkingCopy(for: workingCopy)
+        let coreCopy = try coreWorkingCopy(for: workingCopy)
         let undo = try SVNAdditionUndo(executableURL: executableLocator.locate(), runner: processRunner)
         let targets = try undo.targets(for: relativePaths, in: coreCopy)
         let operationLock = crossProcessLock
@@ -801,7 +820,7 @@ actor CoreSvnDockService: SvnDockServicing {
     }
 
     func revert(relativePaths: [String], in workingCopy: SvnDockWorkingCopy) async throws {
-        let coreCopy = coreWorkingCopy(for: workingCopy)
+        let coreCopy = try coreWorkingCopy(for: workingCopy)
         let builder = try SVNCommandBuilder(executableURL: executableLocator.locate())
         let targets = Array(Set(try builder.normalizedLocalPaths(relativePaths, in: coreCopy))).sorted()
         let runner = processRunner
@@ -940,7 +959,7 @@ actor CoreSvnDockService: SvnDockServicing {
         using resolution: SvnDockConflictResolution,
         in workingCopy: SvnDockWorkingCopy
     ) async throws {
-        let coreCopy = coreWorkingCopy(for: workingCopy)
+        let coreCopy = try coreWorkingCopy(for: workingCopy)
         let choice: SVNConflictChoice = switch resolution {
         case .working: .working
         case .mineFull: .mineFull
@@ -1035,7 +1054,7 @@ actor CoreSvnDockService: SvnDockServicing {
     }
 
     func prepareIgnoreRecommendations(in workingCopy: SvnDockWorkingCopy) async throws -> SvnDockIgnoreRecommendationPlan {
-        let copy = coreWorkingCopy(for: workingCopy)
+        let copy = try coreWorkingCopy(for: workingCopy)
         let builder = try SVNCommandBuilder(executableURL: executableLocator.locate())
         let runner = processRunner
         let operationLock = crossProcessLock
@@ -1088,7 +1107,7 @@ actor CoreSvnDockService: SvnDockServicing {
             try Self.validateIgnoreRuleShape(rule)
         }
 
-        let coreCopy = coreWorkingCopy(for: workingCopy)
+        let coreCopy = try coreWorkingCopy(for: workingCopy)
         let executableURL = try executableLocator.locate()
         let builder = try SVNCommandBuilder(executableURL: executableURL)
         let runner = processRunner
@@ -1244,7 +1263,7 @@ actor CoreSvnDockService: SvnDockServicing {
     }
 
     func ignoredEntries(for workingCopy: SvnDockWorkingCopy) async throws -> [SvnDockStatusEntry] {
-        let coreCopy = coreWorkingCopy(for: workingCopy)
+        let coreCopy = try coreWorkingCopy(for: workingCopy)
         let builder = try SVNCommandBuilder(executableURL: executableLocator.locate())
         let runner = processRunner
         let operationLock = crossProcessLock
@@ -1274,7 +1293,7 @@ actor CoreSvnDockService: SvnDockServicing {
         guard entry.workingCopyID == workingCopy.id, entry.status == .ignored else {
             throw SvnDockServiceError.invalidIgnoreTarget("所选项目不属于当前工作副本的已忽略列表，请刷新后重试。")
         }
-        let coreCopy = coreWorkingCopy(for: workingCopy)
+        let coreCopy = try coreWorkingCopy(for: workingCopy)
         let builder = try SVNCommandBuilder(executableURL: executableLocator.locate())
         let runner = processRunner
         let operationLock = crossProcessLock
@@ -1286,7 +1305,7 @@ actor CoreSvnDockService: SvnDockServicing {
     }
 
     func removeIgnoreRule(_ plan: SvnDockIgnoreRemovalPlan, in workingCopy: SvnDockWorkingCopy) async throws {
-        let coreCopy = coreWorkingCopy(for: workingCopy)
+        let coreCopy = try coreWorkingCopy(for: workingCopy)
         guard plan.workingCopyID == coreCopy.id,
               plan.workingCopyRootURL.standardizedFileURL == coreCopy.localPath.standardizedFileURL else {
             throw SvnDockIgnoreRemovalError.stalePlan
@@ -1386,7 +1405,7 @@ actor CoreSvnDockService: SvnDockServicing {
     }
 
     func cleanup(workingCopy: SvnDockWorkingCopy) async throws {
-        let coreCopy = coreWorkingCopy(for: workingCopy)
+        let coreCopy = try coreWorkingCopy(for: workingCopy)
         _ = try await run(.cleanup, in: coreCopy)
     }
 
@@ -1427,8 +1446,14 @@ actor CoreSvnDockService: SvnDockServicing {
         return result
     }
 
-    private func coreWorkingCopy(for value: SvnDockWorkingCopy) -> SvnDockCore.WorkingCopy {
+    private func coreWorkingCopy(for value: SvnDockWorkingCopy) throws -> SvnDockCore.WorkingCopy {
+        guard !retiredWorkingCopyIDs.contains(value.id) else {
+            throw SvnDockServiceError.unavailable("该工作副本已停止管理，请重新登记后再执行操作。")
+        }
         if let existing = coreWorkingCopies[value.id] {
+            guard existing.isEnabled, existing.localPath.standardizedFileURL == value.rootURL.standardizedFileURL else {
+                throw SvnDockServiceError.unavailable("工作副本登记状态已变化，请重新载入后再执行操作。")
+            }
             return existing
         }
 
@@ -1437,14 +1462,24 @@ actor CoreSvnDockService: SvnDockServicing {
             name: value.name,
             localPath: value.rootURL,
             repositoryURL: value.repositoryURL,
+            repositoryRootURL: value.repositoryRootURL,
             repositoryUUID: value.repositoryUUID,
             revision: value.revision
         )
-        coreWorkingCopies[value.id] = copy
         return copy
     }
 
-    private func makeUIWorkingCopy(_ copy: SvnDockCore.WorkingCopy) -> SvnDockWorkingCopy {
+    private func persistMetadata() -> String? {
+        do {
+            try metadataCache.save(Array(coreWorkingCopies.values))
+            metadataPersistenceWarning = nil
+        } catch {
+            metadataPersistenceWarning = "仓库信息已读取，但本地缓存未保存：\(error.localizedDescription)"
+        }
+        return metadataPersistenceWarning
+    }
+
+    private func makeUIWorkingCopy(_ copy: SvnDockCore.WorkingCopy, metadataWarning: String? = nil) -> SvnDockWorkingCopy {
         SvnDockWorkingCopy(
             id: copy.id,
             name: copy.name,
@@ -1452,7 +1487,8 @@ actor CoreSvnDockService: SvnDockServicing {
             repositoryURL: copy.repositoryURL,
             repositoryRootURL: copy.repositoryRootURL,
             repositoryUUID: copy.repositoryUUID,
-            revision: copy.revision
+            revision: copy.revision,
+            metadataWarning: metadataWarning
         )
     }
 
@@ -2040,7 +2076,7 @@ private struct SVNProcessFailure: LocalizedError, Sendable {
 extension CoreSvnDockService {
     func prepareFileRestore(relativePath: String, beforeRevision: Int,
                             in workingCopy: SvnDockWorkingCopy) async throws -> SvnDockFileRestorePlan {
-        let copy = coreWorkingCopy(for: workingCopy)
+        let copy = try coreWorkingCopy(for: workingCopy)
         let builder = try SVNCommandBuilder(executableURL: executableLocator.locate())
         let paths = try builder.normalizedLocalPaths([relativePath], in: copy, command: "restore file")
         guard let target = paths.first, target != ".", beforeRevision > 0 else {
@@ -2057,7 +2093,7 @@ extension CoreSvnDockService {
     }
 
     func restoreFile(_ plan: SvnDockFileRestorePlan) async throws {
-        let copy = coreWorkingCopy(for: plan.workingCopy)
+        let copy = try coreWorkingCopy(for: plan.workingCopy)
         let builder = try SVNCommandBuilder(executableURL: executableLocator.locate())
         let paths = try builder.normalizedLocalPaths([plan.relativePath], in: copy, command: "restore file")
         guard paths == [plan.relativePath], plan.beforeRevision > 0 else {

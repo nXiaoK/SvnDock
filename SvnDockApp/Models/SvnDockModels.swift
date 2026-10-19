@@ -16,6 +16,7 @@ struct SvnDockWorkingCopy: Identifiable, Hashable, Sendable {
     var revision: Int?
     var lastRefreshedAt: Date?
     var counts: SvnDockStatusCounts
+    var metadataWarning: String?
 
     init(
         id: UUID = UUID(),
@@ -26,7 +27,8 @@ struct SvnDockWorkingCopy: Identifiable, Hashable, Sendable {
         repositoryUUID: String? = nil,
         revision: Int? = nil,
         lastRefreshedAt: Date? = nil,
-        counts: SvnDockStatusCounts = .zero
+        counts: SvnDockStatusCounts = .zero,
+        metadataWarning: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -37,6 +39,7 @@ struct SvnDockWorkingCopy: Identifiable, Hashable, Sendable {
         self.revision = revision
         self.lastRefreshedAt = lastRefreshedAt
         self.counts = counts
+        self.metadataWarning = metadataWarning
     }
 
     var branchDisplayName: String {

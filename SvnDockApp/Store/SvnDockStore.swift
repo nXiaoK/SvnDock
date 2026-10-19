@@ -90,7 +90,10 @@ final class SvnDockStore {
     private(set) var commitHistoryWarning: String?
     private(set) var finderBadgeRefreshError: String?
     private(set) var finderIntegrationError: String?
-    private(set) var metadataWarningsByWorkingCopyID: [UUID: String] = [:]
+    private(set) var metadataWarningsByWorkingCopyID: [UUID: String] {
+        get { workspaceMetadata.warningsByWorkingCopyID }
+        set { workspaceMetadata.warningsByWorkingCopyID = newValue }
+    }
     private(set) var finderBadgesLastRefreshedAt: Date?
     private var expandedDirectoryIDs: Set<SvnDockStatusEntry.ID> = [] {
         didSet { rebuildStatusTree() }
@@ -211,6 +214,7 @@ final class SvnDockStore {
     private let service: any SvnDockServicing
     let transferProgress = SvnDockTransferProgressModel()
     let operations = OperationCoordinator()
+    let workspaceMetadata = WorkspaceMetadataController()
     @ObservationIgnored private let interactionGate = AsyncConditionGate()
     @ObservationIgnored lazy var inspector = InspectorStore(workspace: self, service: service)
     let selection = SelectionStore()
@@ -601,6 +605,9 @@ final class SvnDockStore {
             defer { startupTask = nil }
             guard await load() else { return }
             hasStarted = true
+            workspaceMetadata.start(workingCopies, service: service,
+                apply: { [weak self] in self?.applyWorkingCopyMetadata($0) ?? false },
+                isRegistered: { [weak self] in self?.containsWorkingCopy($0) ?? false })
             startFinderBadgeRefreshIfNeeded()
             await processPendingFinderCommands()
         }
@@ -620,6 +627,9 @@ final class SvnDockStore {
         return await perform(kind: .loading) { [self] in
             let loadedCopies = try await service.loadRegisteredWorkingCopies()
             workingCopies = loadedCopies.sorted(by: Self.copySort)
+            metadataWarningsByWorkingCopyID = Dictionary(loadedCopies.compactMap { copy in
+                copy.metadataWarning.map { (copy.id, $0) }
+            }, uniquingKeysWith: { _, latest in latest })
 
             if !workingCopies.contains(where: { $0.id == selectedWorkingCopyID }) {
                 let nextID = workingCopies.first?.id
@@ -1596,23 +1606,25 @@ final class SvnDockStore {
     }
 
     private func refreshMetadata(for workingCopy: SvnDockWorkingCopy) async {
-        do {
-            let metadata = try await service.refreshWorkingCopyMetadata(for: workingCopy)
-            guard let index = workingCopies.firstIndex(where: {
-                $0.id == workingCopy.id && $0.rootURL == workingCopy.rootURL
-            }) else { return }
-            workingCopies[index].repositoryURL = metadata.repositoryURL
-            workingCopies[index].repositoryRootURL = metadata.repositoryRootURL
-            workingCopies[index].repositoryUUID = metadata.repositoryUUID
-            workingCopies[index].revision = metadata.revision
-            metadataWarningsByWorkingCopyID[workingCopy.id] = nil
-        } catch {
-            guard workingCopies.contains(where: {
-                $0.id == workingCopy.id && $0.rootURL == workingCopy.rootURL
-            }) else { return }
-            metadataWarningsByWorkingCopyID[workingCopy.id] =
-                "仓库信息刷新失败，保留上次读取的信息：\(error.localizedDescription)"
-        }
+        await workspaceMetadata.refresh(workingCopy, service: service,
+            apply: { [weak self] in self?.applyWorkingCopyMetadata($0) ?? false },
+            isRegistered: { [weak self] in self?.containsWorkingCopy($0) ?? false })
+    }
+
+    private func containsWorkingCopy(_ copy: SvnDockWorkingCopy) -> Bool {
+        workingCopies.contains { $0.id == copy.id && $0.rootURL == copy.rootURL }
+    }
+
+    private func applyWorkingCopyMetadata(_ metadata: SvnDockWorkingCopy) -> Bool {
+        guard let index = workingCopies.firstIndex(where: {
+            $0.id == metadata.id && $0.rootURL == metadata.rootURL
+        }) else { return false }
+        workingCopies[index].repositoryURL = metadata.repositoryURL
+        workingCopies[index].repositoryRootURL = metadata.repositoryRootURL
+        workingCopies[index].repositoryUUID = metadata.repositoryUUID
+        workingCopies[index].revision = metadata.revision
+        workingCopies[index].metadataWarning = metadata.metadataWarning
+        return true
     }
 
     func showConflicts() {
