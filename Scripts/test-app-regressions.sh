@@ -3,6 +3,7 @@ set -euo pipefail
 
 svndock_root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$svndock_root"
+python3 Scripts/check-test-registration.py
 export CLANG_MODULE_CACHE_PATH="$svndock_root/.build/ModuleCache"
 export SWIFTPM_MODULECACHE_OVERRIDE="$CLANG_MODULE_CACHE_PATH"
 

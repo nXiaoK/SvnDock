@@ -43,46 +43,38 @@ func XCTAssertNil<T>(_ value: T?, file: StaticString = #file, line: UInt = #line
 @main
 struct FinderRegressionMain {
     static func main() throws {
-        let tests = SharedStateStoreTests()
-        try tests.testBadgeFreshnessUsesEachRootAndKeepsExactStatesSeparate()
-        tests.testBadgeTrackerRepaintsRequestedPathsAndDropsClosedDirectories()
-        try tests.testUnchangedCallbacksReuseDecodedSnapshots()
-        try tests.testBadgeReplacementReloadsOnlyBadgesEvenWithSameSizeAndDate()
-        try tests.testRemovedAndMalformedRegistryImmediatelyClearCachedRoots()
-        try tests.testReplacementDuringReadIsDetectedOnNextReload()
-        try tests.testConcurrentReloadCannotRestoreStaleRoots()
-        let menuTests = FinderMenuSelectionResolverTests()
-        menuTests.testItemMenuUsesSelectionAndDoesNotFallBackToTarget()
-        menuTests.testContainerAndSidebarMenusUseTargetInsteadOfStaleSelection()
-        menuTests.testToolbarUsesSelectionThenFallsBackToTarget()
-        menuTests.testUnsupportedMenuKindFailsClosed()
-        menuTests.testResolverCanonicalizesDeduplicatesAndRejectsNonFileURLs()
-        menuTests.testNestedItemsResolveToTheDeepestRegisteredWorkingCopy()
-        let badgeTests = FinderBadgePresentationTests()
-        badgeTests.testDirectStateNeverFallsBackToAncestorDisplayBadge()
-        badgeTests.testCleanRequiresFreshRootAndUnknownNeverBecomesGreen()
-        try badgeTests.testLegacySnapshotRemainsUnknownAndGlobalDateDoesNotRefreshAnotherRoot()
-        badgeTests.testFreshnessHandlesTimestampVariantsBoundaryAndFutureClock()
-        badgeTests.testRepaintingOnlyUpdatesRequestedPathsAndClearsRemovedBadges()
-        badgeTests.testRequestedPathCapDeduplicationAndDirectoryScope()
-        badgeTests.testRecentDirectoryLimitAndEndObservationPreservesOtherVisibleDirectory()
-        try badgeTests.testRequestEncodingRespectsDirectoryItemAndByteBudgets()
-        badgeTests.testSymbolSpecificationsGiveEachStateAColorShapeAndLabel()
-        try badgeTests.testRequestWriterUsesPrivatePermissionsAndStableInstanceFile()
-        try badgeTests.testRootLoaderFiltersDisabledAndCanonicalizesRoots()
-        let imageTests = FinderBadgeImageTests()
-        try imageTests.testEveryStateProducesVisibleStandardAndRetinaBitmaps()
-        try imageTests.testFilledStatesKeepWhiteGlyphsAndTheirStateColor()
-        try imageTests.testUnknownOutlineRemainsGrayWithoutWhiteFill()
-        try imageTests.testFilledStatesRemainDistinguishableWhenColorsMatch()
-        try imageTests.testSecureArchivePreservesBitmapSizesAndPixels()
-        try imageTests.testTIFFPreservesTransparentColoredBitmapContent()
-        imageTests.testUnavailableSymbolDoesNotProduceABlankBadge()
-        try imageTests.testRenderingPreservesTheCallingGraphicsContext()
-        print("Passed 32 Finder shared-state, menu, badge and image regression tests")
+__GENERATED_TEST_CALLS__
     }
 }
 SWIFT
+
+# Discover each supported no-argument XCTest method instead of maintaining a
+# second list. New signatures fail explicitly so no test is silently skipped.
+python3 - "$test_directory" <<'PYTHON'
+import pathlib, re, sys
+root = pathlib.Path(sys.argv[1])
+calls = []
+count = 0
+for path in sorted(root.glob('*Tests.swift')):
+    text = path.read_text()
+    classes = re.findall(r'final class (\w+): XCTestCase', text)
+    if len(classes) != 1:
+        raise SystemExit(f'Expected one XCTest class in {path.name}')
+    methods = re.findall(r'^    func (test\w+)([^\n{]*)\{', text, re.M)
+    if not methods:
+        raise SystemExit(f'No tests discovered in {path.name}')
+    variable = 'tests' + str(count)
+    calls.append(f'        let {variable} = {classes[0]}()')
+    for name, signature in methods:
+        if not re.fullmatch(r'\(\)\s*(throws\s*)?', signature):
+            raise SystemExit(f'Unsupported Finder test signature: {name}{signature}')
+        prefix = 'try ' if 'throws' in signature else ''
+        calls.append(f'        {prefix}{variable}.{name}()')
+        count += 1
+calls.append(f'        print("Passed {count} Finder shared-state, menu, badge and image regression tests")')
+runner = root / 'Assertions.swift'
+runner.write_text(runner.read_text().replace('__GENERATED_TEST_CALLS__', '\n'.join(calls)))
+PYTHON
 
 xcrun swiftc -swift-version 6 -strict-concurrency=complete -warnings-as-errors \
     -D SVNDOCK_LOCAL_SIGNED_BUILD \
