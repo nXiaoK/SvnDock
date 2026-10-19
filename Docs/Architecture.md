@@ -193,13 +193,18 @@ automatic repair pass remains future work.
 
 - Resolve an absolute executable path. Prefer the user setting, then
   `/opt/homebrew/bin/svn`, `/usr/local/bin/svn`, and `/opt/local/bin/svn`.
-- Use `Foundation.Process` with an argument array. Never invoke a shell.
+- Use `posix_spawn` with literal UTF-8 argument and environment arrays. Never
+  invoke a shell. This avoids macOS `Foundation.Process` converting NFC
+  arguments to decomposed filesystem spellings. Children have a private process
+  group and inherit only the configured standard streams.
 - Parse `status`, `info`, and `log` through `--xml`; working-copy log targets use
   an explicit `HEAD:1` range instead of SVN's local-path `BASE:1` default.
   Human-readable localized output is only for progress and diagnostics.
-- Validate every target is contained by the configured working-copy root using
-  standardized path components and resolved-symlink checks, not string-prefix
-  trust.
+- The command builder validates target containment with lexical path components
+  while preserving the caller's original Unicode spelling for SVN. Mutating
+  workflows additionally revalidate resolved-symlink boundaries inside their
+  working-copy lease immediately before the write. Do not use string-prefix
+  trust or normalize SVN targets through Foundation file URL components.
 - Do not read or modify `.svn/wc.db` directly.
 - Read existing `svn:ignore` through XML and write merged values through stdin
   while holding one working-copy lease.

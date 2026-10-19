@@ -105,6 +105,22 @@ final class SVNCommandBuilderTests: XCTestCase {
         XCTAssertEqual(invocation.arguments.last, "notes/user@example.txt@")
     }
 
+    func testLocalPathsPreserveOriginalUnicodeBytes() throws {
+        let builder = try SVNCommandBuilder(executableURL: executableURL)
+        let copy = WorkingCopy(localPath: rootURL)
+        for path in ["caf\u{e9}.txt", "\u{d55c}\u{ae00}.txt", "\u{30ac}.txt"] {
+            for selected in [path, rootURL.path + "/" + path, "folder/../" + path] {
+                let invocation = try builder.makeInvocation(for: .diff(paths: [selected]), in: copy)
+                XCTAssertEqual(Array(try XCTUnwrap(invocation.arguments.last).utf8), Array(path.utf8))
+                let normalized = try builder.normalizedLocalPaths([selected], in: copy)
+                XCTAssertEqual(Array(try XCTUnwrap(normalized.first).utf8), Array(path.utf8))
+                let commit = try builder.makeInvocation(
+                    for: .commit(paths: [selected], message: "Unicode", keepLocks: false), in: copy)
+                XCTAssertEqual(commit.argumentFiles.first?.contents, Data(("./" + path + "\n").utf8))
+            }
+        }
+    }
+
     func testAddSupportsForcedRecursiveDirectoryImport() throws {
         let builder = try SVNCommandBuilder(executableURL: executableURL)
         let invocation = try builder.makeInvocation(

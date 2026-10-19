@@ -3,6 +3,14 @@ import XCTest
 @testable import SvnDockCore
 
 final class ProcessRunnerTests: XCTestCase {
+    func testArgumentsPreserveOriginalUnicodeBytes() async throws {
+        let text = "caf\u{e9} \u{d55c}\u{ae00} \u{30ac}"
+        let result = try await ProcessRunner().run(ProcessInvocation(
+            executableURL: URL(fileURLWithPath: "/usr/bin/printf"), arguments: ["%s", text]))
+        XCTAssertTrue(result.succeeded)
+        XCTAssertEqual(result.standardOutput, Data(text.utf8))
+    }
+
     func testCapturesStandardOutputAndDoesNotUseShell() async throws {
         let runner = ProcessRunner()
         let value = "hello; echo this-is-data"

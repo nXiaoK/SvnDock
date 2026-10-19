@@ -141,7 +141,9 @@ public extension ProcessRunning {
     }
 }
 
-/// Executes commands directly with `Foundation.Process`; no shell is involved.
+/// Executes commands with a literal UTF-8 argv array; no shell is involved.
+/// macOS Foundation.Process decomposes Unicode arguments before launch, so use
+/// posix_spawn to preserve the exact working-copy spelling reported by SVN.
 ///
 /// stdout and stderr are drained concurrently so a verbose SVN command cannot
 /// deadlock after filling a pipe. Cancelling the calling task terminates the
@@ -191,8 +193,8 @@ public struct ProcessRunner: ProcessRunning, Sendable {
         if let limit = invocation.outputByteLimit, limit <= 0 {
             throw ProcessRunnerError.invalidInvocation("output byte limit must be positive")
         }
-        // Foundation can raise NSInvalidArgumentException here, which Swift
-        // do/catch cannot catch. Leave one slot for the executable (argv[0]).
+        // Keep the existing bounded invocation contract. Large SVN selections
+        // use targets files instead of unbounded argument arrays.
         guard invocation.arguments.count < 4_096 else {
             throw ProcessRunnerError.invalidInvocation("too many command arguments; use a targets file")
         }
@@ -235,7 +237,6 @@ public struct ProcessRunner: ProcessRunning, Sendable {
             throw CancellationError()
         }
 
-        let process = Process()
         let outputPipe = Pipe()
         let errorPipe = Pipe()
         let inputPipe = invocation.standardInput == nil ? nil : Pipe()
@@ -289,30 +290,15 @@ public struct ProcessRunner: ProcessRunning, Sendable {
             throw ProcessRunnerError.invalidInvocation("command arguments and environment exceed the system size limit")
         }
 
-        process.executableURL = invocation.executableURL
-        process.arguments = arguments
-        process.currentDirectoryURL = invocation.currentDirectoryURL
-        process.standardOutput = outputPipe
-        process.standardError = errorPipe
-        if let inputPipe {
-            process.standardInput = inputPipe
-        } else {
-            process.standardInput = FileHandle.nullDevice
-        }
-
-        process.environment = environment
-
-        guard state.install(process) else {
-            throw CancellationError()
-        }
-
-        do {
-            try process.run()
-            state.didLaunch(process)
-        } catch {
-            state.clear(process)
-            throw ProcessRunnerError.launchFailed(error.localizedDescription)
-        }
+        if state.isCancelled { throw CancellationError() }
+        let pid = try spawn(invocation, arguments: arguments, environment: environment,
+                            outputPipe: outputPipe, errorPipe: errorPipe, inputPipe: inputPipe)
+        state.didLaunch(pid)
+        // Only the child owns these ends now. Keeping a parent writer open
+        // would prevent the corresponding reader from ever observing EOF.
+        try? outputPipe.fileHandleForWriting.close()
+        try? errorPipe.fileHandleForWriting.close()
+        try? inputPipe?.fileHandleForReading.close()
 
         let output = LockedData()
         let errors = LockedData()
@@ -343,10 +329,16 @@ public struct ProcessRunner: ProcessRunning, Sendable {
         }
         try? inputPipe?.fileHandleForWriting.close()
 
-        process.waitUntilExit()
-        state.didExit(process)
+        var status: Int32 = 0
+        while waitpid(pid, &status, 0) == -1 {
+            if errno == EINTR { continue }
+            state.didExit(pid)
+            state.clear(pid)
+            throw ProcessRunnerError.launchFailed("Unable to wait for child process (errno \(errno))")
+        }
+        state.didExit(pid)
         drains.wait()
-        state.clear(process)
+        state.clear(pid)
 
         if state.isCancelled {
             throw CancellationError()
@@ -360,16 +352,74 @@ public struct ProcessRunner: ProcessRunning, Sendable {
             throw ProcessRunnerError.outputLimitExceeded(limit)
         }
 
-        let reason: ProcessTermination = process.terminationReason == .exit
-            ? .exit
-            : .uncaughtSignal
-
+        let exitedNormally = status & 0x7f == 0
         return ProcessResult(
-            terminationStatus: process.terminationStatus,
-            terminationReason: reason,
+            terminationStatus: exitedNormally ? (status >> 8) & 0xff : status & 0x7f,
+            terminationReason: exitedNormally ? .exit : .uncaughtSignal,
             standardOutput: output.value,
             standardError: errors.value
         )
+    }
+
+    private static func spawn(
+        _ invocation: ProcessInvocation,
+        arguments: [String],
+        environment: [String: String],
+        outputPipe: Pipe,
+        errorPipe: Pipe,
+        inputPipe: Pipe?
+    ) throws -> pid_t {
+        var actions: posix_spawn_file_actions_t?
+        var attributes: posix_spawnattr_t?
+        func checked(_ code: Int32) throws {
+            if code != 0 {
+                throw ProcessRunnerError.launchFailed(POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO).localizedDescription)
+            }
+        }
+        try checked(posix_spawn_file_actions_init(&actions))
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        try checked(posix_spawnattr_init(&attributes))
+        defer { posix_spawnattr_destroy(&attributes) }
+        try checked(posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT
+            | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF)))
+        try checked(posix_spawnattr_setpgroup(&attributes, 0))
+        // GCD worker threads can block termination signals. A child must not
+        // inherit that mask or ignored parent dispositions across exec.
+        var signalMask = sigset_t()
+        sigemptyset(&signalMask)
+        try checked(posix_spawnattr_setsigmask(&attributes, &signalMask))
+        var signalDefaults = sigset_t()
+        sigfillset(&signalDefaults)
+        sigdelset(&signalDefaults, SIGKILL)
+        sigdelset(&signalDefaults, SIGSTOP)
+        try checked(posix_spawnattr_setsigdefault(&attributes, &signalDefaults))
+        if let directory = invocation.currentDirectoryURL {
+            try checked(posix_spawn_file_actions_addchdir_np(&actions, directory.path))
+        }
+        try checked(posix_spawn_file_actions_adddup2(&actions, outputPipe.fileHandleForWriting.fileDescriptor, STDOUT_FILENO))
+        try checked(posix_spawn_file_actions_adddup2(&actions, errorPipe.fileHandleForWriting.fileDescriptor, STDERR_FILENO))
+        if let inputPipe {
+            try checked(posix_spawn_file_actions_adddup2(&actions, inputPipe.fileHandleForReading.fileDescriptor, STDIN_FILENO))
+        } else {
+            try checked(posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0))
+        }
+        // strdup uses Swift's literal UTF-8 representation, unlike NSString's
+        // filesystem representation used by Foundation.Process on macOS.
+        var argv = ([invocation.executableURL.path] + arguments).map { strdup($0) } + [nil]
+        var envp = environment.map { strdup($0.key + "=" + $0.value) } + [nil]
+        defer {
+            argv.forEach { free($0) }
+            envp.forEach { free($0) }
+        }
+        var pid: pid_t = 0
+        let code = argv.withUnsafeMutableBufferPointer { argumentPointers in
+            envp.withUnsafeMutableBufferPointer { environmentPointers in
+                posix_spawn(&pid, invocation.executableURL.path, &actions, &attributes,
+                            argumentPointers.baseAddress!, environmentPointers.baseAddress!)
+            }
+        }
+        try checked(code)
+        return pid
     }
 
     private static func readOutput(
@@ -469,41 +519,18 @@ private final class ProcessOutputDelivery: @unchecked Sendable {
 
 private final class RunningProcessState: @unchecked Sendable {
     private let lock = NSLock()
-    private var process: Process?
+    private var pid: pid_t?
     private var cancelled = false
-    private var launched = false
+    private var leaderRunning = false
     private var terminationRequested = false
     private var processGroup: pid_t?
 
-    var isCancelled: Bool {
-        lock.withLock { cancelled }
-    }
+    var isCancelled: Bool { lock.withLock { cancelled } }
 
-    func install(_ process: Process) -> Bool {
+    func didLaunch(_ pid: pid_t) {
         lock.withLock {
-            guard !cancelled else { return false }
-            self.process = process
-            return true
-        }
-    }
-
-    func clear(_ process: Process) {
-        lock.withLock {
-            if self.process === process {
-                self.process = nil
-                processGroup = nil
-            }
-        }
-    }
-
-    func didLaunch(_ process: Process) {
-        lock.withLock {
-            guard self.process === process else { return }
-            launched = true
-            // Foundation normally starts a dedicated group on macOS. Verify
-            // that ownership before ever sending a group signal; a fallback
-            // must not signal the app's own group or another command's group.
-            let pid = process.processIdentifier
+            self.pid = pid
+            leaderRunning = true
             if pid > 0, Darwin.getpgid(pid) == pid, pid != Darwin.getpgrp() {
                 processGroup = pid
             }
@@ -511,35 +538,37 @@ private final class RunningProcessState: @unchecked Sendable {
         }
     }
 
-    func didExit(_ process: Process) {
+    func clear(_ pid: pid_t) {
         lock.withLock {
-            guard self.process === process, cancelled else { return }
-            // The leader has finished its cleanup. Helpers may ignore TERM,
-            // retain output pipes, or close them and continue writing files.
-            // Stop them before draining completes and clears invocation state.
-            signalLocked(SIGKILL)
+            guard self.pid == pid else { return }
+            self.pid = nil
+            processGroup = nil
+        }
+    }
+
+    func didExit(_ pid: pid_t) {
+        lock.withLock {
+            guard self.pid == pid else { return }
+            leaderRunning = false
+            if cancelled { signalLocked(SIGKILL) }
         }
     }
 
     func cancel() {
         lock.withLock {
             cancelled = true
-            if launched { terminateLocked() }
+            if pid != nil { terminateLocked() }
         }
     }
 
     private func terminateLocked() {
-        guard !terminationRequested, let process else { return }
+        guard !terminationRequested, let pid else { return }
         terminationRequested = true
-        // Cancellation may arrive after the leader exits while a helper still
-        // holds a pipe open. That group still belongs to this invocation.
-        signalLocked(process.isRunning ? SIGTERM : SIGKILL)
-        // SVN normally handles SIGTERM and releases its locks. A stuck helper
-        // may ignore it; allow cleanup time, then ensure cancellation finishes.
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) { [weak self, weak process] in
-            guard let self, let process else { return }
+        signalLocked(leaderRunning ? SIGTERM : SIGKILL)
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self else { return }
             self.lock.withLock {
-                guard self.process === process else { return }
+                guard self.pid == pid else { return }
                 self.signalLocked(SIGKILL)
             }
         }
@@ -548,8 +577,8 @@ private final class RunningProcessState: @unchecked Sendable {
     private func signalLocked(_ signal: Int32) {
         if let processGroup {
             _ = Darwin.kill(-processGroup, signal)
-        } else if let process, process.isRunning {
-            _ = Darwin.kill(process.processIdentifier, signal)
+        } else if let pid, leaderRunning {
+            _ = Darwin.kill(pid, signal)
         }
     }
 }

@@ -551,43 +551,36 @@ public struct SVNCommandBuilder: Sendable {
             return ["/"] + String(cString: resolved).split(separator: "/").map(String.init)
         }
         return try paths.map { path in
-            // Foundation's URL normalization creates autoreleased objects.
-            // Release them per path instead of retaining tens of thousands
-            // of temporary objects until the caller's outer pool drains.
-            try autoreleasepool {
-                try validate(argument: path)
-                guard !path.isEmpty else {
-                    throw SVNCommandBuilderError.invalidArgument("path cannot be empty")
-                }
-
-                let candidate: URL
-                if path.hasPrefix("/") {
-                    candidate = URL(fileURLWithPath: path).standardizedFileURL
-                } else {
-                    candidate = root.appendingPathComponent(path).standardizedFileURL
-                }
-
-                let candidateComponents = candidate.pathComponents
-                let rootComponentCount: Int
-                if candidateComponents.starts(with: rootComponents) {
-                    rootComponentCount = rootComponents.count
-                } else if let physicalRootComponents, candidateComponents.starts(with: physicalRootComponents) {
-                    rootComponentCount = physicalRootComponents.count
-                } else {
-                    throw SVNCommandBuilderError.pathOutsideWorkingCopy(path)
-                }
-
-                let relativeComponents = candidateComponents.dropFirst(rootComponentCount)
-                let relativePath = relativeComponents.isEmpty
-                    ? "."
-                    : relativeComponents.joined(separator: "/")
-                // In SVN syntax, `@` introduces a peg revision even when it is a
-                // literal filename character. A trailing empty peg keeps the full
-                // preceding string as the actual path (`name@host` -> `name@host@`).
-                return escapePegRevision && relativePath.contains("@")
-                    ? relativePath + "@"
-                    : relativePath
+            try validate(argument: path)
+            guard !path.isEmpty else {
+                throw SVNCommandBuilderError.invalidArgument("path cannot be empty")
             }
+
+            // URL.pathComponents may use the filesystem's decomposed Unicode
+            // spelling. Normalize only separators and dot components here so
+            // SVN receives the caller's original bytes for every filename.
+            var candidateComponents = path.hasPrefix("/") ? ["/"] : rootComponents
+            for component in path.split(separator: "/").map(String.init) {
+                switch component {
+                case ".": continue
+                case "..":
+                    if candidateComponents.count > 1 { candidateComponents.removeLast() }
+                default: candidateComponents.append(component)
+                }
+            }
+            let rootComponentCount: Int
+            if candidateComponents.starts(with: rootComponents) {
+                rootComponentCount = rootComponents.count
+            } else if let physicalRootComponents, candidateComponents.starts(with: physicalRootComponents) {
+                rootComponentCount = physicalRootComponents.count
+            } else {
+                throw SVNCommandBuilderError.pathOutsideWorkingCopy(path)
+            }
+
+            let relativeComponents = candidateComponents.dropFirst(rootComponentCount)
+            let relativePath = relativeComponents.isEmpty ? "." : relativeComponents.joined(separator: "/")
+            // A trailing empty peg keeps a literal @ in the filename.
+            return escapePegRevision && relativePath.contains("@") ? relativePath + "@" : relativePath
         }
     }
 
