@@ -41,7 +41,7 @@ enum SVNReviewRegressionSmoke {
                 argumentFiles: template.argumentFiles.map { .init(argumentIndex: $0.argumentIndex + 2, contents: $0.contents) },
                 outputByteLimit: template.outputByteLimit))
         }
-        let names = ["caf\u{e9}.txt", "\u{d55c}\u{ae00}.txt", "\u{30ac}.txt"]
+        let names = ["caf\u{e9}.txt", "\u{d55c}\u{ae00}.txt", "\u{30ac}.txt", "semi;colon.txt"]
         func write(_ text: String, named name: String) throws {
             let descriptor = open(copy.localPath.path + "/" + name, O_CREAT | O_WRONLY | O_TRUNC, 0o600)
             guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
@@ -85,7 +85,10 @@ enum SVNReviewRegressionSmoke {
         guard revisionDiff.standardOutputString.contains("+before ") else {
             throw Failure(description: "Revision diff must override configured whitespace suppression")
         }
-        print("SVN review regressions passed: NFC filenames and explicit UTF-8 messages/properties under GBK configuration, explicit unified whitespace diffs")
+        let selected = try SVNSelectedCommit(executableURL: executable, runner: runner)
+        for name in [names[0], names[3]] { try write("selected edit\n", named: name) }
+        try await selected.run(targets: [names[0], names[3]], message: "Commit literal selected filenames", in: copy)
+        print("SVN review regressions passed: NFC filenames and explicit UTF-8 messages/properties under GBK configuration, explicit unified whitespace diffs, selected semicolon/Unicode commits")
     }
 }
 #endif

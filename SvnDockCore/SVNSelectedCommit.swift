@@ -133,7 +133,18 @@ public struct SVNSelectedCommit: Sendable {
                 throw SVNSelectedCommitError.externalWorkingCopy(target)
             }
             let expectedURL = target == "." ? rootURL : rootURL.appendingPathComponent(target)
-            guard targetInfo.url == expectedURL else {
+            guard let actualURL = targetInfo.url,
+                  var actual = URLComponents(url: actualURL, resolvingAgainstBaseURL: false),
+                  var expected = URLComponents(url: expectedURL, resolvingAgainstBaseURL: false) else {
+                throw SVNSelectedCommitError.switchedTarget(target)
+            }
+            // SVN percent-encodes semicolons while Foundation leaves them
+            // literal. Decoded paths also compare canonically equivalent
+            // Unicode spellings without weakening the remaining URL identity.
+            let samePath = actual.path == expected.path
+            actual.path = ""
+            expected.path = ""
+            guard samePath, actual == expected else {
                 throw SVNSelectedCommitError.switchedTarget(target)
             }
         }
