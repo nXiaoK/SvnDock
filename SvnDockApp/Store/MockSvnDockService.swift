@@ -83,7 +83,7 @@ actor MockSvnDockService: SvnDockServicing {
         let historical = Self.exampleHistory.first { $0.revision == revision }
         return SVNRevisionDetails(
             repositoryRootURL: URL(string: "https://svn.example.com/project")!,
-            entry: SVNLogEntry(revision: revision, author: historical?.author ?? "xiaok",
+            entry: SVNLogEntry(revision: revision, author: historical?.author ?? "sample-author",
                                date: historical?.date ?? Date(timeIntervalSince1970: 1_788_573_600),
                                message: historical?.message ?? "完善支付接口文档与参数校验\n补充中文说明，整理错误返回。"),
             changes: [
@@ -269,15 +269,15 @@ actor MockSvnDockService: SvnDockServicing {
     }
 
     static func preview() -> MockSvnDockService {
-        let appID = UUID()
-        let docsID = UUID()
+        let appID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+        let docsID = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
         let appCopy = SvnDockWorkingCopy(
             id: appID,
-            name: "SvnDock",
-            rootURL: URL(fileURLWithPath: "/Users/Shared/Projects/SvnDock"),
-            repositoryURL: URL(string: "https://svn.example.com/repos/SvnDock/trunk"),
+            name: "SampleProject",
+            rootURL: URL(fileURLWithPath: "/Users/Shared/Projects/SampleProject"),
+            repositoryURL: URL(string: "https://svn.example.com/repos/sample/trunk"),
             revision: 1842,
-            lastRefreshedAt: .now,
+            lastRefreshedAt: Date(timeIntervalSince1970: 1_788_573_600),
             counts: SvnDockStatusCounts(changed: 4, conflicts: 1, unversioned: 1)
         )
         let docsCopy = SvnDockWorkingCopy(
@@ -286,11 +286,11 @@ actor MockSvnDockService: SvnDockServicing {
             rootURL: URL(fileURLWithPath: "/Users/Shared/Projects/ProductDocs"),
             repositoryURL: URL(string: "https://svn.example.com/repos/docs/trunk"),
             revision: 617,
-            lastRefreshedAt: .now.addingTimeInterval(-860),
+            lastRefreshedAt: Date(timeIntervalSince1970: 1_788_573_600 - 860),
             counts: SvnDockStatusCounts(changed: 2, conflicts: 0, unversioned: 0)
         )
 
-        let now = Date.now
+        let now = Date(timeIntervalSince1970: 1_788_573_600)
         let appEntries = [
             SvnDockStatusEntry(
                 workingCopyID: appID,
@@ -379,13 +379,13 @@ actor MockSvnDockService: SvnDockServicing {
         SvnDockLogEntry(
             revision: 1842,
             author: "alice",
-            date: Date.now.addingTimeInterval(-3_600),
+            date: Date(timeIntervalSince1970: 1_788_573_600 - 3_600),
             message: "完善 Finder 右键操作与队列恢复"
         ),
         SvnDockLogEntry(
             revision: 1841,
             author: "bob",
-            date: Date.now.addingTimeInterval(-86_400),
+            date: Date(timeIntervalSince1970: 1_788_573_600 - 86_400),
             message: "修复多工作副本状态刷新"
         )
     ]
