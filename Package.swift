@@ -82,5 +82,5 @@ let package = Package(
             path: "FinderExtensionTests"
         )
     ],
-    swiftLanguageModes: [.v5]
+    swiftLanguageModes: [.v6]
 )

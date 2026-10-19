@@ -194,7 +194,7 @@ enum OperationStoreRegressionChecks {
 }
 
 /// Operation tests never read or alter the user's actual draft preferences.
-private final class OperationResultMemoryDefaults: UserDefaults, @unchecked Sendable {
+private final class OperationResultMemoryDefaults: UserDefaults {
     private let lock = NSLock()
     private var values: [String: Data] = [:]
 

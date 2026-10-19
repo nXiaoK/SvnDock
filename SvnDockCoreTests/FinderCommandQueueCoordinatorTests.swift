@@ -614,7 +614,8 @@ final class FinderCommandQueueCoordinatorTests: XCTestCase {
         let independentAgentLease = try await secondCoordinator.acquireConsumerLease(for: .agent)
         XCTAssertNotNil(independentAgentLease)
 
-        weak var releasedLease = firstLease
+        weak var releasedLease: FinderCommandConsumerLease?
+        releasedLease = firstLease
         firstLease = nil
         XCTAssertNil(releasedLease)
         let replacementLease = try await secondCoordinator.acquireConsumerLease(for: .application)
