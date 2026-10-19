@@ -1,41 +1,26 @@
 import AppKit
 import SwiftUI
+import SvnDockCore
 
 struct InspectorView: View {
     @Bindable var store: SvnDockStore
+    @State private var showsInformation = false
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
-                ForEach(SvnDockInspectorTab.allCases) { tab in
-                    Button {
-                        store.inspectorTab = tab
-                    } label: {
-                        Label(tab.displayName, systemImage: tabSymbol(tab))
-                            .font(.system(size: 14, weight: store.inspectorTab == tab ? .semibold : .medium))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 11)
-                            .contentShape(Rectangle())
-                            .foregroundStyle(store.inspectorTab == tab ? SvnDockTheme.accent : SvnDockTheme.secondaryText)
-                            .background {
-                                if store.inspectorTab == tab {
-                                    RoundedRectangle(cornerRadius: 8)
-                                        .fill(SvnDockTheme.surface)
-                                        .shadow(color: SvnDockTheme.accent.opacity(0.10), radius: 3, y: 1)
-                                        .overlay {
-                                            RoundedRectangle(cornerRadius: 8)
-                                                .stroke(SvnDockTheme.accent.opacity(0.25), lineWidth: 1)
-                                                .allowsHitTesting(false)
-                                        }
-                                }
-                            }
+                SvnDockSegmentedControl(values: [SvnDockInspectorTab.diff, .history], selection: $store.inspectorTab) { $0.displayName }
+                Spacer(minLength: 0)
+                SvnDockToolbarIconButton(title: "文件信息", symbol: "info.circle") { showsInformation = true }
+                    .disabled(store.primarySelectedEntry == nil)
+                    .popover(isPresented: $showsInformation) {
+                        if let entry = store.primarySelectedEntry {
+                            InformationInspector(store: store, entry: entry).frame(width: 420, height: 540)
+                        }
                     }
-                    .buttonStyle(SvnDockPlainButtonStyle())
-                    .accessibilityAddTraits(store.inspectorTab == tab ? .isSelected : [])
-                }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.horizontal, 8)
+            .frame(height: 30)
             .background(SvnDockTheme.subtleSurface)
 
             Divider()
@@ -43,6 +28,9 @@ struct InspectorView: View {
             inspectorContent
         }
         .background(SvnDockTheme.surface)
+        .onChange(of: store.inspectorTab) { _, tab in
+            if tab == .information { showsInformation = true; store.inspectorTab = .diff }
+        }
         .task(id: diffTaskID) {
             guard store.inspectorTab == .diff else { return }
             await store.loadDiffForSelection()
@@ -50,14 +38,6 @@ struct InspectorView: View {
         .task(id: historyTaskID) {
             guard store.inspectorTab == .history else { return }
             await store.ensureHistoryForSelection()
-        }
-    }
-
-    private func tabSymbol(_ tab: SvnDockInspectorTab) -> String {
-        switch tab {
-        case .diff: "doc.text"
-        case .history: "clock"
-        case .information: "info.circle"
         }
     }
 
@@ -195,40 +175,31 @@ private struct DiffInspector: View {
     @StateObject private var presentationModel = DiffPresentationModel()
     @State private var localPreview: LocalFilePreview?
     @State private var previewReload = 0
+    @State private var previewEncoding: SVNTextEncoding?
+    @State private var decodingError: String?
 
     var body: some View {
-        GeometryReader { geometry in
-            HStack(spacing: 0) {
-                VStack(spacing: 0) {
-                    inspectorHeader
-                    Divider()
-                    if entry.status == .conflicted {
-                        conflictBanner
-                        Divider()
-                    }
-                    diffContent
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                if geometry.size.width >= 820 {
-                    Divider()
-                    FileDetailsSidebar(store: store, entry: entry,
-                                       statistics: store.isLoadingDiff || store.diffText.isEmpty
-                                           ? nil : presentationModel.statistics)
-                        .frame(width: 208)
-                }
-            }
+        VStack(spacing: 0) {
+            inspectorHeader
+            Divider()
+            if entry.status == .conflicted { conflictBanner; Divider() }
+            diffContent
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .alert("无法切换文本编码", isPresented: Binding(get: { decodingError != nil }, set: { if !$0 { decodingError = nil } })) {
+            Button("好", role: .cancel) { decodingError = nil }
+        } message: { Text(decodingError ?? "") }
         .onChange(of: store.diffText) { _, text in
             if text.isEmpty { presentationModel.clear() }
         }
-        .task(id: "\(entry.id)::\(entry.status.rawValue)::\(entry.fileSize ?? 0)::\(entry.modifiedAt?.timeIntervalSince1970 ?? 0)::\(previewReload)") {
+        .task(id: "\(entry.id)::\(entry.status.rawValue)::\(entry.fileSize ?? 0)::\(entry.modifiedAt?.timeIntervalSince1970 ?? 0)::\(previewReload)::\(previewEncoding?.rawValue ?? "auto")") {
             guard entry.status == .unversioned, entry.nodeKind != .directory,
                   let rootURL = store.selectedWorkingCopy?.rootURL else { return }
             localPreview = nil
             let relativePath = entry.relativePath
+            let encoding = previewEncoding
             let task = Task.detached(priority: .userInitiated) {
-                LocalFilePreview.read(relativePath: relativePath, rootURL: rootURL)
+                LocalFilePreview.read(relativePath: relativePath, rootURL: rootURL, encoding: encoding)
             }
             let result = await withTaskCancellationHandler {
                 await task.value
@@ -273,7 +244,7 @@ private struct DiffInspector: View {
                 SvnDockEmptyState(symbol: "exclamationmark.triangle", title: "无法读取差异", message: error)
                 Button("重试") { Task { await store.loadDiffForSelection() } }
                     .buttonStyle(SvnDockButtonStyle())
-                    .disabled(store.isInteractionBlocked)
+                    .disabled(store.isReadOnlyInteractionBlocked)
                     .padding(.bottom, 24)
             }
         } else if entry.nodeKind == .directory && store.diffText.isEmpty {
@@ -298,26 +269,34 @@ private struct DiffInspector: View {
         }
     }
 
-    @ViewBuilder
     private var unversionedContent: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("只读预览")
+                Spacer()
+                Picker("文本编码", selection: $previewEncoding) {
+                    Text("自动").tag(nil as SVNTextEncoding?)
+                    ForEach(SVNTextEncoding.allCases, id: \.self) { Text($0.displayName).tag(Optional($0)) }
+                }.fixedSize()
+                if case let .encodedText(content) = localPreview { Text(content.encoding.displayName) }
+                else if case .text = localPreview { Text("UTF-8") }
+            }
+            .font(.system(size: 11)).foregroundStyle(SvnDockTheme.secondaryText)
+            .padding(.horizontal, 10).frame(height: 28)
+            localPreviewContent
+        }
+    }
+
+    @ViewBuilder
+    private var localPreviewContent: some View {
         switch localPreview {
         case nil:
             ProgressView("正在读取文件…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case let .text(text):
-            VStack(spacing: 0) {
-                Text("未纳管文件 · 只读内容预览 · UTF-8")
-                    .font(.caption)
-                    .foregroundStyle(SvnDockTheme.secondaryText)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
-                    .background(SvnDockTheme.subtleSurface)
-                if text.isEmpty {
-                    SvnDockEmptyState(symbol: "doc", title: "空文件", message: "此文件尚未包含任何内容。")
-                } else {
-                    DiffRawTextView(text: text)
-                }
-            }
+            DiffRawTextView(text: text)
+        case let .encodedText(content):
+            DiffRawTextView(text: content.text)
         case let .tooLarge(limit):
             SvnDockEmptyState(symbol: "doc", title: "文件过大，未载入预览",
                               message: "只读预览支持不超过 \(ByteCountFormatter.string(fromByteCount: Int64(limit), countStyle: .file)) 的文本。可通过右键菜单在 Finder 中显示文件。")
@@ -326,7 +305,7 @@ private struct DiffInspector: View {
                               message: "文件包含非文本字节。可在 Finder 中使用合适的应用检查内容。")
         case .unsupportedEncoding:
             SvnDockEmptyState(symbol: "character.textbox", title: "暂不支持此文本编码",
-                              message: "只读预览目前支持 UTF-8。文件内容未被更改，可在外部编辑器中查看。")
+                              message: "请选择 UTF-8、GB18030 / GBK，或在外部编辑器中查看。文件内容未被更改。")
         case .unsupportedType:
             SvnDockEmptyState(symbol: "doc.badge.ellipsis", title: "此项目不支持内容预览",
                               message: "只读预览仅支持普通文件。")
@@ -351,206 +330,57 @@ private struct DiffInspector: View {
     }
 
     private var inspectorHeader: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            HStack(spacing: 12) {
-                SvnDockFileIcon(entry: entry, size: 46)
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(entry.fileName)
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(SvnDockTheme.text)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Text(entry.parentPath.isEmpty ? "工作副本根目录" : entry.parentPath)
-                        .font(.system(size: 12))
-                        .foregroundStyle(SvnDockTheme.secondaryText)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+        HStack(spacing: 8) {
+            SvnDockFileIcon(entry: entry, size: 20)
+            Text(entry.fileName).font(.system(size: 14, weight: .semibold))
+                .lineLimit(1).truncationMode(.middle).layoutPriority(1)
+            Text(entry.parentPath).font(.system(size: 11)).foregroundStyle(SvnDockTheme.secondaryText)
+                .lineLimit(1).truncationMode(.head)
+            Spacer(minLength: 0)
+            SvnDockStatusBadge(status: entry.status)
+            Menu {
+                if entry.status != .unversioned {
+                    Picker("文本编码：" + (store.diffEncoding?.displayName ?? "自动"), selection: Binding(
+                        get: { store.diffEncodingOverride }, set: { encoding in
+                            do { try store.setDiffEncoding(encoding) } catch { decodingError = error.localizedDescription }
+                        })) {
+                        Text("自动").tag(nil as SVNTextEncoding?)
+                        ForEach(SVNTextEncoding.allCases, id: \.self) { Text($0.displayName).tag(Optional($0)) }
+                    }
                 }
-                Spacer(minLength: 8)
-                SvnDockStatusPill(status: entry.status)
-            }
-            ViewThatFits(in: .horizontal) {
-                metadata(showsDate: true)
-                metadata(showsDate: false)
-            }
+                Button("重新读取此文件差异") {
+                    if entry.status == .unversioned { previewReload += 1 }
+                    else { Task { await store.loadDiffForSelection() } }
+                }.disabled(store.isLoadingDiff)
+                Button("在 Finder 中显示") {
+                    if let root = store.selectedWorkingCopy?.rootURL { SvnDockFileActions.reveal(root.appending(path: entry.relativePath)) }
+                }
+                Button("复制完整路径") {
+                    if let root = store.selectedWorkingCopy?.rootURL { SvnDockFileActions.copy(root.appending(path: entry.relativePath).path(percentEncoded: false)) }
+                }
+                if ![.unversioned, .ignored].contains(entry.status) {
+                    Button("查看提交历史") { Task { await store.showHistoryForSelection() } }
+                }
+            } label: { Image(systemName: "ellipsis").frame(width: 28, height: 28) }
+            .menuStyle(.borderlessButton).fixedSize().help("文件操作")
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 20)
-    }
-
-    private func metadata(showsDate: Bool) -> some View {
-        HStack(spacing: 16) {
-            Label {
-                if entry.status == .unversioned {
-                    Text("工作副本 · 只读预览")
-                } else if entry.nodeKind == .directory {
-                    Text("BASE → 工作副本 · 目录自身属性")
-                } else {
-                    Text("BASE → 工作副本")
-                }
-            } icon: {
-                Image(systemName: "arrow.triangle.branch")
-                    .foregroundStyle(SvnDockTheme.accent)
-            }
-            .fixedSize()
-            if showsDate, let modifiedAt = entry.modifiedAt {
-                Label(modifiedAt.formatted(date: .abbreviated, time: .shortened), systemImage: "calendar")
-                    .lineLimit(1)
-                    .help("文件修改时间")
-            }
-            Spacer(minLength: 4)
-            Button {
-                if entry.status == .unversioned {
-                    previewReload += 1
-                } else {
-                    Task { await store.loadDiffForSelection() }
-                }
-            } label: {
-                Image(systemName: "arrow.clockwise")
-                    .frame(width: 32, height: 32)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(SvnDockPlainButtonStyle())
-            .disabled(store.isLoadingDiff)
-            .help("重新载入差异")
-            .accessibilityLabel("重新载入差异")
-        }
-        .font(.system(size: 12))
-        .foregroundStyle(SvnDockTheme.secondaryText)
+        .padding(.horizontal, 10).frame(height: 28)
+        .accessibilityIdentifier("inspector.fileHeader")
+        .help(entry.relativePath + (entry.status == .unversioned ? " · 只读预览" : " · BASE → 工作副本"))
     }
 
     private var conflictBanner: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(SvnDockTheme.red)
-                Text(entry.nodeKind == .directory ? "此目录存在冲突" : "此文件存在冲突")
-                    .font(.system(size: 14, weight: .semibold))
-                Spacer()
-                Button("审阅冲突…") {
-                    store.requestResolveConfirmation(for: entry)
-                }
-                .buttonStyle(SvnDockButtonStyle(primary: true))
-                .disabled(store.isInteractionBlocked)
-            }
-            Text([SvnDockConflictKind.text, .property, .tree]
-                .filter { entry.conflictKinds.contains($0) }.map(\.displayName).joined(separator: " · "))
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(SvnDockTheme.red)
-            Text(entry.conflictKinds.contains(.tree)
-                 ? "先处理删除、移动或阻挡关系，再审阅并确认路径结构。标记已解决不会自动修复目录结构，如有本地变更，仍需审阅后提交。"
-                 : entry.conflictKinds.contains(.property)
-                    ? "先检查并修正属性值，再审阅并确认当前工作状态。标记已解决不会自动选择正确属性，如有本地变更，仍需审阅后提交。"
-                    : "先检查并处理文件内容；内容冲突也可能发生于二进制文件。审阅确认后再标记已解决，如有本地变更，仍需审阅后提交。")
-                .font(.system(size: 12))
-                .foregroundStyle(SvnDockTheme.secondaryText)
+        HStack(spacing: 8) {
+            Label("此项目存在冲突", systemImage: "exclamationmark.triangle.fill")
+            Spacer()
+            Button("审阅…") { store.requestResolveConfirmation(for: entry) }.disabled(store.isInteractionBlocked)
         }
-        .padding(16)
-        .background(SvnDockTheme.red.opacity(0.05))
+        .font(.system(size: 11)).foregroundStyle(SvnDockTheme.red)
+        .padding(.horizontal, 10).frame(height: 30).background(SvnDockTheme.red.opacity(0.06))
+        .help("先处理内容、属性或路径冲突，再在审阅窗口核验并标记已解决。")
     }
+
 }
-
-private struct FileDetailsSidebar: View {
-    @Bindable var store: SvnDockStore
-    let entry: SvnDockStatusEntry
-    let statistics: DiffStatistics?
-    @Environment(\.openWindow) private var openWindow
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                if let statistics, statistics.hunks > 0 {
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text("变更概览")
-                            .font(.system(size: 13, weight: .semibold))
-                        HStack(spacing: 20) {
-                            Text("+\(statistics.additions)").foregroundStyle(SvnDockTheme.green)
-                            Text("−\(statistics.deletions)").foregroundStyle(SvnDockTheme.red)
-                        }
-                        .font(.system(size: 22, weight: .medium, design: .monospaced))
-                        Text("\(statistics.hunks) 处变更 · \(statistics.additions + statistics.deletions) 行修改")
-                            .font(.system(size: 11))
-                            .foregroundStyle(SvnDockTheme.secondaryText)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(14)
-                    .background(SvnDockTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 10))
-                }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    sidebarAction("复制文件路径", symbol: "doc.on.doc", action: copyPath)
-                    sidebarAction("在 Finder 中显示", symbol: "folder", action: reveal)
-                    if entry.status != .ignored && entry.status != .unversioned {
-                        sidebarAction("查看文件历史", symbol: "clock") { store.inspectorTab = .history }
-                    }
-                    if canOpenDiff {
-                        sidebarAction("在独立窗口查看", symbol: "arrow.up.forward.app") {
-                            openWindow(value: SvnDockDiffRequest(
-                                workingCopyID: entry.workingCopyID, relativePath: entry.relativePath
-                            ))
-                        }
-                    }
-                }
-                .padding(.horizontal, 6)
-                Divider()
-                VStack(alignment: .leading, spacing: 16) {
-                    Text("文件信息")
-                        .font(.system(size: 13, weight: .semibold))
-                    InformationRow(title: "文件名", value: entry.fileName)
-                    InformationRow(title: "路径", value: entry.parentPath.isEmpty ? "." : entry.parentPath)
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("状态")
-                            .font(.caption)
-                            .foregroundStyle(SvnDockTheme.secondaryText)
-                        SvnDockStatusPill(status: entry.status)
-                    }
-                    if let revision = store.selectedWorkingCopy?.revision {
-                        InformationRow(title: "工作副本版本", value: "r\(revision)")
-                    }
-                    if let fileSize = entry.fileSize {
-                        InformationRow(title: "文件大小", value: ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file))
-                    }
-                    if let modifiedAt = entry.modifiedAt {
-                        InformationRow(title: "修改时间", value: modifiedAt.formatted(date: .abbreviated, time: .shortened))
-                    }
-                }
-                .padding(.horizontal, 6)
-            }
-            .padding(14)
-        }
-        .foregroundStyle(SvnDockTheme.text)
-        .background(SvnDockTheme.surface)
-    }
-
-    private var canOpenDiff: Bool {
-        entry.nodeKind == .file && ![.unversioned, .ignored, .missing, .external].contains(entry.status)
-    }
-
-    private func sidebarAction(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: symbol)
-                .font(.system(size: 12))
-                .padding(.horizontal, 6)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .frame(minHeight: 32)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(SvnDockPlainButtonStyle())
-    }
-
-    private func reveal() {
-        guard let root = store.selectedWorkingCopy?.rootURL else { return }
-        NSWorkspace.shared.activateFileViewerSelecting([root.appending(path: entry.relativePath)])
-    }
-
-    private func copyPath() {
-        guard let root = store.selectedWorkingCopy?.rootURL else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(root.appending(path: entry.relativePath).path(percentEncoded: false), forType: .string)
-    }
-}
-
 
 private struct InformationInspector: View {
     @Bindable var store: SvnDockStore
@@ -624,16 +454,12 @@ private struct InformationInspector: View {
 
     private func reveal() {
         guard let root = store.selectedWorkingCopy?.rootURL else { return }
-        NSWorkspace.shared.activateFileViewerSelecting([root.appending(path: entry.relativePath)])
+        SvnDockFileActions.reveal(root.appending(path: entry.relativePath))
     }
 
     private func copyPath() {
         guard let root = store.selectedWorkingCopy?.rootURL else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(
-            root.appending(path: entry.relativePath).path(percentEncoded: false),
-            forType: .string
-        )
+        SvnDockFileActions.copy(root.appending(path: entry.relativePath).path(percentEncoded: false))
     }
 }
 
