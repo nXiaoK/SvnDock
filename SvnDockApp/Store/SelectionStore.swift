@@ -6,6 +6,8 @@ import Observation
 @MainActor
 @Observable
 final class SelectionStore {
+    var presentationGroupPath: String?
+
     private(set) var entries: [SvnDockStatusEntry] = []
 
     func reconcile(_ ids: Set<SvnDockStatusEntry.ID>,

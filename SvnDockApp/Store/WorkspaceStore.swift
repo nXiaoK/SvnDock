@@ -20,6 +20,7 @@ final class WorkspaceStore {
                 workspace.clearDiff()
                 workspace.clearHistory()
                 workspace.finderSelectedTarget = nil
+                workspace.selectedPresentationGroupPath = nil
                 workspace.invalidateIgnoredEntries()
             }
         }

@@ -143,7 +143,7 @@ final class StatusListStore {
     }
 
     var hasPendingChanges: Bool {
-        !statusSnapshot.committableEntries.isEmpty
+        workspace.selectedPresentationGroupPath == nil && !statusSnapshot.committableEntries.isEmpty
     }
 
     func loadIgnoredEntriesIfNeeded() {

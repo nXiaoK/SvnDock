@@ -20,6 +20,7 @@ final class SvnDockStore {
     var selectedWorkingCopyID: UUID? { get { workspaceStore.selectedWorkingCopyID } set { workspaceStore.selectedWorkingCopyID = newValue } }
     var selectedEntryIDs: Set<SvnDockStatusEntry.ID> = [] {
         didSet {
+            if !selectedEntryIDs.isEmpty { selection.presentationGroupPath = nil }
             selection.reconcile(selectedEntryIDs, resolving: statusEntry(withID:))
             if oldValue != selectedEntryIDs {
                 clearDiff()
@@ -29,6 +30,11 @@ final class SvnDockStore {
                 }
             }
         }
+    }
+
+    var selectedPresentationGroupPath: String? {
+        get { selection.presentationGroupPath }
+        set { selection.presentationGroupPath = newValue }
     }
 
     var statusFilter: SvnDockStatusFilter { get { statusListStore.statusFilter } set { statusListStore.statusFilter = newValue } }
@@ -508,6 +514,10 @@ final class SvnDockStore {
         finderClaim: FinderCommandClaim? = nil
     ) {
         guard allowDuringFinderRouting || !isInteractionBlocked else { return }
+        guard selectedPresentationGroupPath == nil else {
+            present(SvnDockServiceError.unavailable("请选择文件或真实目录。"), title: "无法提交")
+            return
+        }
         guard hasPendingChanges else { return }
         commitWorkingCopy = selectedWorkingCopy
         pendingCommitClaim = finderClaim

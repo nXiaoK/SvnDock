@@ -84,6 +84,26 @@ enum StoreRegressionChecks {
     }
 
     @MainActor
+    static func syntheticGroupCannotExpandCommitScope() async throws {
+        let store = SvnDockStore(service: ControlledStoreService())
+        await store.load()
+        let entry = try unwrap(store.entries.first { $0.nodeKind == .file })
+        try check(store.hasPendingChanges, "initial empty selection preserves the existing full-copy commit entry point")
+        store.selectedPresentationGroupPath = "synthetic/folder"
+        try check(!store.hasPendingChanges, "a presentation group cannot become an implicit whole-copy commit scope")
+        store.requestCommit()
+        try check(!store.isPresentingCommit && store.presentedError != nil,
+                  "direct commit requests reject synthetic groups without constructing SVN targets")
+        store.presentedError = nil
+        store.selectedEntryIDs = [entry.id]
+        try check(store.selectedPresentationGroupPath == nil && store.hasPendingChanges,
+                  "a real entry clears presentation-only focus")
+        store.selectedPresentationGroupPath = "synthetic/folder"
+        store.selectedWorkingCopyID = nil
+        try check(store.selectedPresentationGroupPath == nil, "switching copies clears presentation-only focus")
+    }
+
+    @MainActor
     static func selectionAndTreeSnapshotsRemainStable() async throws {
         let copy = SvnDockWorkingCopy(name: "large-fixture", rootURL: URL(fileURLWithPath: "/tmp/large-store-fixture"))
         let entries = (0..<10_000).map {

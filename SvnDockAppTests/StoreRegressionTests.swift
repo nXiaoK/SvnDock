@@ -1,6 +1,9 @@
 import XCTest
 
 final class StoreRegressionTests: XCTestCase {
+    func testSyntheticGroupCannotExpandCommitScope() async throws {
+        try await StoreRegressionChecks.syntheticGroupCannotExpandCommitScope()
+    }
     func testExternalRefreshDoesNotWaitForPresentation() async throws {
         try await StoreRegressionChecks.externalRefreshDoesNotWaitForPresentation()
     }
