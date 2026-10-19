@@ -100,7 +100,7 @@ struct SvnDockSettingsView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
-            Text("绿色：未修改 · 黄色：已修改 · 红色：冲突 · 蓝色：已添加 · 灰色：未纳管、已忽略或待刷新")
+            Text("绿色 ✓：未修改 · 绿色 ＋：已添加 · 琥珀色：已修改 · 红色：冲突、删除或缺失 · 灰色：未纳管、已忽略或待刷新")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Text("保持 SvnDock 运行，即可自动更新 Finder 当前浏览目录的状态。角标位置由 macOS 决定；退出 App 后，旧状态会显示为待刷新。")

@@ -4,8 +4,11 @@ import SwiftUI
 enum SvnDockTheme {
     static let accent = adaptive(0x2B66FF, dark: 0x8AAEFF)
     static let onAccent = adaptive(0xFFFFFF, dark: 0x152440)
-    static let green = adaptive(0x159D43, dark: 0x64D98B)
-    static let red = adaptive(0xE94545, dark: 0xFF827C)
+    static let green = adaptive(0x087B2E, dark: 0x64D98B, contrastLight: 0x065B22, contrastDark: 0x8CF0A9)
+    static let red = adaptive(0xC63333, dark: 0xFF827C, contrastLight: 0x9B1824, contrastDark: 0xFFB4AE)
+    static let modified = adaptive(0x915700, dark: 0xF2B54A, contrastLight: 0x744200, contrastDark: 0xFFD280)
+    static let replaced = adaptive(0x5856D6, dark: 0xA5A3FF, contrastLight: 0x3936AB, contrastDark: 0xCDCBFF)
+    static let unversioned = adaptive(0x5F6673, dark: 0xB3BBCA, contrastLight: 0x374151, contrastDark: 0xE5E7EB)
     static let text = adaptive(0x202940, dark: 0xE8EDF8)
     static let secondaryText = adaptive(0x5F6C85, dark: 0xA4AFC4)
     static let border = adaptive(0xE4E9F3, dark: 0x353E52)
@@ -14,9 +17,15 @@ enum SvnDockTheme {
     static let sidebar = adaptive(0xEDF2FA, dark: 0x202838)
     static let selection = adaptive(0xE3ECFF, dark: 0x283F69)
 
-    private static func adaptive(_ light: UInt32, dark: UInt32) -> Color {
+    private static func adaptive(_ light: UInt32, dark: UInt32,
+                                 contrastLight: UInt32? = nil, contrastDark: UInt32? = nil) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
-            let value = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+            let darkMode = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let highContrast = appearance.name == .accessibilityHighContrastAqua
+                || appearance.name == .accessibilityHighContrastDarkAqua
+                || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+            let value = highContrast ? (darkMode ? contrastDark ?? dark : contrastLight ?? light)
+                : (darkMode ? dark : light)
             return NSColor(
                 red: CGFloat((value >> 16) & 0xFF) / 255,
                 green: CGFloat((value >> 8) & 0xFF) / 255,
@@ -146,11 +155,7 @@ struct SvnDockFolderIcon: View {
     var body: some View {
         Image(systemName: "folder.fill")
             .font(.system(size: size, weight: .regular))
-            .foregroundStyle(LinearGradient(
-                colors: [SvnDockTheme.accent, Color(red: 0.35, green: 0.74, blue: 1)],
-                startPoint: .top, endPoint: .bottom
-            ))
-            .shadow(color: SvnDockTheme.accent.opacity(0.10), radius: 2, y: 2)
+            .foregroundStyle(SvnDockTheme.accent)
             .accessibilityHidden(true)
     }
 }
@@ -170,16 +175,115 @@ struct SvnDockStatusPill: View {
 }
 
 extension SvnDockStatusKind {
+    var letter: String {
+        switch self {
+        case .modified: "M"
+        case .added: "A"
+        case .deleted: "D"
+        case .missing: "!"
+        case .replaced: "R"
+        case .conflicted: "C"
+        case .obstructed: "~"
+        case .unversioned: "?"
+        case .ignored: "I"
+        case .external: "X"
+        case .clean: "✓"
+        }
+    }
+
     var tint: Color {
         switch self {
-        case .modified: SvnDockTheme.accent
+        case .modified: SvnDockTheme.modified
         case .added: SvnDockTheme.green
         case .deleted, .missing: SvnDockTheme.red
-        case .replaced: .indigo
+        case .replaced: SvnDockTheme.replaced
         case .conflicted, .obstructed: SvnDockTheme.red
-        case .unversioned: .orange
-        case .ignored, .external, .clean: .secondary
+        case .unversioned: SvnDockTheme.unversioned
+        case .ignored, .external: SvnDockTheme.unversioned
+        case .clean: SvnDockTheme.green
         }
+    }
+}
+
+struct SvnDockStatusBadge: View {
+    let status: SvnDockStatusKind
+
+    var body: some View {
+        Text(verbatim: status.letter)
+            .font(.system(size: 11, weight: .bold, design: .monospaced))
+            .foregroundStyle(status.tint)
+            .frame(width: 20, height: 20)
+            .background(status.tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 4))
+            .help(status.displayName)
+            .accessibilityLabel(status.displayName)
+    }
+}
+
+struct SvnDockSegmentedControl<Value: Hashable>: View {
+    let values: [Value]
+    @Binding var selection: Value
+    let title: (Value) -> String
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(values, id: \.self) { value in
+                Button { selection = value } label: {
+                    Text(title(value))
+                        .font(.system(size: 11, weight: selection == value ? .semibold : .regular))
+                        .foregroundStyle(selection == value ? SvnDockTheme.accent : SvnDockTheme.secondaryText)
+                        .padding(.horizontal, 8)
+                        .frame(height: 28)
+                        .background(selection == value ? SvnDockTheme.accent.opacity(0.12) : .clear,
+                                    in: RoundedRectangle(cornerRadius: 6))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(SvnDockPlainButtonStyle(cornerRadius: 6))
+                .accessibilityAddTraits(selection == value ? .isSelected : [])
+            }
+        }
+        .padding(2)
+        .background(SvnDockTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 8))
+        .fixedSize(horizontal: true, vertical: false)
+    }
+}
+
+struct SvnDockToolbarIconButton: View {
+    let title: String
+    let symbol: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 12))
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(SvnDockPlainButtonStyle(cornerRadius: 6))
+        .help(title)
+        .accessibilityLabel(title)
+    }
+}
+
+struct SvnDockBanner<Actions: View>: View {
+    let message: String
+    var symbol = "exclamationmark.triangle"
+    var tint: Color = SvnDockTheme.modified
+    let dismiss: () -> Void
+    @ViewBuilder let actions: () -> Actions
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Label(message, systemImage: symbol).lineLimit(1).help(message)
+            Spacer(minLength: 0)
+            actions().buttonStyle(.borderless)
+            SvnDockToolbarIconButton(title: "收起提示", symbol: "xmark", action: dismiss)
+        }
+        .font(.system(size: 11))
+        .foregroundStyle(tint)
+        .padding(.leading, 10)
+        .frame(height: 32)
+        .background(tint.opacity(0.06))
     }
 }
 

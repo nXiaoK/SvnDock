@@ -13,9 +13,16 @@ design defaults.
 - Use the system font: 20 pt section titles, 14–16 pt file titles, 12–13 pt body
   and metadata. Use a 12 pt monospaced font for code with aligned line numbers.
 - Space related elements by 4–8 pt, controls by 12 pt, and sections by 16–24 pt.
-- Show file types with simple SF Symbols in softly tinted icon tiles. Status
-  pills retain text labels; green/red are reserved for additions/removals and
-  conflict status.
+- Keep file names in the normal text color. Use fixed-width letter badges for
+  status: amber M, green A, red D/!/C, indigo R, and gray ?/I. Suppress repeated
+  inherited addition, deletion, and unversioned badges. Full status names remain
+  in tooltips and accessibility labels. Match Finder hues; green + and green
+  checkmark badges distinguish added and clean items. Accent blue is reserved
+  for focus, selection, primary actions, and links. Provide higher-contrast
+  variants and readable text in both appearances.
+- Use a shared 28 pt segmented control with a quiet accent selection fill,
+  borderless 28 pt toolbar icon buttons, and dismissible one-line banners.
+  Document panes use flat surfaces without decorative gradients or shadows.
 - Commit uses a spacious sheet with a message, explicit file selection, and a
   real file diff preview. Keep primary actions at the lower right.
 - Commit diff can expand into a focused reading layout within the same sheet.
