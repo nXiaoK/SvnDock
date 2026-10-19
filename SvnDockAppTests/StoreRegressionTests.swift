@@ -1,6 +1,9 @@
 import XCTest
 
 final class StoreRegressionTests: XCTestCase {
+    func testFailedMetadataPreservesRepositoryIdentity() async throws {
+        try await StoreRegressionChecks.failedMetadataPreservesRepositoryIdentity()
+    }
     func testFailedStatusCannotAppearCleanOrRetainActions() async throws {
         try await StoreRegressionChecks.failedStatusCannotAppearCleanOrRetainActions()
     }

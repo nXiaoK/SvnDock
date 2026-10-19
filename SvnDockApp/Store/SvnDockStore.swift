@@ -82,6 +82,7 @@ final class SvnDockStore: ObservableObject {
     @Published private(set) var commitInitialSelectedEntryIDs: Set<SvnDockStatusEntry.ID>?
     @Published private(set) var commitInitiallyExcludedEntryIDs: Set<SvnDockStatusEntry.ID> = []
     @Published private(set) var finderBadgeRefreshError: String?
+    @Published private(set) var metadataWarningsByWorkingCopyID: [UUID: String] = [:]
     @Published private(set) var finderBadgesLastRefreshedAt: Date?
     @Published private var expandedDirectoryIDs: Set<SvnDockStatusEntry.ID> = []
     @Published private var directoryChildrenByID: [
@@ -665,12 +666,7 @@ final class SvnDockStore: ObservableObject {
             apply(loadedEntries, to: expectedID)
             invalidateRemoteStatus(for: expectedID)
             invalidateHistory(for: expectedID)
-            let metadata = try? await service.refreshWorkingCopyMetadata(for: workingCopy)
-            guard selectedWorkingCopyID == expectedID,
-                  let index = workingCopies.firstIndex(where: { $0.id == expectedID }) else { return }
-            workingCopies[index].repositoryURL = metadata?.repositoryURL
-            workingCopies[index].repositoryUUID = metadata?.repositoryUUID
-            workingCopies[index].revision = metadata?.revision
+            await refreshMetadata(for: workingCopy)
         }
     }
 
@@ -1444,12 +1440,7 @@ final class SvnDockStore: ObservableObject {
                 applyStatusSummary(snapshot, to: workingCopy.id)
             }
             if refreshMetadata {
-                let metadata = await Task.detached { try? await service.refreshWorkingCopyMetadata(for: workingCopy) }.value
-                if let index = workingCopies.firstIndex(where: { $0.id == workingCopy.id && $0.rootURL == workingCopy.rootURL }) {
-                    workingCopies[index].repositoryURL = metadata?.repositoryURL
-                    workingCopies[index].repositoryUUID = metadata?.repositoryUUID
-                    workingCopies[index].revision = metadata?.revision
-                }
+                await Task.detached { [self] in await self.refreshMetadata(for: workingCopy) }.value
             }
             return nil
         case let .failure(error):
@@ -1457,6 +1448,25 @@ final class SvnDockStore: ObservableObject {
             let message = "无法确认\(operationTitle)后的状态，旧变更列表已失效。请刷新成功后再选择项目执行操作。\n\(error.localizedDescription)"
             if selectedWorkingCopyID == workingCopy.id { statusRecoveryMessage = message }
             return message
+        }
+    }
+
+    private func refreshMetadata(for workingCopy: SvnDockWorkingCopy) async {
+        do {
+            let metadata = try await service.refreshWorkingCopyMetadata(for: workingCopy)
+            guard let index = workingCopies.firstIndex(where: {
+                $0.id == workingCopy.id && $0.rootURL == workingCopy.rootURL
+            }) else { return }
+            workingCopies[index].repositoryURL = metadata.repositoryURL
+            workingCopies[index].repositoryUUID = metadata.repositoryUUID
+            workingCopies[index].revision = metadata.revision
+            metadataWarningsByWorkingCopyID[workingCopy.id] = nil
+        } catch {
+            guard workingCopies.contains(where: {
+                $0.id == workingCopy.id && $0.rootURL == workingCopy.rootURL
+            }) else { return }
+            metadataWarningsByWorkingCopyID[workingCopy.id] =
+                "仓库信息刷新失败，保留上次读取的信息：\(error.localizedDescription)"
         }
     }
 

@@ -6,6 +6,29 @@ import SvnDockCore
 
 enum StoreRegressionChecks {
     @MainActor
+    static func failedMetadataPreservesRepositoryIdentity() async throws {
+        let service = ControlledStoreService()
+        let store = SvnDockStore(service: service)
+        await store.load()
+        let original = try unwrap(store.selectedWorkingCopy)
+        await service.failNextMetadata()
+        await store.reloadSelectedWorkingCopy()
+        let retained = try unwrap(store.selectedWorkingCopy)
+        try check(retained.repositoryURL == original.repositoryURL
+                    && retained.repositoryUUID == original.repositoryUUID
+                    && retained.revision == original.revision,
+                  "failed metadata reads must preserve repository identity and revision")
+        try check(store.metadataWarningsByWorkingCopyID[original.id] != nil && store.hasPendingChanges,
+                  "metadata failures produce a nonblocking warning without invalidating status")
+        store.requestCommit()
+        try check(store.isPresentingCommit, "a metadata read failure cannot disable a valid commit")
+        store.cancelCommit()
+        await store.reloadSelectedWorkingCopy()
+        try check(store.metadataWarningsByWorkingCopyID[original.id] == nil,
+                  "a successful retry clears the metadata warning")
+    }
+
+    @MainActor
     static func failedStatusCannotAppearCleanOrRetainActions() async throws {
         let service = ControlledStoreService()
         let store = SvnDockStore(service: service)
@@ -121,7 +144,9 @@ enum StoreRegressionChecks {
 private struct RegressionFailure: Error { let message: String }
 
 private actor ControlledStoreService: SvnDockServicing {
-    let copy = SvnDockWorkingCopy(name: "fixture", rootURL: URL(fileURLWithPath: "/tmp/svndock-store-fixture"))
+    let copy = SvnDockWorkingCopy(name: "fixture", rootURL: URL(fileURLWithPath: "/tmp/svndock-store-fixture"),
+                                  repositoryURL: URL(string: "https://svn.example.test/repository/trunk"),
+                                  repositoryUUID: "fixture", revision: 12)
     var diffRequestCount = 0
     var diffWasCancelled = false
     var diffContinuation: CheckedContinuation<String, Never>?
@@ -129,9 +154,18 @@ private actor ControlledStoreService: SvnDockServicing {
     var finishedDirectoryCount = 0
     var directoryContinuations: [Int: CheckedContinuation<[SvnDockStatusEntry], Error>] = [:]
     private var nextStatusFailure: Bool?
+    private var nextMetadataFailure = false
     private var fileStatus: SvnDockStatusKind = .modified
     private(set) var updateCount = 0
     func failNextStatus(cancelled: Bool = false) { nextStatusFailure = cancelled }
+    func failNextMetadata() { nextMetadataFailure = true }
+    func refreshWorkingCopyMetadata(for workingCopy: SvnDockWorkingCopy) async throws -> SvnDockWorkingCopy {
+        if nextMetadataFailure {
+            nextMetadataFailure = false
+            throw RegressionFailure(message: "metadata fixture is unavailable")
+        }
+        return copy
+    }
     func loadRegisteredWorkingCopies() async throws -> [SvnDockWorkingCopy] { [copy] }
     func status(for workingCopy: SvnDockWorkingCopy) async throws -> SvnDockStatusSnapshot {
         if let cancelled = nextStatusFailure {
