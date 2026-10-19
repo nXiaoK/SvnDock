@@ -91,6 +91,7 @@ private enum SvnDockAppEnvironment {
     static func makeStore() -> SvnDockStore {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-testing")
+            || Bundle.main.object(forInfoDictionaryKey: "SvnDockUsesMockService") as? Bool == true
             || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
             let defaults = UserDefaults(suiteName: "SvnDock.UITests." + UUID().uuidString)!
             return SvnDockStore(service: MockSvnDockService.preview(),
