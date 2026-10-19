@@ -18,6 +18,7 @@ enum FinderRoutingRegressionChecks {
         try await finderCommitOverridesOnlyTheInitialScope()
         try await directorySelectionRespectsPathBoundaries()
         try await openingDirectoriesLocatesTheExactNode()
+        try await staleExecutionClaimsCannotRunMutations()
         try await nativeDismissalFinalizesWithoutViewCallbacks()
         try await confirmationBlocksLaterRequestsAndCancellationIsDurable()
         try await invalidRequestsCannotReachTargetOperations()
@@ -215,6 +216,25 @@ enum FinderRoutingRegressionChecks {
         }
         try check(await fixture.service.targetPaths == ["D/sub"],
                   "known modified and unversioned nodes do not require a versioned-only target lookup")
+    }
+
+    @MainActor
+    private static func staleExecutionClaimsCannotRunMutations() async throws {
+        let fixture = try await FinderRoutingFixture.make()
+        defer { fixture.remove() }
+        let command = try await fixture.enqueue(.commit, paths: ["A.swift"])
+        await fixture.store.handleFinderURL(fixture.url(for: command))
+        guard let claim = fixture.store.pendingCommitClaim else {
+            throw FinderRoutingFailure(message: "missing captured commit claim")
+        }
+        try await fixture.coordinator.acknowledge(claim, outcome: .cancelled)
+        fixture.store.commit(message: "Never execute an expired claim", entryIDs: fixture.store.selectedEntryIDs)
+        try await waitUntil { !fixture.store.isBusy && fixture.store.presentedError != nil }
+        try check(await fixture.service.commitPaths.isEmpty,
+                  "failure to mark a stale Finder claim executing prevents the target mutation")
+        try check(try await fixture.coordinator.location(of: command.id) == .completed(.cancelled),
+                  "shared pre-execution rejection cannot overwrite an existing terminal receipt")
+        fixture.store.cancelCommit()
     }
 
     @MainActor

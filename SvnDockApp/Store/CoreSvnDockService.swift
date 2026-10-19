@@ -294,7 +294,7 @@ actor CoreSvnDockService: SvnDockServicing {
                 var badgeWarning: String?
                 do {
                     let roots = try await badgeStore.loadRegisteredRoots().roots
-                    let excluded = roots.filter { $0.enabled && $0.id != coreCopy.id && Self.path($0.path, isInside: coreCopy.canonicalPath) }.map(\.path)
+                    let excluded = roots.filter { $0.enabled && $0.id != coreCopy.id && SVNPath.contains($0.path, under: coreCopy.canonicalPath) }.map(\.path)
                     let replacement = FinderBadgeBuilder.build(from: entries, in: coreCopy, excludingRoots: excluded)
                     try await badgeStore.replaceBadgeEntries(
                         forWorkingCopyID: coreCopy.id,
@@ -334,18 +334,18 @@ actor CoreSvnDockService: SvnDockServicing {
                 guard roots.contains(where: { $0.id == copy.id && URL(fileURLWithPath: $0.path).standardizedFileURL.path == copy.canonicalPath }) else {
                     throw FinderSharedStoreError.badgeRootNotRegistered(copy.canonicalPath)
                 }
-                let excluded = roots.filter { $0.id != copy.id && Self.path($0.path, isInside: copy.canonicalPath) }.map(\.path)
+                let excluded = roots.filter { $0.id != copy.id && SVNPath.contains($0.path, under: copy.canonicalPath) }.map(\.path)
                 let sparse = try await Self.finderStatus(paths: [], depth: nil, includeUnchanged: false, in: copy, builder: builder, runner: runner)
                 var combined = Dictionary(sparse.map { ($0.fileURL(relativeTo: copy).path, $0) }, uniquingKeysWith: { _, latest in latest })
                 for directory in requested {
                     try Task.checkCancellation()
                     let url = Self.absoluteURL(for: directory, in: copy)
-                    guard !excluded.contains(where: { Self.path(url.path, isInside: $0) }) else { continue }
+                    guard !excluded.contains(where: { SVNPath.contains(url.path, under: $0) }) else { continue }
                     // SVN treats ignored and unversioned directories as opaque.
                     // Never inspect requests below either kind of ancestor.
                     var ancestor = url
                     var opaque = false
-                    while Self.path(ancestor.path, isInside: copy.canonicalPath) {
+                    while SVNPath.contains(ancestor.path, under: copy.canonicalPath) {
                         if let entry = combined[ancestor.path], entry.status == .ignored || entry.status == .unversioned || entry.status == .external || entry.isFileExternal == true {
                             opaque = true
                             break
@@ -1807,7 +1807,7 @@ actor CoreSvnDockService: SvnDockServicing {
             guard childURL.lastPathComponent != ".svn",
                   childURL.deletingLastPathComponent().standardizedFileURL
                     == directoryURL,
-                  path(childURL.path, isInside: rootURL.path) else {
+                  SVNPath.contains(childURL.path, under: rootURL.path) else {
                 return nil
             }
 
@@ -1843,12 +1843,12 @@ actor CoreSvnDockService: SvnDockServicing {
             let target = relativePath.hasPrefix("/")
                 ? URL(fileURLWithPath: relativePath).standardizedFileURL
                 : root.appendingPathComponent(relativePath).standardizedFileURL
-            guard path(target.path, isInside: root.path) else {
+            guard SVNPath.contains(target.path, under: root.path) else {
                 throw SvnDockServiceError.unavailable("目标路径已经越出工作副本。")
             }
 
             let resolvedTarget = target.resolvingSymlinksInPath().standardizedFileURL
-            guard path(resolvedTarget.path, isInside: resolvedRoot.path) else {
+            guard SVNPath.contains(resolvedTarget.path, under: resolvedRoot.path) else {
                 throw SvnDockServiceError.unavailable(
                     "目标路径已通过符号链接越出工作副本，请刷新后重试。"
                 )
@@ -1909,9 +1909,6 @@ actor CoreSvnDockService: SvnDockServicing {
         )
     }
 
-    private static func path(_ candidate: String, isInside root: String) -> Bool {
-        candidate == root || candidate.hasPrefix(root.hasSuffix("/") ? root : root + "/")
-    }
 
 }
 

@@ -140,9 +140,6 @@ final class CommitStore {
         do {
             executingClaim = try await workspace.markFinderClaimExecuting(request.finderClaim)
         } catch {
-            if let finderClaim = request.finderClaim {
-                _ = await workspace.acknowledgeFinderClaim(finderClaim, outcome: .rejected)
-            }
             workspace.activeOperation = nil
             workspace.present(error, title: "无法开始 Finder 提交")
             return

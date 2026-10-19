@@ -368,10 +368,15 @@ final class FinderCommandRouter {
         let retainedWorkspace = workspace
         defer { withExtendedLifetime(retainedWorkspace) {} }
         guard let claim else { return nil }
-        guard let coordinator = finderQueueCoordinator else {
-            throw SvnDockServiceError.unavailable("Finder 队列协调器不可用。")
+        do {
+            guard let coordinator = finderQueueCoordinator else {
+                throw SvnDockServiceError.unavailable("Finder 队列协调器不可用。")
+            }
+            return try await coordinator.markExecuting(claim)
+        } catch {
+            _ = await acknowledgeFinderClaim(claim, outcome: .rejected)
+            throw error
         }
-        return try await coordinator.markExecuting(claim)
     }
 
     func acknowledgeFinderClaim(
@@ -733,21 +738,17 @@ final class FinderCommandRouter {
                 throw SvnDockServiceError.unavailable("Finder 请求包含无效路径。")
             }
             let selectedURL = URL(fileURLWithPath: path).standardizedFileURL
-            guard Self.path(selectedURL.path, isInside: root.path) else {
+            guard SVNPath.contains(selectedURL.path, under: root.path) else {
                 throw SvnDockServiceError.unavailable("Finder 所选项目不属于该工作副本。")
             }
             let resolvedURL = selectedURL.resolvingSymlinksInPath().standardizedFileURL
-            guard Self.path(resolvedURL.path, isInside: resolvedRoot.path) else {
+            guard SVNPath.contains(resolvedURL.path, under: resolvedRoot.path) else {
                 throw SvnDockServiceError.unavailable("Finder 所选项目通过符号链接越出了工作副本。")
             }
             guard seenPaths.insert(selectedURL.path).inserted else {
                 throw SvnDockServiceError.unavailable("Finder 请求包含重复路径。")
             }
         }
-    }
-
-    static func path(_ candidate: String, isInside root: String) -> Bool {
-        candidate == root || candidate.hasPrefix(root.hasSuffix("/") ? root : root + "/")
     }
 
     static func relativePath(for url: URL, under root: URL) -> String? {

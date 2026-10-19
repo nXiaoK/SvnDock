@@ -425,7 +425,7 @@ public actor FinderSharedStore {
         for (path, badge) in replacement {
             try validateAbsolute(path)
             let standardizedPath = URL(fileURLWithPath: path).standardizedFileURL.path
-            guard Self.path(standardizedPath, isInside: standardizedRoot) else {
+            guard SVNPath.contains(standardizedPath, under: standardizedRoot) else {
                 throw FinderSharedStoreError.badgePathOutsideWorkingCopy(
                     path: standardizedPath,
                     root: standardizedRoot
@@ -474,11 +474,11 @@ public actor FinderSharedStore {
             switch mode {
             case let .registered(id):
                 let nestedRoots = registeredRoots.filter {
-                    $0.path != standardizedRoot && Self.path($0.path, isInside: standardizedRoot)
+                    $0.path != standardizedRoot && SVNPath.contains($0.path, under: standardizedRoot)
                 }
                 let root = RegisteredRoot(id: id, path: standardizedRoot)
                 let records = standardizedReplacement.compactMap { path, badge -> FinderBadgeSnapshotRecord? in
-                    guard !nestedRoots.contains(where: { Self.path(path, isInside: $0.path) }) else { return nil }
+                    guard !nestedRoots.contains(where: { SVNPath.contains(path, under: $0.path) }) else { return nil }
                     return .init(path: Self.relativeBadgePath(path, root: standardizedRoot),
                                  badge: badge, directBadge: standardizedDirect[path])
                 }
@@ -550,10 +550,10 @@ public actor FinderSharedStore {
             }
             var migrated: [RegisteredRoot] = []
             for root in registeredRoots {
-                let nested = registeredRoots.filter { $0.path != root.path && Self.path($0.path, isInside: root.path) }
+                let nested = registeredRoots.filter { $0.path != root.path && SVNPath.contains($0.path, under: root.path) }
                 let records = legacy.entries.compactMap { path, badge -> FinderBadgeSnapshotRecord? in
-                    guard Self.path(path, isInside: root.path),
-                          !nested.contains(where: { Self.path(path, isInside: $0.path) }),
+                    guard SVNPath.contains(path, under: root.path),
+                          !nested.contains(where: { SVNPath.contains(path, under: $0.path) }),
                           legacy.entryOwners?[path] == nil || legacy.entryOwners?[path] == root.id else { return nil }
                     return .init(path: Self.relativeBadgePath(path, root: root.path), badge: badge, directBadge: legacy.directEntries?[path])
                 }
@@ -612,7 +612,7 @@ public actor FinderSharedStore {
                   shard.workingCopyID == root.id, shard.rootPath == root.path else {
                 throw FinderSharedStoreError.badgeRootNotRegistered(root.path)
             }
-            let nested = registrations.filter { $0.path != root.path && Self.path($0.path, isInside: root.path) }
+            let nested = registrations.filter { $0.path != root.path && SVNPath.contains($0.path, under: root.path) }
             for record in shard.entries {
                 let components = record.path.split(separator: "/", omittingEmptySubsequences: false)
                 guard record.path == "." || (!record.path.hasPrefix("/") && !record.path.contains("\0")
@@ -620,7 +620,7 @@ public actor FinderSharedStore {
                     throw FinderSharedStoreError.badgePathOutsideWorkingCopy(path: record.path, root: root.path)
                 }
                 let path = record.path == "." ? root.path : root.path + (root.path.hasSuffix("/") ? "" : "/") + record.path
-                guard !nested.contains(where: { Self.path(path, isInside: $0.path) }) else { continue }
+                guard !nested.contains(where: { SVNPath.contains(path, under: $0.path) }) else { continue }
                 entries[path] = record.badge
                 owners[path] = root.id
                 direct[path] = record.directBadge
@@ -956,9 +956,6 @@ public actor FinderSharedStore {
         return try await operation()
     }
 
-    private static func path(_ candidate: String, isInside root: String) -> Bool {
-        candidate == root || candidate.hasPrefix(root.hasSuffix("/") ? root : root + "/")
-    }
 }
 
 private enum FinderSharedDateCoding {

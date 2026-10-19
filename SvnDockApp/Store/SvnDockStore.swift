@@ -717,7 +717,7 @@ final class SvnDockStore {
 
     func validateFinderCommand(_ command: FinderCommand) throws { try finderRouter.validateFinderCommand(command) }
 
-    static func path(_ candidate: String, isInside root: String) -> Bool { FinderCommandRouter.path(candidate, isInside: root) }
+    static func path(_ candidate: String, isInside root: String) -> Bool { SVNPath.contains(candidate, under: root) }
 
     static func relativePath(for url: URL, under root: URL) -> String? { FinderCommandRouter.relativePath(for: url, under: root) }
 

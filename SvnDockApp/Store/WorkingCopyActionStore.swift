@@ -467,9 +467,6 @@ final class WorkingCopyActionStore {
         do {
             executingClaim = try await workspace.markFinderClaimExecuting(request.finderClaim)
         } catch {
-            if let finderClaim = request.finderClaim {
-                _ = await workspace.acknowledgeFinderClaim(finderClaim, outcome: .rejected)
-            }
             workspace.activeOperation = nil
             present(error, title: "无法开始 Finder 取消添加")
             await workspace.processPendingFinderCommands()
@@ -573,9 +570,6 @@ final class WorkingCopyActionStore {
         do {
             executingClaim = try await workspace.markFinderClaimExecuting(request.finderClaim)
         } catch {
-            if let finderClaim = request.finderClaim {
-                _ = await workspace.acknowledgeFinderClaim(finderClaim, outcome: .rejected)
-            }
             workspace.activeOperation = nil
             present(error, title: "无法开始 Finder 还原")
             await workspace.processPendingFinderCommands()
@@ -819,9 +813,6 @@ final class WorkingCopyActionStore {
         do {
             executingClaim = try await workspace.markFinderClaimExecuting(request.finderClaim)
         } catch {
-            if let finderClaim = request.finderClaim {
-                _ = await workspace.acknowledgeFinderClaim(finderClaim, outcome: .rejected)
-            }
             workspace.activeOperation = nil
             present(error, title: "无法开始 Finder 冲突处理")
             await workspace.processPendingFinderCommands()
@@ -1049,7 +1040,9 @@ final class WorkingCopyActionStore {
         allowDuringFinderRouting: Bool = false,
         finderClaim: FinderCommandClaim? = nil
     ) {
-        let selection = StatusActionSelection.context(for: entry, selectedEntries: workspace.selectedEntries)
+        let selection = StatusActionSelection.context(
+            for: entry, selectedEntries: workspace.selectedEntries, selectedEntryIDs: workspace.selectedEntryIDs
+        )
         requestIgnoreConfirmation(
             for: mode == .name ? selection.ignorableEntries : selection.extensionIgnorableEntries,
             mode: mode, allowDuringFinderRouting: allowDuringFinderRouting, finderClaim: finderClaim
@@ -1144,9 +1137,6 @@ final class WorkingCopyActionStore {
         do {
             executingClaim = try await workspace.markFinderClaimExecuting(request.finderClaim)
         } catch {
-            if let finderClaim = request.finderClaim {
-                _ = await workspace.acknowledgeFinderClaim(finderClaim, outcome: .rejected)
-            }
             workspace.activeOperation = nil
             present(error, title: "无法开始 Finder 忽略操作")
             await workspace.processPendingFinderCommands()
@@ -1385,7 +1375,6 @@ final class WorkingCopyActionStore {
         let executingClaim: FinderCommandClaim?
         do { executingClaim = try await workspace.markFinderClaimExecuting(finderClaim) }
         catch {
-            if let finderClaim { _ = await workspace.acknowledgeFinderClaim(finderClaim, outcome: .rejected) }
             workspace.activeOperation = nil
             present(error, title: "无法开始历史还原")
             await workspace.processPendingFinderCommands()
