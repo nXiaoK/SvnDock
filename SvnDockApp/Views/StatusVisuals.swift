@@ -244,6 +244,7 @@ struct SvnDockSegmentedControl<Value: Hashable>: View {
         .padding(2)
         .background(SvnDockTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 8))
         .fixedSize(horizontal: true, vertical: false)
+        .accessibilityElement(children: .contain)
     }
 }
 

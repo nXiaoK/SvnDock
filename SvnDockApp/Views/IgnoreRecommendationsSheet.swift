@@ -54,7 +54,7 @@ struct IgnoreRecommendationsSheet: View {
                                             Text(item.rule.targetRelativePath)
                                                 .font(.system(size: 13, weight: .medium)).lineLimit(2).truncationMode(.middle)
                                             Spacer(minLength: 8)
-                                            Text(item.project).font(.system(size: 10)).foregroundStyle(SvnDockTheme.accent)
+                                            Text(item.project).font(.system(size: 11)).foregroundStyle(SvnDockTheme.accent)
                                                 .padding(.horizontal, 7).padding(.vertical, 3)
                                                 .background(SvnDockTheme.selection, in: Capsule())
                                         }

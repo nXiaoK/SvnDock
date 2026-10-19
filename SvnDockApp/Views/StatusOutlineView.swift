@@ -7,6 +7,7 @@ struct StatusOutlineView: NSViewRepresentable {
     let revision: Int
     let isFlat: Bool
     @Binding var selectedIDs: Set<SvnDockStatusEntry.ID>
+    @Binding var presentationGroupPath: String?
     @Binding var collapsedPaths: Set<String>
     let canExpand: (SvnDockStatusEntry) -> Bool
     let expand: (SvnDockStatusEntry) -> Void
@@ -151,7 +152,10 @@ struct StatusOutlineView: NSViewRepresentable {
                 restore(roots)
             }
             let selected = parent.selectedIDs
-            if selected != lastSelectedIDs { selectedGroups = [] }
+            let selectionChanged = selected != lastSelectedIDs
+            if selected.isEmpty {
+                selectedGroups = parent.presentationGroupPath.map { Set([$0]) } ?? []
+            } else if selectionChanged { selectedGroups = [] }
             lastSelectedIDs = selected
             for item in byPath.values where item.node?.entry.map({ selected.contains($0.id) }) == true {
                 var ancestor = item.parent
@@ -164,6 +168,7 @@ struct StatusOutlineView: NSViewRepresentable {
                 else if item.node?.entry == nil && selectedGroups.contains(item.path) { rows.insert(index) }
             }
             if outline.selectedRowIndexes != rows { outline.selectRowIndexes(rows, byExtendingSelection: false) }
+            if selectionChanged && selected.count == 1, let row = rows.first { outline.scrollRowToVisible(row) }
         }
 
         func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
@@ -176,16 +181,31 @@ struct StatusOutlineView: NSViewRepresentable {
             (item as? Item)?.expandable == true
         }
         func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {
-            (item as? Item)?.node != nil || (item as? Item)?.notice?.1 != nil
+            (item as? Item)?.node != nil
         }
         func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
             guard let item = item as? Item else { return nil }
             let cell = (outlineView.makeView(withIdentifier: .init("status"), owner: self) as? StatusCell) ?? StatusCell()
             cell.configure(item)
+            cell.setSelected(outlineView.selectedRowIndexes.contains(outlineView.row(forItem: item)))
             return cell
         }
+        func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
+            guard let item = item as? Item else { return nil }
+            let row = NSTableRowView()
+            row.setAccessibilityIdentifier(item.node?.entry.map { "status." + $0.relativePath } ?? "group." + item.path)
+            return row
+        }
         func outlineViewSelectionDidChange(_ notification: Notification) {
-            guard !updating, let outline = notification.object as? NSOutlineView else { return }
+            guard let outline = notification.object as? NSOutlineView else { return }
+            let visible = outline.rows(in: outline.visibleRect)
+            if visible.location != NSNotFound {
+                for index in visible.location..<NSMaxRange(visible) {
+                    (outline.view(atColumn: 0, row: index, makeIfNecessary: false) as? StatusCell)?
+                        .setSelected(outline.selectedRowIndexes.contains(index))
+                }
+            }
+            guard !updating else { return }
             let ids = Set(outline.selectedRowIndexes.compactMap { (outline.item(atRow: $0) as? Item)?.node?.entry?.id })
             selectedGroups = Set(outline.selectedRowIndexes.compactMap { index in
                 guard let item = outline.item(atRow: index) as? Item, item.node != nil, item.node?.entry == nil else { return nil }
@@ -193,6 +213,8 @@ struct StatusOutlineView: NSViewRepresentable {
             })
             lastSelectedIDs = ids
             if ids != parent.selectedIDs { parent.selectedIDs = ids }
+            let group = ids.isEmpty ? selectedGroups.sorted().first : nil
+            if parent.presentationGroupPath != group { parent.presentationGroupPath = group }
         }
         func outlineViewItemDidExpand(_ notification: Notification) {
             guard !updating, let item = notification.userInfo?["NSObject"] as? Item else { return }
@@ -217,16 +239,21 @@ struct StatusOutlineView: NSViewRepresentable {
         private let nameLabel = NSTextField(labelWithString: "")
         private let statusLabel = NSTextField(labelWithString: "")
         private let indicators = NSTextField(labelWithString: "")
+        private var statusColor = NSColor.secondaryLabelColor
+        private var selected = false
 
         init() {
             super.init(frame: .zero)
             identifier = .init("status")
             for view in [icon, nameLabel, statusLabel, indicators] { addSubview(view) }
+            icon.setAccessibilityElement(false)
+            statusLabel.setAccessibilityElement(false)
             textField = nameLabel
             nameLabel.lineBreakMode = .byTruncatingMiddle
             nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             statusLabel.font = .monospacedSystemFont(ofSize: 11, weight: .bold)
             statusLabel.alignment = .center
+            statusLabel.drawsBackground = true
             indicators.font = .systemFont(ofSize: 11)
             indicators.textColor = .secondaryLabelColor
         }
@@ -239,7 +266,19 @@ struct StatusOutlineView: NSViewRepresentable {
             statusLabel.frame = NSRect(x: max(28, bounds.width - 24), y: 5, width: 20, height: 18)
         }
         override var backgroundStyle: NSView.BackgroundStyle {
-            didSet { nameLabel.textColor = backgroundStyle == .emphasized ? .alternateSelectedControlTextColor : .labelColor }
+            didSet { applyPalette() }
+        }
+        func setSelected(_ selected: Bool) {
+            self.selected = selected
+            applyPalette()
+        }
+        private func applyPalette() {
+            let foreground: NSColor = selected && backgroundStyle == .emphasized ? .alternateSelectedControlTextColor : .labelColor
+            nameLabel.textColor = foreground
+            statusLabel.textColor = selected ? foreground : statusColor
+            statusLabel.backgroundColor = selected ? .clear : statusColor.withAlphaComponent(0.1)
+            indicators.textColor = selected ? foreground : .secondaryLabelColor
+            icon.contentTintColor = selected ? foreground : .secondaryLabelColor
         }
         func configure(_ item: Item) {
             guard let node = item.node else {
@@ -247,6 +286,7 @@ struct StatusOutlineView: NSViewRepresentable {
                 nameLabel.font = .systemFont(ofSize: 11)
                 icon.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: nil)
                 statusLabel.stringValue = ""
+                statusLabel.isHidden = true
                 indicators.stringValue = ""
                 toolTip = item.notice?.0
                 return
@@ -258,7 +298,8 @@ struct StatusOutlineView: NSViewRepresentable {
             icon.contentTintColor = .secondaryLabelColor
             if let entry = node.entry {
                 statusLabel.stringValue = entry.status == item.inheritedStatus ? "" : entry.status.letter
-                statusLabel.textColor = NSColor(entry.status.tint)
+                statusLabel.isHidden = entry.status == item.inheritedStatus
+                statusColor = NSColor(entry.status.tint)
                 indicators.stringValue = (entry.switchedAncestorPath != nil ? "⑂ " : "")
                     + (entry.repositoryStatus.map { $0 != .clean ? "↓" : "" } ?? "")
                 toolTip = entry.relativePath + " · " + entry.status.displayName
@@ -266,10 +307,12 @@ struct StatusOutlineView: NSViewRepresentable {
                 setAccessibilityIdentifier("status." + entry.relativePath)
             } else {
                 statusLabel.stringValue = ""
+                statusLabel.isHidden = true
                 indicators.stringValue = node.itemCount > 0 ? String(node.itemCount) : ""
-                toolTip = node.path
+                toolTip = node.path + "（目录分组，仅用于导航）"
                 setAccessibilityLabel(node.name + "，目录分组")
             }
+            applyPalette()
         }
     }
 }

@@ -30,8 +30,16 @@ struct StatusListView: View {
             hidesConflictNotice = false
             hidesMissingNotice = false
         }
-        .onChange(of: store.statusFilter) { collapsedPaths = [] }
-        .onChange(of: store.searchQuery) { collapsedPaths = [] }
+        .onChange(of: store.statusFilter) { collapsedPaths = []; store.selectedPresentationGroupPath = nil }
+        .onChange(of: store.searchQuery) { collapsedPaths = []; store.selectedPresentationGroupPath = nil }
+        .onChange(of: showsFlatList) { store.selectedPresentationGroupPath = nil }
+        .onChange(of: compactDirectories) { store.selectedPresentationGroupPath = nil }
+        .onChange(of: store.statusListPresentation.revision) {
+            if let path = store.selectedPresentationGroupPath,
+               !store.statusListPresentation.tree(compact: compactDirectories).directoryPaths.contains(path) {
+                store.selectedPresentationGroupPath = nil
+            }
+        }
     }
 
     private var filterToolbar: some View {
@@ -50,7 +58,7 @@ struct StatusListView: View {
             Spacer(minLength: 0)
             Menu {
                 Picker("差异筛选", selection: $store.differenceFilter) {
-                    ForEach(SvnDockDifferenceFilter.allCases) { Text($0.displayName).tag($0) }
+                    ForEach(SvnDockDifferenceFilter.allCases) { Text($0 == .all ? "差异：全部" : $0.displayName).tag($0) }
                 }
                 .disabled(store.statusFilter == .ignored)
                 if store.uncheckedDifferenceCount > 0 {
@@ -138,14 +146,17 @@ struct StatusListView: View {
         } else if store.statusFilter == .ignored && !store.hasLoadedIgnoredEntries {
             SvnDockEmptyState(symbol: "eye.slash", title: "忽略项尚未读取", message: "按需读取匹配 SVN 忽略规则的项目。",
                               actionTitle: "读取已忽略项目") { store.loadIgnoredEntriesIfNeeded() }
-        } else if store.displayedEntries.isEmpty && !store.isBusy && !store.statusListPresentation.isBuilding {
+        } else if !store.hasLoadedStatus, let id = store.selectedWorkingCopyID, store.operationsByWorkingCopyID[id] != nil {
+            ProgressView("正在读取本地状态…").frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if store.displayedEntries.isEmpty && !store.statusListPresentation.isBuilding {
             SvnDockEmptyState(symbol: store.entries.isEmpty ? "checkmark.circle" : "line.3.horizontal.decrease.circle",
                               title: store.hasLoadedStatus ? "没有匹配的项目" : "本地状态尚未读取",
                               message: store.hasLoadedStatus ? "工作副本没有此类变更，或当前筛选没有匹配项目。" : "请刷新以确认本地状态。")
         } else {
             StatusOutlineView(tree: store.statusListPresentation.tree(compact: compactDirectories),
                               revision: store.statusListPresentation.revision * 4 + (compactDirectories ? 1 : 0) + (showsFlatList ? 2 : 0),
-                              isFlat: showsFlatList, selectedIDs: $store.selectedEntryIDs, collapsedPaths: $collapsedPaths,
+                              isFlat: showsFlatList, selectedIDs: $store.selectedEntryIDs,
+                              presentationGroupPath: $store.selectedPresentationGroupPath, collapsedPaths: $collapsedPaths,
                               canExpand: store.canExpandDirectory,
                               expand: { entry in
                                   if store.canExpandDirectory(entry) && !store.isDirectoryExpanded(entry) {
@@ -170,7 +181,9 @@ struct StatusListView: View {
             Text("\(store.filteredEntryCount) 项")
             if store.isFilteringStatusEntries || store.statusListPresentation.isBuilding { ProgressView().controlSize(.mini) }
             Spacer()
-            if !store.selectedEntryIDs.isEmpty { Text("已选择 \(store.selectedEntryIDs.count) 项") }
+            if store.selectedPresentationGroupPath != nil {
+                Text("目录分组").help("此目录只用于导航，请选择文件或真实目录执行 SVN 操作。")
+            } else if !store.selectedEntryIDs.isEmpty { Text("已选择 \(store.selectedEntryIDs.count) 项") }
         }
         .font(.system(size: 11)).foregroundStyle(SvnDockTheme.secondaryText)
         .padding(.horizontal, 12).frame(height: 28).background(SvnDockTheme.subtleSurface)

@@ -314,7 +314,7 @@ struct DiffContentView: View {
                     Text("+\(presentation.additions)").foregroundStyle(SvnDockTheme.green)
                     Text("−\(presentation.deletions)").foregroundStyle(SvnDockTheme.red)
                 }
-                .font(.system(size: 10, design: .monospaced))
+                .font(.system(size: 11, design: .monospaced))
                 .fixedSize()
             }
             if !presentation.document.hunks.isEmpty {
@@ -322,7 +322,7 @@ struct DiffContentView: View {
                     .disabled(!actions(presentation).canPreviousChange)
                     .keyboardShortcut(.upArrow, modifiers: [.option, .command])
                 Text("\(selectedHunk + 1)/\(presentation.document.hunks.count)")
-                    .font(.system(size: 10).monospacedDigit())
+                    .font(.system(size: 11).monospacedDigit())
                     .foregroundStyle(SvnDockTheme.secondaryText)
                     .fixedSize()
                 SvnDockToolbarIconButton(title: "下一处变更（⌥⌘↓）", symbol: "arrow.down") { jump(selectedHunk + 1, in: presentation) }
@@ -376,7 +376,7 @@ struct DiffContentView: View {
                 Text(newTitle).frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .font(.system(size: 10, weight: .medium))
+        .font(.system(size: 11, weight: .medium))
         .foregroundStyle(SvnDockTheme.secondaryText)
         .lineLimit(1)
         .truncationMode(.middle)
