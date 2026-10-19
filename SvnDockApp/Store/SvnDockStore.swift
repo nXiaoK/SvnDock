@@ -7,10 +7,10 @@ import SwiftUI
 @MainActor
 @Observable
 final class SvnDockStore {
-    private static let initialVisibleEntryLimit = 500
-    private static let visibleEntryBatchSize = 500
-    private static let initialDirectoryChildLimit = 250
-    private static let directoryChildBatchSize = 250
+    static let initialVisibleEntryLimit = 500
+    static let visibleEntryBatchSize = 500
+    static let initialDirectoryChildLimit = 250
+    static let directoryChildBatchSize = 250
 
     private static let finderHandoffNotification = Notification.Name(
         "com.svndock.command-handoff"
@@ -31,20 +31,8 @@ final class SvnDockStore {
         }
     }
 
-    var statusFilter: SvnDockStatusFilter = .all {
-        didSet {
-            if oldValue != statusFilter {
-                if oldValue == .ignored || statusFilter == .ignored { selectedEntryIDs = [] }
-                rebuildStatusPresentation(resetLimit: true, debounce: false)
-                if statusFilter == .ignored { loadIgnoredEntriesIfNeeded() }
-            }
-        }
-    }
-    var searchQuery = "" {
-        didSet {
-            if oldValue != searchQuery { rebuildStatusPresentation(resetLimit: true, debounce: true) }
-        }
-    }
+    var statusFilter: SvnDockStatusFilter { get { statusListStore.statusFilter } set { statusListStore.statusFilter = newValue } }
+    var searchQuery: String { get { statusListStore.searchQuery } set { statusListStore.searchQuery = newValue } }
     var differenceFilter: SvnDockDifferenceFilter = .all {
         didSet {
             guard oldValue != differenceFilter else { return }
@@ -56,24 +44,18 @@ final class SvnDockStore {
     private(set) var isCheckingDifferences = false
     private(set) var hiddenDifferenceCount = 0
     private(set) var uncheckedDifferenceCount = 0
-    var showsMissingDetails = false {
-        didSet {
-            if oldValue != showsMissingDetails { rebuildStatusPresentation(resetLimit: true, debounce: false) }
-        }
-    }
-    private(set) var displayedEntries: [SvnDockStatusEntry] = [] {
-        didSet { rebuildStatusTree() }
-    }
-    private(set) var hasLoadedStatus = false
-    private(set) var statusRecoveryMessage: String?
-    var backgroundRefreshWarning: String?
-    @ObservationIgnored var isRefreshingStatusInBackground = false
-    private(set) var filteredEntryCount = 0
-    private(set) var isFilteringStatusEntries = false
-    private(set) var ignoredEntries: [SvnDockStatusEntry] = []
-    private(set) var hasLoadedIgnoredEntries = false
-    private(set) var isLoadingIgnoredEntries = false
-    private(set) var ignoredEntriesError: String?
+    var showsMissingDetails: Bool { get { statusListStore.showsMissingDetails } set { statusListStore.showsMissingDetails = newValue } }
+    var displayedEntries: [SvnDockStatusEntry] { get { statusListStore.displayedEntries } set { statusListStore.displayedEntries = newValue } }
+    var hasLoadedStatus: Bool { get { statusListStore.hasLoadedStatus } set { statusListStore.hasLoadedStatus = newValue } }
+    var statusRecoveryMessage: String? { get { statusListStore.statusRecoveryMessage } set { statusListStore.statusRecoveryMessage = newValue } }
+    var backgroundRefreshWarning: String? { get { statusListStore.backgroundRefreshWarning } set { statusListStore.backgroundRefreshWarning = newValue } }
+    var isRefreshingStatusInBackground: Bool { get { statusListStore.isRefreshingStatusInBackground } set { statusListStore.isRefreshingStatusInBackground = newValue } }
+    var filteredEntryCount: Int { get { statusListStore.filteredEntryCount } set { statusListStore.filteredEntryCount = newValue } }
+    var isFilteringStatusEntries: Bool { get { statusListStore.isFilteringStatusEntries } set { statusListStore.isFilteringStatusEntries = newValue } }
+    var ignoredEntries: [SvnDockStatusEntry] { get { statusListStore.ignoredEntries } set { statusListStore.ignoredEntries = newValue } }
+    var hasLoadedIgnoredEntries: Bool { get { statusListStore.hasLoadedIgnoredEntries } set { statusListStore.hasLoadedIgnoredEntries = newValue } }
+    var isLoadingIgnoredEntries: Bool { get { statusListStore.isLoadingIgnoredEntries } set { statusListStore.isLoadingIgnoredEntries = newValue } }
+    var ignoredEntriesError: String? { get { statusListStore.ignoredEntriesError } set { statusListStore.ignoredEntriesError = newValue } }
     var finderSelectedTarget: SvnDockFinderTarget?
     private(set) var commitInitialSelectedEntryIDs: Set<SvnDockStatusEntry.ID>?
     private(set) var commitInitiallyExcludedEntryIDs: Set<SvnDockStatusEntry.ID> = []
@@ -85,22 +67,11 @@ final class SvnDockStore {
         set { workspaceMetadata.warningsByWorkingCopyID = newValue }
     }
     var finderBadgesLastRefreshedAt: Date? { get { workspaceStore.finderBadgesLastRefreshedAt } set { workspaceStore.finderBadgesLastRefreshedAt = newValue } }
-    private var expandedDirectoryIDs: Set<SvnDockStatusEntry.ID> = [] {
-        didSet { rebuildStatusTree() }
-    }
-    private var directoryChildrenByID: [
-        SvnDockStatusEntry.ID: [SvnDockStatusEntry]
-    ] = [:] {
-        didSet {
-            rebuildStatusTree()
-            selection.reconcile(selectedEntryIDs, resolving: statusEntry(withID:))
-        }
-    }
-    private var loadingDirectoryIDs: Set<SvnDockStatusEntry.ID> = []
-    private var directoryErrorsByID: [SvnDockStatusEntry.ID: String] = [:]
-    private var directoryVisibleLimits: [SvnDockStatusEntry.ID: Int] = [:] {
-        didSet { rebuildStatusTree() }
-    }
+    var expandedDirectoryIDs: Set<SvnDockStatusEntry.ID> { get { statusListStore.expandedDirectoryIDs } set { statusListStore.expandedDirectoryIDs = newValue } }
+    var directoryChildrenByID: [SvnDockStatusEntry.ID : [SvnDockStatusEntry]] { get { statusListStore.directoryChildrenByID } set { statusListStore.directoryChildrenByID = newValue } }
+    var loadingDirectoryIDs: Set<SvnDockStatusEntry.ID> { get { statusListStore.loadingDirectoryIDs } set { statusListStore.loadingDirectoryIDs = newValue } }
+    var directoryErrorsByID: [SvnDockStatusEntry.ID : String] { get { statusListStore.directoryErrorsByID } set { statusListStore.directoryErrorsByID = newValue } }
+    var directoryVisibleLimits: [SvnDockStatusEntry.ID : Int] { get { statusListStore.directoryVisibleLimits } set { statusListStore.directoryVisibleLimits = newValue } }
     var diffText: String {
         get { inspector.diffText }
         set { inspector.diffText = newValue }
@@ -239,24 +210,24 @@ final class SvnDockStore {
     private var pendingResolve: PendingResolve?
     private var pendingIgnore: PendingIgnore?
     private var pendingIgnoreRemoval: PendingIgnoreRemoval?
-    private var ignoredEntryIndex: [SvnDockStatusEntry.ID: SvnDockStatusEntry] = [:]
-    private var ignoredLoadTask: Task<Void, Never>?
-    private var ignoredLoadGeneration = UUID()
-    var statusSnapshot = SvnDockStatusSnapshot.empty
-    private var differenceSnapshotWorkingCopyID: UUID?
+    var ignoredEntryIndex: [SvnDockStatusEntry.ID : SvnDockStatusEntry] { get { statusListStore.ignoredEntryIndex } set { statusListStore.ignoredEntryIndex = newValue } }
+    var ignoredLoadTask: Task<Void, Never>? { get { statusListStore.ignoredLoadTask } set { statusListStore.ignoredLoadTask = newValue } }
+    var ignoredLoadGeneration: UUID { get { statusListStore.ignoredLoadGeneration } set { statusListStore.ignoredLoadGeneration = newValue } }
+    var statusSnapshot: SvnDockStatusSnapshot { get { statusListStore.statusSnapshot } set { statusListStore.statusSnapshot = newValue } }
+    var differenceSnapshotWorkingCopyID: UUID?
     private var differenceKindsByID: [SvnDockStatusEntry.ID: SVNLocalDifferenceKind] = [:]
-    private var hiddenDifferenceEntryIDs: Set<SvnDockStatusEntry.ID> = []
+    var hiddenDifferenceEntryIDs: Set<SvnDockStatusEntry.ID> = []
     @ObservationIgnored private var differenceClassificationTask: Task<Void, Never>?
     private var differenceClassificationGeneration = UUID()
-    private var filteredStatusEntries: [SvnDockStatusEntry] = []
-    private var visibleEntryLimit = SvnDockStore.initialVisibleEntryLimit
-    var statusLoadGeneration = UUID()
-    private var activeStatusLoadTask: Task<SvnDockStatusSnapshot, Error>?
-    private var statusPresentationGeneration = UUID()
-    private var statusPresentationTask: Task<Void, Never>?
-    private var discoveredEntryIndex: [SvnDockStatusEntry.ID: SvnDockStatusEntry] = [:]
-    private var directoryLoadTasks: [SvnDockStatusEntry.ID: Task<Void, Never>] = [:]
-    private var directoryLoadGenerations: [SvnDockStatusEntry.ID: UUID] = [:]
+    var filteredStatusEntries: [SvnDockStatusEntry] { get { statusListStore.filteredStatusEntries } set { statusListStore.filteredStatusEntries = newValue } }
+    var visibleEntryLimit: Int { get { statusListStore.visibleEntryLimit } set { statusListStore.visibleEntryLimit = newValue } }
+    var statusLoadGeneration: UUID { get { statusListStore.statusLoadGeneration } set { statusListStore.statusLoadGeneration = newValue } }
+    var activeStatusLoadTask: Task<SvnDockStatusSnapshot, any Error>? { get { statusListStore.activeStatusLoadTask } set { statusListStore.activeStatusLoadTask = newValue } }
+    var statusPresentationGeneration: UUID { get { statusListStore.statusPresentationGeneration } set { statusListStore.statusPresentationGeneration = newValue } }
+    var statusPresentationTask: Task<Void, Never>? { get { statusListStore.statusPresentationTask } set { statusListStore.statusPresentationTask = newValue } }
+    var discoveredEntryIndex: [SvnDockStatusEntry.ID : SvnDockStatusEntry] { get { statusListStore.discoveredEntryIndex } set { statusListStore.discoveredEntryIndex = newValue } }
+    var directoryLoadTasks: [SvnDockStatusEntry.ID : Task<Void, Never>] { get { statusListStore.directoryLoadTasks } set { statusListStore.directoryLoadTasks = newValue } }
+    var directoryLoadGenerations: [SvnDockStatusEntry.ID : UUID] { get { statusListStore.directoryLoadGenerations } set { statusListStore.directoryLoadGenerations = newValue } }
     var isFinderQueueRecoveryPaused: Bool { get { finderRouter.isFinderQueueRecoveryPaused } set { finderRouter.isFinderQueueRecoveryPaused = newValue } }
     var finderQueueRecoveryErrorID: UUID? { get { finderRouter.finderQueueRecoveryErrorID } set { finderRouter.finderQueueRecoveryErrorID = newValue } }
     var isDrainingFinderQueue: Bool { get { finderRouter.isDrainingFinderQueue } set { finderRouter.isDrainingFinderQueue = newValue } }
@@ -267,6 +238,8 @@ final class SvnDockStore {
     @ObservationIgnored private lazy var finderRouter = FinderCommandRouter(workspace: self)
 
     @ObservationIgnored private lazy var workspaceStore = WorkspaceStore(workspace: self)
+
+    @ObservationIgnored private lazy var statusListStore = StatusListStore(workspace: self)
 
     init(
         service: any SvnDockServicing,
@@ -317,42 +290,26 @@ final class SvnDockStore {
         operationRecords = SvnDockOperationRecord.prepending(record, to: operationRecords)
     }
 
-    var entries: [SvnDockStatusEntry] { statusSnapshot.entries }
-    var finderBadgeWarning: String? { statusSnapshot.finderBadgeWarning }
+    var entries: [SvnDockStatusEntry] { statusListStore.entries }
+    var finderBadgeWarning: String? { statusListStore.finderBadgeWarning }
     var selectedEntries: [SvnDockStatusEntry] { selection.entries }
-    var statusCounts: SvnDockStatusCounts { statusSnapshot.counts }
-    var missingEntryCount: Int { statusSnapshot.missingEntries.count }
-    var missingAdditionCount: Int { statusSnapshot.missingAdditionCount }
-    var missingVersionedCount: Int { statusSnapshot.missingVersionedCount }
-    var groupedMissingCount: Int { statusSnapshot.groupedMissingCount }
+    var statusCounts: SvnDockStatusCounts { statusListStore.statusCounts }
+    var missingEntryCount: Int { statusListStore.missingEntryCount }
+    var missingAdditionCount: Int { statusListStore.missingAdditionCount }
+    var missingVersionedCount: Int { statusListStore.missingVersionedCount }
+    var groupedMissingCount: Int { statusListStore.groupedMissingCount }
 
-    var hasMoreFilteredEntries: Bool {
-        displayedEntries.count < filteredEntryCount
-    }
+    var hasMoreFilteredEntries: Bool { statusListStore.hasMoreFilteredEntries }
 
-    var nextVisibleEntryCount: Int {
-        min(Self.visibleEntryBatchSize, filteredEntryCount - displayedEntries.count)
-    }
+    var nextVisibleEntryCount: Int { statusListStore.nextVisibleEntryCount }
 
-    var primarySelectedEntry: SvnDockStatusEntry? {
-        guard let id = selectedEntryIDs.min() else { return nil }
-        return statusEntry(withID: id)
-    }
+    var primarySelectedEntry: SvnDockStatusEntry? { statusListStore.primarySelectedEntry }
 
-    var committableEntries: [SvnDockStatusEntry] {
-        statusSnapshot.committableEntries
-    }
+    var committableEntries: [SvnDockStatusEntry] { statusListStore.committableEntries }
 
-    var finderTargetOutsideChangeList: SvnDockStatusEntry? {
-        guard let entry = finderSelectedTarget?.entry,
-              entry.workingCopyID == selectedWorkingCopyID,
-              !statusSnapshot.containsEntry(withID: entry.id) else { return nil }
-        return entry
-    }
+    var finderTargetOutsideChangeList: SvnDockStatusEntry? { statusListStore.finderTargetOutsideChangeList }
 
-    var hasPendingChanges: Bool {
-        !statusSnapshot.committableEntries.isEmpty
-    }
+    var hasPendingChanges: Bool { statusListStore.hasPendingChanges }
 
     /// Status scans and presentation building are read-only. Keeping the
     /// sidebar navigable during those operations lets users leave a large
@@ -1401,63 +1358,11 @@ final class SvnDockStore {
         await processPendingFinderCommands()
     }
 
-    func loadIgnoredEntriesIfNeeded() {
-        guard statusFilter == .ignored, !hasLoadedIgnoredEntries,
-              !isLoadingIgnoredEntries, let workingCopy = selectedWorkingCopy else { return }
-        let generation = UUID()
-        ignoredLoadGeneration = generation
-        isLoadingIgnoredEntries = true
-        ignoredEntriesError = nil
-        ignoredLoadTask = Task { [weak self, service] in
-            do {
-                let entries = try await service.ignoredEntries(for: workingCopy)
-                try Task.checkCancellation()
-                guard let self, self.ignoredLoadGeneration == generation,
-                      self.selectedWorkingCopyID == workingCopy.id else { return }
-                self.ignoredEntries = entries.filter {
-                    $0.workingCopyID == workingCopy.id && $0.status == .ignored
-                }.sorted { $0.relativePath.localizedStandardCompare($1.relativePath) == .orderedAscending }
-                self.ignoredEntryIndex = Dictionary(
-                    self.ignoredEntries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }
-                )
-                self.hasLoadedIgnoredEntries = true
-                self.isLoadingIgnoredEntries = false
-                self.ignoredLoadTask = nil
-                if self.statusFilter == .ignored {
-                    self.rebuildStatusPresentation(resetLimit: true, debounce: false)
-                }
-            } catch {
-                guard let self, self.ignoredLoadGeneration == generation,
-                      self.selectedWorkingCopyID == workingCopy.id else { return }
-                self.isLoadingIgnoredEntries = false
-                self.ignoredLoadTask = nil
-                if !(error is CancellationError) {
-                    self.ignoredEntriesError = error.localizedDescription
-                }
-            }
-        }
-    }
+    func loadIgnoredEntriesIfNeeded() { statusListStore.loadIgnoredEntriesIfNeeded() }
 
-    func retryIgnoredEntries() {
-        guard !isInteractionBlocked else { return }
-        invalidateIgnoredEntries()
-        loadIgnoredEntriesIfNeeded()
-    }
+    func retryIgnoredEntries() { statusListStore.retryIgnoredEntries() }
 
-    func invalidateIgnoredEntries() {
-        ignoredLoadTask?.cancel()
-        ignoredLoadTask = nil
-        ignoredLoadGeneration = UUID()
-        selectedEntryIDs.subtract(ignoredEntryIndex.keys)
-        ignoredEntries = []
-        ignoredEntryIndex = [:]
-        hasLoadedIgnoredEntries = false
-        isLoadingIgnoredEntries = false
-        ignoredEntriesError = nil
-        if statusFilter == .ignored {
-            rebuildStatusPresentation(resetLimit: true, debounce: false)
-        }
-    }
+    func invalidateIgnoredEntries() { statusListStore.invalidateIgnoredEntries() }
 
     var pendingIgnoreRemovalMessage: String {
         guard let request = pendingIgnoreRemoval else { return "" }
@@ -1886,311 +1791,51 @@ final class SvnDockStore {
         }
     }
 
-    func showMoreStatusEntries() {
-        displayedEntries = filteredStatusEntries
-    }
+    func showMoreStatusEntries() { statusListStore.showMoreStatusEntries() }
 
-    func selectAllFilteredStatusEntries() {
-        guard !isFilteringStatusEntries else { return }
-        var entryIDs = Set<SvnDockStatusEntry.ID>()
-        entryIDs.reserveCapacity(filteredStatusEntries.count)
-        for entry in filteredStatusEntries {
-            entryIDs.insert(entry.id)
-        }
-        selectedEntryIDs = entryIDs
-    }
+    func selectAllFilteredStatusEntries() { statusListStore.selectAllFilteredStatusEntries() }
 
-    func canExpandDirectory(_ entry: SvnDockStatusEntry) -> Bool {
-        entry.nodeKind == .directory
-            && !entry.isSymbolicLink
-            && (entry.status == .unversioned || entry.status == .added)
-    }
+    func canExpandDirectory(_ entry: SvnDockStatusEntry) -> Bool { statusListStore.canExpandDirectory(entry) }
 
-    func isDirectoryExpanded(_ entry: SvnDockStatusEntry) -> Bool {
-        expandedDirectoryIDs.contains(entry.id)
-    }
+    func isDirectoryExpanded(_ entry: SvnDockStatusEntry) -> Bool { statusListStore.isDirectoryExpanded(entry) }
 
-    func isLoadingDirectory(_ entry: SvnDockStatusEntry) -> Bool {
-        loadingDirectoryIDs.contains(entry.id)
-    }
+    func isLoadingDirectory(_ entry: SvnDockStatusEntry) -> Bool { statusListStore.isLoadingDirectory(entry) }
 
-    func directoryError(for entry: SvnDockStatusEntry) -> String? {
-        directoryErrorsByID[entry.id]
-    }
+    func directoryError(for entry: SvnDockStatusEntry) -> String? { statusListStore.directoryError(for: entry) }
 
-    func visibleDirectoryChildren(
-        for entry: SvnDockStatusEntry
-    ) -> [SvnDockStatusEntry] {
-        let children = directoryChildrenByID[entry.id, default: []]
-        let limit = directoryVisibleLimits[
-            entry.id,
-            default: Self.initialDirectoryChildLimit
-        ]
-        return Array(children.prefix(limit))
-    }
+    func visibleDirectoryChildren( for entry: SvnDockStatusEntry ) -> [SvnDockStatusEntry] { statusListStore.visibleDirectoryChildren(for: entry) }
 
-    func hasMoreDirectoryChildren(for entry: SvnDockStatusEntry) -> Bool {
-        directoryVisibleLimits[entry.id, default: Self.initialDirectoryChildLimit]
-            < directoryChildrenByID[entry.id, default: []].count
-    }
+    func hasMoreDirectoryChildren(for entry: SvnDockStatusEntry) -> Bool { statusListStore.hasMoreDirectoryChildren(for: entry) }
 
-    func remainingDirectoryChildCount(for entry: SvnDockStatusEntry) -> Int {
-        let total = directoryChildrenByID[entry.id, default: []].count
-        let visible = directoryVisibleLimits[entry.id, default: Self.initialDirectoryChildLimit]
-        return min(Self.directoryChildBatchSize, max(0, total - visible))
-    }
+    func remainingDirectoryChildCount(for entry: SvnDockStatusEntry) -> Int { statusListStore.remainingDirectoryChildCount(for: entry) }
 
-    func toggleDirectoryExpansion(for entry: SvnDockStatusEntry) {
-        guard canExpandDirectory(entry),
-              entry.workingCopyID == selectedWorkingCopyID else { return }
+    func toggleDirectoryExpansion(for entry: SvnDockStatusEntry) { statusListStore.toggleDirectoryExpansion(for: entry) }
 
-        if expandedDirectoryIDs.remove(entry.id) != nil {
-            return
-        }
+    func retryDirectoryLoad(for entry: SvnDockStatusEntry) { statusListStore.retryDirectoryLoad(for: entry) }
 
-        expandedDirectoryIDs.insert(entry.id)
-        if directoryChildrenByID[entry.id] == nil,
-           !loadingDirectoryIDs.contains(entry.id) {
-            startLoadingDirectory(entry)
-        }
-    }
+    func showMoreDirectoryChildren(for entry: SvnDockStatusEntry) { statusListStore.showMoreDirectoryChildren(for: entry) }
 
-    func retryDirectoryLoad(for entry: SvnDockStatusEntry) {
-        guard canExpandDirectory(entry),
-              entry.workingCopyID == selectedWorkingCopyID else { return }
-        directoryLoadTasks[entry.id]?.cancel()
-        directoryChildrenByID[entry.id] = nil
-        directoryErrorsByID[entry.id] = nil
-        expandedDirectoryIDs.insert(entry.id)
-        startLoadingDirectory(entry)
-    }
+    func startLoadingDirectory(_ entry: SvnDockStatusEntry) { statusListStore.startLoadingDirectory(entry) }
 
-    func showMoreDirectoryChildren(for entry: SvnDockStatusEntry) {
-        let current = directoryVisibleLimits[
-            entry.id,
-            default: Self.initialDirectoryChildLimit
-        ]
-        let total = directoryChildrenByID[entry.id, default: []].count
-        directoryVisibleLimits[entry.id] = min(
-            current + Self.directoryChildBatchSize,
-            total
-        )
-    }
+    func loadDirectoryChildren( of entry: SvnDockStatusEntry, in workingCopy: SvnDockWorkingCopy, generation: UUID ) async { await statusListStore.loadDirectoryChildren(of: entry, in: workingCopy, generation: generation) }
 
-    private func startLoadingDirectory(_ entry: SvnDockStatusEntry) {
-        guard let workingCopy = workingCopies.first(where: {
-            $0.id == entry.workingCopyID
-        }) else { return }
+    func resetDirectoryTree() { statusListStore.resetDirectoryTree() }
 
-        let generation = UUID()
-        directoryLoadGenerations[entry.id] = generation
-        directoryErrorsByID[entry.id] = nil
-        loadingDirectoryIDs.insert(entry.id)
-        directoryVisibleLimits[entry.id] = Self.initialDirectoryChildLimit
+    func statusEntry( withID id: SvnDockStatusEntry.ID ) -> SvnDockStatusEntry? { statusListStore.statusEntry(withID: id) }
 
-        let task = Task { [weak self] in
-            guard let self else { return }
-            await self.loadDirectoryChildren(
-                of: entry,
-                in: workingCopy,
-                generation: generation
-            )
-        }
-        directoryLoadTasks[entry.id] = task
-    }
+    func selectedStatusEntries( where predicate: (SvnDockStatusEntry) -> Bool ) -> [SvnDockStatusEntry] { statusListStore.selectedStatusEntries(where: predicate) }
 
-    private func loadDirectoryChildren(
-        of entry: SvnDockStatusEntry,
-        in workingCopy: SvnDockWorkingCopy,
-        generation: UUID
-    ) async {
-        defer {
-            if directoryLoadGenerations[entry.id] == generation {
-                loadingDirectoryIDs.remove(entry.id)
-                directoryLoadTasks[entry.id] = nil
-                directoryLoadGenerations[entry.id] = nil
-            }
-        }
-        do {
-            let loadedChildren = try await service.directoryChildren(
-                relativePath: entry.relativePath,
-                in: workingCopy
-            )
-            try Task.checkCancellation()
-            guard directoryLoadGenerations[entry.id] == generation,
-                  selectedWorkingCopyID == workingCopy.id else { return }
+    func rebuildStatusTree() { statusListStore.rebuildStatusTree() }
 
-            if let previousChildren = directoryChildrenByID[entry.id] {
-                for child in previousChildren {
-                    discoveredEntryIndex[child.id] = nil
-                }
-            }
-            let children = loadedChildren.map { child in
-                statusSnapshot.entry(withID: child.id) ?? child
-            }
-            for child in children {
-                discoveredEntryIndex[child.id] = child
-            }
-            directoryChildrenByID[entry.id] = children
-            directoryErrorsByID[entry.id] = nil
-        } catch is CancellationError {
-            return
-        } catch {
-            guard !Task.isCancelled,
-                  directoryLoadGenerations[entry.id] == generation,
-                  selectedWorkingCopyID == workingCopy.id else { return }
-            directoryErrorsByID[entry.id] = error.localizedDescription
-        }
-    }
+    func apply( _ loadedSnapshot: SvnDockStatusSnapshot, to workingCopyID: UUID ) { statusListStore.apply(loadedSnapshot, to: workingCopyID) }
 
-    private func resetDirectoryTree() {
-        for task in directoryLoadTasks.values {
-            task.cancel()
-        }
-        directoryLoadTasks = [:]
-        directoryLoadGenerations = [:]
-        discoveredEntryIndex = [:]
-        expandedDirectoryIDs = []
-        directoryChildrenByID = [:]
-        loadingDirectoryIDs = []
-        directoryErrorsByID = [:]
-        directoryVisibleLimits = [:]
-    }
+    func applyStatusSummary(_ loadedSnapshot: SvnDockStatusSnapshot, to workingCopyID: UUID) { statusListStore.applyStatusSummary(loadedSnapshot, to: workingCopyID) }
 
-    private func statusEntry(
-        withID id: SvnDockStatusEntry.ID
-    ) -> SvnDockStatusEntry? {
-        statusSnapshot.entry(withID: id) ?? ignoredEntryIndex[id] ?? discoveredEntryIndex[id]
-            ?? (finderSelectedTarget?.entry.id == id ? finderSelectedTarget?.entry : nil)
-    }
+    func clearStatusEntries() { statusListStore.clearStatusEntries() }
 
-    private func selectedStatusEntries(
-        where predicate: (SvnDockStatusEntry) -> Bool
-    ) -> [SvnDockStatusEntry] {
-        selection.entries.filter(predicate)
-    }
+    func invalidateStatusSummary(for workingCopyID: UUID) { statusListStore.invalidateStatusSummary(for: workingCopyID) }
 
-    private func rebuildStatusTree() {
-        var entries = displayedEntries
-        var seen = Set(entries.map(\.id))
-        func collect(_ entry: SvnDockStatusEntry) {
-            guard expandedDirectoryIDs.contains(entry.id) else { return }
-            for child in visibleDirectoryChildren(for: entry) {
-                if seen.insert(child.id).inserted { entries.append(child) }
-                collect(child)
-            }
-        }
-        for entry in displayedEntries { collect(entry) }
-        statusListPresentation.update(entries: entries)
-    }
-
-    func apply(
-        _ loadedSnapshot: SvnDockStatusSnapshot,
-        to workingCopyID: UUID
-    ) {
-        cancelDifferenceClassification(clearResults: true)
-        differenceSnapshotWorkingCopyID = workingCopyID
-        hasLoadedStatus = true
-        statusRecoveryMessage = nil
-        resetDirectoryTree()
-        statusSnapshot = loadedSnapshot
-        selectedEntryIDs = Set(selectedEntryIDs.filter {
-            loadedSnapshot.containsEntry(withID: $0)
-        })
-        filteredStatusEntries = []
-        filteredEntryCount = 0
-        displayedEntries = []
-        rebuildStatusPresentation(resetLimit: true, debounce: false)
-
-        applyStatusSummary(loadedSnapshot, to: workingCopyID)
-        if statusFilter == .ignored { loadIgnoredEntriesIfNeeded() }
-        startDifferenceClassificationIfNeeded()
-    }
-
-    private func applyStatusSummary(_ loadedSnapshot: SvnDockStatusSnapshot, to workingCopyID: UUID) {
-        guard let index = workingCopies.firstIndex(where: { $0.id == workingCopyID }) else { return }
-        workingCopies[index].counts = loadedSnapshot.counts
-        workingCopies[index].lastRefreshedAt = .now
-    }
-
-    func clearStatusEntries() {
-        cancelDifferenceClassification(clearResults: true)
-        differenceSnapshotWorkingCopyID = nil
-        hasLoadedStatus = false
-        statusRecoveryMessage = nil
-        clearDiff()
-        finderSelectedTarget = nil
-        invalidateIgnoredEntries()
-        resetDirectoryTree()
-        activeStatusLoadTask?.cancel()
-        activeStatusLoadTask = nil
-        statusLoadGeneration = UUID()
-        statusPresentationTask?.cancel()
-        statusPresentationTask = nil
-        statusPresentationGeneration = UUID()
-        statusSnapshot = .empty
-        filteredStatusEntries = []
-        visibleEntryLimit = Self.initialVisibleEntryLimit
-        filteredEntryCount = 0
-        displayedEntries = []
-        isFilteringStatusEntries = false
-    }
-
-    private func invalidateStatusSummary(for workingCopyID: UUID) {
-        guard let index = workingCopies.firstIndex(where: { $0.id == workingCopyID }) else { return }
-        workingCopies[index].counts = .zero
-        workingCopies[index].lastRefreshedAt = nil
-    }
-
-    func loadStatusSnapshot(
-        for workingCopy: SvnDockWorkingCopy
-    ) async throws -> SvnDockStatusSnapshot {
-        cancelDifferenceClassification(clearResults: true)
-        rebuildStatusPresentation(resetLimit: false, debounce: false)
-        finderSelectedTarget = nil
-        invalidateIgnoredEntries()
-        activeStatusLoadTask?.cancel()
-        let generation = UUID()
-        statusLoadGeneration = generation
-        let service = service
-        let task = Task {
-            try await service.status(for: workingCopy)
-        }
-        activeStatusLoadTask = task
-
-        defer {
-            if statusLoadGeneration == generation {
-                activeStatusLoadTask = nil
-            }
-        }
-
-        do {
-            let snapshot = try await withTaskCancellationHandler {
-                try await task.value
-            } onCancel: {
-                task.cancel()
-            }
-            try Task.checkCancellation()
-            guard statusLoadGeneration == generation else {
-                throw CancellationError()
-            }
-            return snapshot
-        } catch {
-            // A failed scan is not evidence of a clean working copy. In
-            // particular, mutations may already have changed every old row.
-            // An obsolete request must never invalidate a newer selection.
-            if statusLoadGeneration == generation, selectedWorkingCopyID == workingCopy.id {
-                clearStatusEntries()
-                selectedEntryIDs = []
-                invalidateStatusSummary(for: workingCopy.id)
-                invalidateRemoteStatus(for: workingCopy.id)
-                invalidateHistory(for: workingCopy.id)
-                let detail = error is CancellationError ? "状态读取已取消。" : error.localizedDescription
-                statusRecoveryMessage = "无法确认当前本地状态，旧变更列表已失效。请重新读取成功后再操作。\n" + detail
-            }
-            throw error
-        }
-    }
+    func loadStatusSnapshot( for workingCopy: SvnDockWorkingCopy ) async throws -> SvnDockStatusSnapshot { try await statusListStore.loadStatusSnapshot(for: workingCopy) }
 
     /// Classification belongs to a single authoritative status snapshot. Only
     /// confirmed text-only results can hide rows; errors remain reviewable.
@@ -2299,73 +1944,9 @@ final class SvnDockStore {
         startDifferenceClassificationIfNeeded()
     }
 
-    private func rebuildStatusPresentation(resetLimit: Bool, debounce: Bool) {
-        statusPresentationTask?.cancel()
-        statusPresentationTask = nil
-        let generation = UUID()
-        statusPresentationGeneration = generation
+    func rebuildStatusPresentation(resetLimit: Bool, debounce: Bool) { statusListStore.rebuildStatusPresentation(resetLimit: resetLimit, debounce: debounce) }
 
-        if resetLimit {
-            visibleEntryLimit = Self.initialVisibleEntryLimit
-        }
-
-        let normalizedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        let filter = statusFilter
-        let hiddenIDs: Set<SvnDockStatusEntry.ID> = filter == .ignored ? [] : hiddenDifferenceEntryIDs
-        let sourceEntries = filter == .ignored ? ignoredEntries
-            : (showsMissingDetails || !normalizedQuery.isEmpty
-                ? statusSnapshot.entries : statusSnapshot.groupedEntries)
-
-        if filter == .all, normalizedQuery.isEmpty, hiddenIDs.isEmpty {
-            applyFilteredStatusEntries(sourceEntries, generation: generation)
-            return
-        }
-
-        isFilteringStatusEntries = true
-        statusPresentationTask = Task.detached(priority: .userInitiated) { [weak self] in
-            do {
-                if debounce {
-                    try await Task.sleep(for: .milliseconds(200))
-                }
-
-                var matchingEntries: [SvnDockStatusEntry] = []
-                matchingEntries.reserveCapacity(min(sourceEntries.count, 1_000))
-                for (index, entry) in sourceEntries.enumerated() {
-                    if index.isMultiple(of: 256) {
-                        try Task.checkCancellation()
-                    }
-                    guard filter.includes(entry) else { continue }
-                    guard !hiddenIDs.contains(entry.id) else { continue }
-                    if normalizedQuery.isEmpty
-                        || entry.relativePath.localizedStandardContains(normalizedQuery)
-                        || entry.status.displayName.localizedStandardContains(normalizedQuery) {
-                        matchingEntries.append(entry)
-                    }
-                }
-                try Task.checkCancellation()
-                await self?.applyFilteredStatusEntries(
-                    matchingEntries,
-                    generation: generation
-                )
-            } catch is CancellationError {
-                return
-            } catch {
-                return
-            }
-        }
-    }
-
-    private func applyFilteredStatusEntries(
-        _ entries: [SvnDockStatusEntry],
-        generation: UUID
-    ) {
-        guard statusPresentationGeneration == generation else { return }
-        filteredStatusEntries = entries
-        filteredEntryCount = entries.count
-        displayedEntries = entries
-        isFilteringStatusEntries = false
-        statusPresentationTask = nil
-    }
+    func applyFilteredStatusEntries( _ entries: [SvnDockStatusEntry], generation: UUID ) { statusListStore.applyFilteredStatusEntries(entries, generation: generation) }
 
     func present(_ error: Error, title: String) {
         presentedError = SvnDockUserFacingError(title: title, message: error.localizedDescription)

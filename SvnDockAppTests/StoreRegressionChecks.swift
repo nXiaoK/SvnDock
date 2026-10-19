@@ -47,6 +47,10 @@ enum StoreRegressionChecks {
         try check(store.selectedEntryIDs == [entry.id] && store.diffText == text
                     && diffRequests == 1,
                   "unchanged background scans retain selection and the loaded diff")
+        await service.changeFileStatus(.replaced)
+        await store.refreshSelectedWorkingCopyInBackground()
+        try check(store.selectedEntries.first?.status == .replaced,
+                  "unchanged selected IDs resolve the latest authoritative entry values")
         await service.failNextStatus()
         await store.refreshSelectedWorkingCopyInBackground()
         try check(store.hasLoadedStatus && store.selectedEntryIDs == [entry.id] && store.diffText == text
@@ -275,6 +279,7 @@ private actor ControlledStoreService: SvnDockServicing {
     func failNextStatus(cancelled: Bool = false) { nextStatusFailure = cancelled }
     func failNextMetadata() { nextMetadataFailure = true }
     func useLegacyDiff(_ data: Data) { legacyDiffData = data }
+    func changeFileStatus(_ status: SvnDockStatusKind) { fileStatus = status }
     func decodedDiff(relativePath: String, in workingCopy: SvnDockWorkingCopy,
                      encoding: SVNTextEncoding?) async throws -> SVNDecodedText {
         if let legacyDiffData {
