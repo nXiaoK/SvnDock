@@ -7,6 +7,12 @@ import SvnDockCore
 enum FinderRoutingRegressionChecks {
     @MainActor
     static func run() async throws {
+        let unavailableQueueStore = SvnDockStore(service: MockSvnDockService())
+        await unavailableQueueStore.handleFinderURL(URL(string: "svndock://finder-command?reason=selection-too-large")!)
+        try check(unavailableQueueStore.presentedError?.message.contains("未入队、未执行") == true,
+                  "an oversized Finder selection gives visible guidance even when queue setup is unavailable")
+        try check(unavailableQueueStore.operationRecords.isEmpty,
+                  "a transfer-size failure does not expand or execute the selected operation")
         try await cleanTargetsRemainExplicit()
         try await unavailableHistoryPathsRequireExplicitSelection()
         try await finderCommitOverridesOnlyTheInitialScope()

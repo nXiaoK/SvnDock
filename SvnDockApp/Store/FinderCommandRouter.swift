@@ -148,10 +148,15 @@ final class FinderCommandRouter {
         let retainedWorkspace = workspace
         defer { withExtendedLifetime(retainedWorkspace) {} }
         guard url.scheme?.lowercased() == "svndock",
-              url.host == "finder-command",
-              finderQueueCoordinator != nil else { return }
+              url.host == "finder-command" else { return }
 
         let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        if components?.queryItems?.first(where: { $0.name == "reason" })?.value == "selection-too-large" {
+            workspace.presentedError = SvnDockUserFacingError(title: "Finder 选择范围过大",
+                message: "所选路径的传输数据超过 Finder 命令的 256 KiB 上限，本次操作未入队、未执行。请在 SvnDock 中打开对应工作副本，重新选择操作范围。")
+            return
+        }
+        guard finderQueueCoordinator != nil else { return }
         guard let idText = components?.queryItems?.first(where: { $0.name == "request" })?.value,
               let requestID = UUID(uuidString: idText) else {
             return

@@ -158,6 +158,24 @@ final class FinderBadgePresentationTests: XCTestCase {
     }
 
     #if SVNDOCK_LOCAL_SIGNED_BUILD
+    func testCommandWriterRejectsOversizedSelectionBeforePublishing() throws {
+        let fixture = try ContainerFixture()
+        defer { fixture.remove() }
+        let paths = (0..<1_200).map { "/tmp/fixture/" + String(repeating: "x", count: 240) + "\($0).txt" }
+        let request = FinderCommandRequest(kind: .add, paths: paths, workingCopyRoot: "/tmp/fixture")
+        var rejected = false
+        do { _ = try fixture.container.enqueue(request) }
+        catch SharedContainerError.commandTooLarge { rejected = true }
+        XCTAssertTrue(rejected)
+        let queue = fixture.directory.appendingPathComponent(SharedContainer.queueDirectoryName)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: queue.path), [])
+        let accepted = FinderCommandRequest(kind: .add, paths: ["/tmp/fixture/file.txt"], workingCopyRoot: "/tmp/fixture")
+        let url = try fixture.container.enqueue(accepted)
+        let decoded = try JSONDecoder().decode(FinderCommandRequest.self, from: Data(contentsOf: url))
+        XCTAssertEqual(decoded.id, accepted.id)
+        XCTAssertEqual(decoded.paths, accepted.paths)
+    }
+
     func testRequestWriterUsesPrivatePermissionsAndStableInstanceFile() throws {
         let fixture = try ContainerFixture()
         defer { fixture.remove() }

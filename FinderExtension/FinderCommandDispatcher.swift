@@ -51,6 +51,10 @@ final class FinderCommandDispatcher {
             try container.enqueue(request)
             wakeMainApp(requestID: request.id, reason: nil)
             return true
+        } catch SharedContainerError.commandTooLarge {
+            wakeMainApp(requestID: nil, reason: "selection-too-large")
+            NSSound.beep()
+            return false
         } catch {
             Self.logger.error(
                 "Unable to enqueue Finder command: \(String(describing: error), privacy: .public)"

@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import SvnDockContracts
 
 @_silgen_name("flock")
 func badgePublicationFlock(_ descriptor: Int32, _ operation: Int32) -> Int32
@@ -17,6 +18,7 @@ enum SharedContainerError: LocalizedError {
     case invalidRootDocument
     case cannotCreateQueue(Error)
     case cannotEncodeRequest(Error)
+    case commandTooLarge
     case cannotWriteRequest(Error)
     case invalidBadgeRequestDirectory
     case invalidBadgeDocument
@@ -39,6 +41,8 @@ enum SharedContainerError: LocalizedError {
             return "Cannot create the Finder command queue: \(error.localizedDescription)"
         case .cannotEncodeRequest(let error):
             return "Cannot encode the Finder command: \(error.localizedDescription)"
+        case .commandTooLarge:
+            return "The Finder selection exceeds the shared command transfer size. Open SvnDock to choose the operation's scope."
         case .cannotWriteRequest(let error):
             return "Cannot write the Finder command: \(error.localizedDescription)"
         case .invalidBadgeRequestDirectory:
@@ -405,6 +409,7 @@ final class SharedContainer: SharedStateLoading {
         } catch {
             throw SharedContainerError.cannotEncodeRequest(error)
         }
+        guard data.count <= FinderSharedSchema.maximumCommandBytes else { throw SharedContainerError.commandTooLarge }
 
         let destination = queueURL
             .appendingPathComponent(request.id.uuidString.lowercased(), isDirectory: false)

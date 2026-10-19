@@ -199,7 +199,7 @@ public final class FinderCommandConsumerLease: @unchecked Sendable {
 /// an executing item is quarantined as an unknown outcome and is never blindly
 /// replayed.
 public actor FinderCommandQueueCoordinator {
-    private static let maximumCommandFileSize = 256 * 1_024
+    private static let maximumCommandFileSize = FinderSharedSchema.maximumCommandBytes
 
     public nonisolated let directoryURL: URL
     private let fileManager: FileManager

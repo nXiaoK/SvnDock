@@ -5,6 +5,7 @@ import Foundation
 public enum FinderSharedSchema {
     public static let currentVersion = 1
     public static let maximumBadgeSnapshotBytes = 8 * 1_024 * 1_024
+    public static let maximumCommandBytes = 256 * 1_024
     public static let registeredRootsFileName = "registered-roots.json"
     public static let badgeSnapshotFileName = "badge-snapshot.json"
     public static let commandQueueDirectoryName = "command-queue"

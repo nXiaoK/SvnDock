@@ -308,6 +308,10 @@ confirmation UI in the main app. History, resolve, and ignore Finder entries
 are revalidated against fresh SVN status or a safe path-scoped SVN operation in
 the App; Finder badge data is never execution authority.
 
+Finder checks the encoded command against the shared 256 KiB transport bound
+before publishing it. An oversized selection opens a visible explanation in
+the App without enqueueing or executing it; the user chooses the scope there.
+
 Finder extensions must be enabled by the user in System Settings. Menu
 placement, extension lifetime, and badge coexistence with cloud providers are
 controlled by macOS and cannot be guaranteed by the application.
