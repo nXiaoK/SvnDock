@@ -68,8 +68,8 @@ final class FinderCommandRouter {
         let retainedWorkspace = workspace
         defer { withExtendedLifetime(retainedWorkspace) {} }
         isFinderQueueRecoveryPaused = false
+        if let id = finderQueueRecoveryErrorID { workspace.dismissError(id: id) }
         finderQueueRecoveryErrorID = nil
-        workspace.presentedError = nil
         await processPendingFinderCommands()
     }
 

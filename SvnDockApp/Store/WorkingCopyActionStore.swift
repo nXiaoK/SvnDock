@@ -9,11 +9,26 @@ import SvnDockCore
 final class WorkingCopyActionStore {
     @ObservationIgnored private unowned let workspace: SvnDockStore
 
-    init(workspace: SvnDockStore) { self.workspace = workspace }
+    init(workspace: SvnDockStore) {
+        self.workspace = workspace
+        errorQueue.stateDidChange = { [weak workspace] in workspace?.interactionGate.signal() }
+    }
 
     var operationRecords: [SvnDockOperationRecord] = []
 
-    var presentedError: SvnDockUserFacingError? { didSet { workspace.interactionGate.signal() } }
+    let errorQueue = ErrorPresentationQueue()
+
+    var presentedError: SvnDockUserFacingError? {
+        get { errorQueue.current }
+        set {
+            if let newValue { errorQueue.present(newValue) }
+            else { errorQueue.dismissCurrent() }
+        }
+    }
+
+    var hasPendingErrors: Bool { errorQueue.hasErrors }
+
+    func dismissError(id: UUID) { errorQueue.remove(id: id) }
 
     var isPresentingUnscheduleAddConfirmation = false { didSet { workspace.interactionGate.signal() } }
 

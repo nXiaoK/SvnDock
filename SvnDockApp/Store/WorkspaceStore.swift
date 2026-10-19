@@ -207,7 +207,7 @@ final class WorkspaceStore {
         if workspace.presentedError?.id == workspace.finderQueueRecoveryErrorID {
             // The persistent integration warning keeps this failure visible
             // while ordinary working-copy loading remains available.
-            workspace.presentedError = nil
+            if let id = workspace.finderQueueRecoveryErrorID { workspace.dismissError(id: id) }
         }
         return await workspace.perform(kind: .loading) { [self] in
             let loadedCopies = try await workspace.service.loadRegisteredWorkingCopies()

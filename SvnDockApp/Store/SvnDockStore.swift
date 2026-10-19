@@ -135,6 +135,8 @@ final class SvnDockStore {
     var operationRecords: [SvnDockOperationRecord] { get { workingCopyActions.operationRecords } set { workingCopyActions.operationRecords = newValue } }
     var remoteStatusByWorkingCopyID: [UUID : SvnDockRemoteStatusState] { get { workspaceStore.remoteStatusByWorkingCopyID } set { workspaceStore.remoteStatusByWorkingCopyID = newValue } }
     var remoteStatusGeneration: [UUID : UUID] { get { workspaceStore.remoteStatusGeneration } set { workspaceStore.remoteStatusGeneration = newValue } }
+    var hasPendingErrors: Bool { workingCopyActions.hasPendingErrors }
+    func dismissError(id: UUID) { workingCopyActions.dismissError(id: id) }
     var presentedError: SvnDockUserFacingError? { get { workingCopyActions.presentedError } set { workingCopyActions.presentedError = newValue } }
     var isPresentingCommit: Bool { get { commitStore.isPresentingCommit } set { commitStore.isPresentingCommit = newValue } }
     var isPresentingCheckout: Bool { get { workspaceStore.isPresentingCheckout } set { workspaceStore.isPresentingCheckout = newValue } }
@@ -345,7 +347,7 @@ final class SvnDockStore {
             || isPresentingIgnoreRecommendations
             || isPresentingIgnoreConfirmation
             || isPresentingIgnoreRemovalConfirmation
-            || presentedError != nil
+            || hasPendingErrors
     }
 
     func selectedWorkingCopyDidChange(to expectedID: UUID?) async { await workspaceStore.selectedWorkingCopyDidChange(to: expectedID) }

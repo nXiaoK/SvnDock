@@ -27,6 +27,7 @@ struct AppRegressionSmoke {
         try OperationRecordRegressionChecks.run()
         try await OperationStoreRegressionChecks.run()
         try await OperationCoordinatorRegressionChecks.run()
+        try await ErrorPresentationQueueRegressionChecks.run()
         try await ConflictReviewRegressionChecks.run()
         try await ResolveServiceRegressionChecks.run()
         try await IgnoredItemsRegressionChecks.run()
