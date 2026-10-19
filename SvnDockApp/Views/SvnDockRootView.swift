@@ -9,127 +9,20 @@ struct SvnDockRootView: View {
     @State private var isRemoteStatusPresented = false
     @State private var showsWorkingCopyInfo = false
     @State private var showsOperationRecords = false
+    @State private var fileWatcher = WorkingCopyWatcher()
+    @AppStorage("workspace.automaticLocalRefresh") private var automaticLocalRefresh = false
+
+    private struct WatcherID: Equatable {
+        let copyID: UUID?
+        let enabled: Bool
+    }
+
     var body: some View {
-        let importRequest = store.fileImportRequest
-        workspace
-        .task { await store.startIfNeeded() }
-        .onChange(of: store.selectedWorkingCopyID) {
-            isRemoteStatusPresented = false
-            let selectedID = store.selectedWorkingCopyID
-            Task { await store.selectedWorkingCopyDidChange(to: selectedID) }
-        }
-        .onChange(of: store.isPresentingCommit) {
-            if !store.isPresentingCommit {
-                store.commitPresentationDidDismiss()
-                resumeFinderQueueAfterPresentation()
-            }
-        }
-        .onChange(of: store.isPresentingRevertConfirmation) {
-            if !store.isPresentingRevertConfirmation {
-                store.cancelRevertConfirmation()
-                resumeFinderQueueAfterPresentation()
-            }
-        }
-        .onChange(of: store.isPresentingRemovalConfirmation) {
-            if !store.isPresentingRemovalConfirmation {
-                resumeFinderQueueAfterPresentation()
-            }
-        }
-        .onChange(of: store.isPresentingResolveConfirmation) {
-            if !store.isPresentingResolveConfirmation {
-                store.cancelResolveConfirmation()
-                resumeFinderQueueAfterPresentation()
-            }
-        }
-        .onChange(of: store.isPresentingIgnoreConfirmation) {
-            if !store.isPresentingIgnoreConfirmation {
-                store.cancelIgnoreConfirmation()
-                resumeFinderQueueAfterPresentation()
-            }
-        }
-        .onChange(of: store.presentedError) {
-            if store.presentedError == nil {
-                resumeFinderQueueAfterPresentation()
-            }
-        }
-        // One importer owns both purposes. Stacking fileImporter modifiers
-        // here causes macOS to suppress the earlier directory picker.
-        .fileImporter(
-            isPresented: $store.isPresentingFileImporter,
-            allowedContentTypes: importRequest?.selectsDirectories == false ? [.item] : [.folder],
-            allowsMultipleSelection: importRequest?.selectsDirectories != false,
-            onCompletion: { result in
-                guard let requestID = importRequest?.id else { return }
-                Task { await store.completeFileImport(result, requestID: requestID) }
-            },
-            onCancellation: {
-                guard let requestID = importRequest?.id else { return }
-                Task { await store.completeFileImport(.success([]), requestID: requestID) }
-            }
-        )
-        .sheet(isPresented: $store.isPresentingCheckout) {
-            CheckoutSheet(store: store).id(store.checkoutPresentationID)
-        }
-        .onChange(of: store.isPresentingCheckout) {
-            if !store.isPresentingCheckout { store.dismissCheckout() }
-        }
-        .sheet(isPresented: $store.isPresentingCommit) {
-            CommitSheet(store: store)
-        }
-        .alert(item: $store.presentedError) { error in
-            if store.finderQueueRecoveryNeedsRetry {
-                Alert(
-                    title: Text(error.title),
-                    message: Text(error.message),
-                    primaryButton: .default(Text("重试")) {
-                        Task { await store.retryFinderQueueRecovery() }
-                    },
-                    secondaryButton: .cancel(Text("稍后"))
-                )
-            } else {
-                Alert(
-                    title: Text(error.title),
-                    message: Text(error.message),
-                    dismissButton: .default(Text("好"))
-                )
-            }
-        }
-        .alert("停止管理工作副本？", isPresented: $store.isPresentingRemovalConfirmation) {
-            Button("取消", role: .cancel) {
-                store.cancelRemoval()
-            }
-            Button("停止管理", role: .destructive) {
-                store.confirmRemoval()
-            }
-        } message: {
-            Text("SvnDock 将从侧栏移除“\(store.pendingRemovalName)”，但不会删除磁盘上的任何文件。")
-        }
-        .alert("还原所选更改？", isPresented: $store.isPresentingRevertConfirmation) {
-            Button("取消", role: .cancel) {
-                store.cancelRevertConfirmation()
-            }
-            Button("还原", role: .destructive) {
-                store.confirmRevert()
-            }
-        } message: {
-            Text(store.revertConfirmationMessage)
-        }
-        .sheet(isPresented: $store.isPresentingResolveConfirmation) {
-            if let review = store.pendingConflictReview {
-                ConflictReviewSheet(store: store, review: review)
-                    .id(review.id)
-            }
-        }
-        .alert("添加 SVN 忽略规则？", isPresented: $store.isPresentingIgnoreConfirmation) {
-            Button("取消", role: .cancel) {
-                store.cancelIgnoreConfirmation()
-            }
-            Button("添加规则") {
-                store.confirmIgnore()
-            }
-        } message: {
-            Text(store.pendingIgnoreMessage)
-        }
+        workspaceWithLifecycle
+            .modifier(PresentationLifecycleModifier(store: store))
+            .modifier(WorkingCopyImportModifier(store: store))
+            .modifier(PrimaryPresentationsModifier(store: store))
+            .modifier(WorkingCopyConfirmationsModifier(store: store))
         .modifier(FileRestorePresentationModifier(store: store))
         .modifier(UnscheduleAddPresentationModifier(store: store))
         .modifier(IgnoreRemovalPresentationModifier(store: store))
@@ -137,8 +30,37 @@ struct SvnDockRootView: View {
         .modifier(MissingDeletionPresentationModifier(store: store))
     }
 
+    private var workspaceWithLifecycle: some View {
+        workspace
+        .task { await store.startIfNeeded() }
+        .task(id: WatcherID(copyID: store.selectedWorkingCopyID, enabled: automaticLocalRefresh)) { configureWatcher() }
+        .onDisappear { fileWatcher.stop() }
+        .onChange(of: store.ignoredEntries) { updateWatcherExclusions() }
+        .onChange(of: store.isInteractionBlocked) { _, blocked in
+            if !blocked && automaticLocalRefresh {
+                fileWatcher.retryIfNeeded()
+                store.loadIgnoredEntriesIfNeeded()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            guard automaticLocalRefresh, let copy = store.selectedWorkingCopy,
+                  Date().timeIntervalSince(copy.lastRefreshedAt ?? .distantPast) > 15 else { return }
+            Task { await store.refreshSelectedWorkingCopyInBackground() }
+        }
+        .onChange(of: store.selectedWorkingCopyID) {
+            isRemoteStatusPresented = false
+            let selectedID = store.selectedWorkingCopyID
+            Task { await store.selectedWorkingCopyDidChange(to: selectedID) }
+        }
+    }
+
     private var workspace: some View {
         VStack(spacing: 0) {
+            if automaticLocalRefresh, let warning = fileWatcher.warning ?? store.backgroundRefreshWarning {
+                Label(warning, systemImage: "exclamationmark.triangle")
+                    .font(.system(size: 11)).foregroundStyle(SvnDockTheme.modified)
+                    .lineLimit(1).help(warning).padding(.horizontal, 12).frame(height: 28)
+            }
             HSplitView {
                 WorkingCopySidebar(store: store)
                     .frame(minWidth: 200, idealWidth: 232, maxWidth: 260)
@@ -163,6 +85,22 @@ struct SvnDockRootView: View {
         .navigationSubtitle(workspaceSubtitle)
         .searchable(text: $store.searchQuery, placement: .toolbar, prompt: "搜索文件或路径")
         .toolbar { workspaceToolbar }
+    }
+
+    private func configureWatcher() {
+        guard automaticLocalRefresh, let copy = store.selectedWorkingCopy else { fileWatcher.stop(); return }
+        let store = store
+        fileWatcher.start(at: copy.rootURL) {
+            guard store.selectedWorkingCopyID == copy.id, !store.isInteractionBlocked else { return false }
+            await store.refreshSelectedWorkingCopyInBackground()
+            return true
+        }
+        updateWatcherExclusions()
+        store.loadIgnoredEntriesIfNeeded()
+    }
+
+    private func updateWatcherExclusions() {
+        fileWatcher.exclude(Set(store.ignoredEntries.filter { $0.nodeKind == .directory }.map(\.relativePath)))
     }
 
     @ToolbarContentBuilder
@@ -257,11 +195,7 @@ struct SvnDockRootView: View {
         .frame(width: 420, alignment: .leading)
     }
 
-    private func resumeFinderQueueAfterPresentation() {
-        Task {
-            await store.processPendingFinderCommands()
-        }
-    }
+
 }
 
 private struct IgnoreRemovalPresentationModifier: ViewModifier {
@@ -351,6 +285,149 @@ private struct IgnoreRecommendationsPresentationModifier: ViewModifier {
             if let workingCopy = store.ignoreRecommendationWorkingCopy {
                 IgnoreRecommendationsSheet(store: store, workingCopy: workingCopy)
             }
+        }
+    }
+}
+
+private struct PresentationLifecycleModifier: ViewModifier {
+    @Bindable var store: SvnDockStore
+    func body(content: Content) -> some View {
+        content
+        .onChange(of: store.isPresentingCommit) {
+            if !store.isPresentingCommit {
+                store.commitPresentationDidDismiss()
+                resumeFinderQueueAfterPresentation()
+            }
+        }
+        .onChange(of: store.isPresentingRevertConfirmation) {
+            if !store.isPresentingRevertConfirmation {
+                store.cancelRevertConfirmation()
+                resumeFinderQueueAfterPresentation()
+            }
+        }
+        .onChange(of: store.isPresentingRemovalConfirmation) {
+            if !store.isPresentingRemovalConfirmation {
+                resumeFinderQueueAfterPresentation()
+            }
+        }
+        .onChange(of: store.isPresentingResolveConfirmation) {
+            if !store.isPresentingResolveConfirmation {
+                store.cancelResolveConfirmation()
+                resumeFinderQueueAfterPresentation()
+            }
+        }
+        .onChange(of: store.isPresentingIgnoreConfirmation) {
+            if !store.isPresentingIgnoreConfirmation {
+                store.cancelIgnoreConfirmation()
+                resumeFinderQueueAfterPresentation()
+            }
+        }
+        .onChange(of: store.presentedError) {
+            if store.presentedError == nil {
+                resumeFinderQueueAfterPresentation()
+            }
+        }
+    }
+    private func resumeFinderQueueAfterPresentation() {
+        Task { await store.processPendingFinderCommands() }
+    }
+}
+
+private struct WorkingCopyImportModifier: ViewModifier {
+    @Bindable var store: SvnDockStore
+    func body(content: Content) -> some View {
+        let importRequest = store.fileImportRequest
+        // One importer owns both purposes and freezes the picker request ID.
+        return content
+        .fileImporter(
+            isPresented: $store.isPresentingFileImporter,
+            allowedContentTypes: importRequest?.selectsDirectories == false ? [.item] : [.folder],
+            allowsMultipleSelection: importRequest?.selectsDirectories != false,
+            onCompletion: { result in
+                guard let requestID = importRequest?.id else { return }
+                Task { await store.completeFileImport(result, requestID: requestID) }
+            },
+            onCancellation: {
+                guard let requestID = importRequest?.id else { return }
+                Task { await store.completeFileImport(.success([]), requestID: requestID) }
+            }
+        )
+    }
+}
+
+private struct PrimaryPresentationsModifier: ViewModifier {
+    @Bindable var store: SvnDockStore
+    func body(content: Content) -> some View {
+        content
+        .sheet(isPresented: $store.isPresentingCheckout) {
+            CheckoutSheet(store: store).id(store.checkoutPresentationID)
+        }
+        .onChange(of: store.isPresentingCheckout) {
+            if !store.isPresentingCheckout { store.dismissCheckout() }
+        }
+        .sheet(isPresented: $store.isPresentingCommit) {
+            CommitSheet(store: store)
+        }
+        .alert(item: $store.presentedError) { error in
+            if store.finderQueueRecoveryNeedsRetry {
+                Alert(
+                    title: Text(error.title),
+                    message: Text(error.message),
+                    primaryButton: .default(Text("重试")) {
+                        Task { await store.retryFinderQueueRecovery() }
+                    },
+                    secondaryButton: .cancel(Text("稍后"))
+                )
+            } else {
+                Alert(
+                    title: Text(error.title),
+                    message: Text(error.message),
+                    dismissButton: .default(Text("好"))
+                )
+            }
+        }
+    }
+}
+
+private struct WorkingCopyConfirmationsModifier: ViewModifier {
+    @Bindable var store: SvnDockStore
+    func body(content: Content) -> some View {
+        content
+        .alert("停止管理工作副本？", isPresented: $store.isPresentingRemovalConfirmation) {
+            Button("取消", role: .cancel) {
+                store.cancelRemoval()
+            }
+            Button("停止管理", role: .destructive) {
+                store.confirmRemoval()
+            }
+        } message: {
+            Text("SvnDock 将从侧栏移除“\(store.pendingRemovalName)”，但不会删除磁盘上的任何文件。")
+        }
+        .alert("还原所选更改？", isPresented: $store.isPresentingRevertConfirmation) {
+            Button("取消", role: .cancel) {
+                store.cancelRevertConfirmation()
+            }
+            Button("还原", role: .destructive) {
+                store.confirmRevert()
+            }
+        } message: {
+            Text(store.revertConfirmationMessage)
+        }
+        .sheet(isPresented: $store.isPresentingResolveConfirmation) {
+            if let review = store.pendingConflictReview {
+                ConflictReviewSheet(store: store, review: review)
+                    .id(review.id)
+            }
+        }
+        .alert("添加 SVN 忽略规则？", isPresented: $store.isPresentingIgnoreConfirmation) {
+            Button("取消", role: .cancel) {
+                store.cancelIgnoreConfirmation()
+            }
+            Button("添加规则") {
+                store.confirmIgnore()
+            }
+        } message: {
+            Text(store.pendingIgnoreMessage)
         }
     }
 }

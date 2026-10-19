@@ -6,9 +6,16 @@ struct SvnDockSettingsView: View {
     @ObservedObject var preferences: SvnDockPreferences
     var finderStatusMessage: String? = nil
     @State private var finderExtensionEnabled = false
+    @AppStorage("workspace.automaticLocalRefresh") private var automaticLocalRefresh = false
 
     var body: some View {
         Form {
+            Section("工作副本") {
+                Toggle("文件变化后自动刷新本地状态", isOn: $automaticLocalRefresh)
+                    .help("默认关闭；合并文件事件后读取本地状态，不检查服务器。")
+                Text("开启后监听当前工作副本，合并文件事件后刷新；切回应用时也会更新较旧的本地状态。服务器检查仍需手动触发。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("启动与菜单栏") {
                 Toggle(isOn: Binding(
                     get: { preferences.launchAtLogin },
