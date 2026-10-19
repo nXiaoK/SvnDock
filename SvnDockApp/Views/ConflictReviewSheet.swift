@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import SvnDockCore
 
 /// Reviews the frozen request, independently from the main window selection.
 /// The service revalidates conflict state before applying the chosen strategy.
@@ -21,6 +22,11 @@ struct ConflictReviewSheet: View {
     @State private var isLoadingPreview = false
     @State private var loadedPreviewID: PreviewID?
     @State private var reloadID = UUID()
+    @State private var externalSession: SVNExternalMergeSession?
+    @State private var externalError: String?
+    @State private var isLaunchingExternal = false
+    @State private var externalTask: Task<Void, Never>?
+    @AppStorage("externalMerge.bcompPath") private var bcompPath = ""
 
     init(store: SvnDockStore, review: SvnDockConflictReview) {
         self.store = store
@@ -50,12 +56,28 @@ struct ConflictReviewSheet: View {
                     .frame(minWidth: 570, maxWidth: .infinity, maxHeight: .infinity)
             }
             Divider()
-            resolutionControls
+            resolutionControls.disabled(isLaunchingExternal)
         }
-        .frame(width: 960, height: 600)
+        .frame(minWidth: 960, idealWidth: 1100, maxWidth: .infinity,
+               minHeight: 600, idealHeight: 720, maxHeight: .infinity)
         .background(SvnDockTheme.surface)
         .foregroundStyle(SvnDockTheme.text)
         .tint(SvnDockTheme.accent)
+        .interactiveDismissDisabled(isLaunchingExternal)
+        .sheet(item: $externalSession, onDismiss: {
+            hasReviewed = false
+            reloadID = UUID()
+        }) { session in
+            ExternalMergeResultSheet(store: store, session: session, workingCopy: review.workingCopy) {
+                hasReviewed = false
+                resolution = .working
+                reloadID = UUID()
+            }
+        }
+        .alert("无法完成外部合并", isPresented: Binding(get: { externalError != nil }, set: { if !$0 { externalError = nil } })) {
+            Button("好", role: .cancel) { externalError = nil }
+        } message: { Text(externalError ?? "") }
+        .onDisappear { externalTask?.cancel() }
         .task(id: currentPreviewID) {
             await loadPreview()
         }
@@ -80,6 +102,13 @@ struct ConflictReviewSheet: View {
                 Label("审阅并处理冲突", systemImage: "exclamationmark.triangle")
                     .font(.system(size: 20, weight: .semibold))
                 Spacer()
+                if isLaunchingExternal {
+                    ProgressView().controlSize(.small)
+                    Text("在 Beyond Compare 中完成并关闭合并窗口")
+                        .font(.system(size: 11)).foregroundStyle(SvnDockTheme.secondaryText)
+                    Button("停止等待") { externalTask?.cancel() }
+                        .help("放弃此次临时输出，工作副本保持原样。")
+                }
                 Text("\(review.entries.count) 项")
                     .font(.system(size: 12).monospacedDigit())
                     .foregroundStyle(SvnDockTheme.secondaryText)
@@ -157,6 +186,13 @@ struct ConflictReviewSheet: View {
                         Text("当前内容与基线的差异")
                             .font(.system(size: 13, weight: .semibold))
                         Spacer()
+                        if review.replaceableEntryIDs.contains(entry.id) {
+                            Button("用 Beyond Compare 合并…") { launchExternalMerge(entry) }
+                                .buttonStyle(SvnDockButtonStyle())
+                                .disabled(isLaunchingExternal || isLoadingPreview || isMutatingReviewedCopy)
+                                .help("在临时副本中进行三方合并，返回后预览并明确应用；不会自动标记已解决。")
+                                .accessibilityIdentifier("conflicts.externalMerge")
+                        }
                         Button {
                             hasReviewed = false
                             reloadID = UUID()
@@ -251,12 +287,43 @@ struct ConflictReviewSheet: View {
                     Text(resolution == .working ? "标记 \(selectedEntryIDs.count) 项已解决" : "替换并标记 \(selectedEntryIDs.count) 项已解决")
                 }
                 .buttonStyle(SvnDockButtonStyle(primary: true))
-                .disabled(!hasReviewed || selectedEntryIDs.isEmpty || store.activeOperation != nil)
+                .disabled(!hasReviewed || selectedEntryIDs.isEmpty || isMutatingReviewedCopy)
                 .accessibilityIdentifier("conflicts.confirm")
             }
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 14)
+    }
+
+    private var isMutatingReviewedCopy: Bool {
+        store.operationsByWorkingCopyID[review.workingCopy.id]?.kind.isMutation == true
+    }
+
+    private func launchExternalMerge(_ entry: SvnDockStatusEntry) {
+        guard !isLaunchingExternal, !isMutatingReviewedCopy else { return }
+        externalTask?.cancel()
+        isLaunchingExternal = true
+        hasReviewed = false
+        externalError = nil
+        let store = store, copy = review.workingCopy, path = bcompPath
+        externalTask = Task {
+            var session: SVNExternalMergeSession?
+            defer { isLaunchingExternal = false }
+            do {
+                _ = try BeyondCompareTool.executable(configuredPath: path)
+                let prepared = try await store.prepareExternalMerge(for: entry, in: copy)
+                session = prepared
+                try Task.checkCancellation()
+                try await BeyondCompareTool.launch(prepared, configuredPath: path)
+                try Task.checkCancellation()
+                externalSession = prepared
+            } catch {
+                if let session {
+                    Task { try? await store.cancelExternalMerge(id: session.id) }
+                }
+                if !(error is CancellationError) { externalError = error.localizedDescription }
+            }
+        }
     }
 
     private func conflictTypes(for entry: SvnDockStatusEntry) -> String {

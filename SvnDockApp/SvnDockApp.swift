@@ -57,7 +57,7 @@ struct SvnDockApplication: App {
         .defaultSize(width: 1_240, height: 800)
 
         Settings {
-            SvnDockSettingsView(preferences: preferences, finderStatusMessage: store.finderBadgeStatusMessage)
+            SvnDockSettingsView(preferences: preferences, store: store)
         }
 
         MenuBarExtra("SvnDock", systemImage: "externaldrive",

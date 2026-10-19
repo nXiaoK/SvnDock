@@ -4,9 +4,10 @@ import SwiftUI
 
 struct SvnDockSettingsView: View {
     @ObservedObject var preferences: SvnDockPreferences
-    var finderStatusMessage: String? = nil
+    @Bindable var store: SvnDockStore
     @State private var finderExtensionEnabled = false
     @AppStorage("workspace.automaticLocalRefresh") private var automaticLocalRefresh = false
+    @AppStorage("externalMerge.bcompPath") private var bcompPath = ""
 
     var body: some View {
         Form {
@@ -16,6 +17,18 @@ struct SvnDockSettingsView: View {
                 Text("开启后监听当前工作副本，合并文件事件后刷新；切回应用时也会更新较旧的本地状态。服务器检查仍需手动触发。")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section("外部三方合并") {
+                LabeledContent("Beyond Compare") {
+                    TextField("bcomp 命令行程序的绝对路径（留空使用默认位置）", text: $bcompPath)
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityLabel("Beyond Compare bcomp 路径")
+                }
+                Text("在冲突审阅中打开 Beyond Compare。合并只编辑临时副本，返回应用后预览并明确应用；随后仍需标记冲突已解决。")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button("使用默认位置") { bcompPath = "" }
+                    .help(BeyondCompareTool.defaultPath)
+            }
+            Section("Finder 请求诊断") { FinderDiagnosticsSection(store: store) }
             Section("启动与菜单栏") {
                 Toggle(isOn: Binding(
                     get: { preferences.launchAtLogin },
@@ -116,11 +129,15 @@ struct SvnDockSettingsView: View {
             Text("使用 Finder 原生角标，不会添加或更改文件标签，也不会影响系统标签分类。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            if let finderStatusMessage {
+            if !store.finderBadgeStatusMessage.isEmpty {
+                let finderStatusMessage = store.finderBadgeStatusMessage
                 Text(finderStatusMessage)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("finderBadgeRefreshStatus")
+                if store.finderIntegrationError != nil {
+                    Button("重试 Finder 集成") { Task { await store.retryFinderIntegration() } }
+                }
             }
 
             Button {
