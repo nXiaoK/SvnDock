@@ -108,7 +108,7 @@ final class SvnDockCommitDraftStore {
         try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         let url = fileURL(for: workingCopy)
-        try data.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
+        try data.write(to: url, options: [.atomic])
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
         let key = storageKey(for: workingCopy)
         pendingSaves.removeValue(forKey: key)?.task.cancel()
