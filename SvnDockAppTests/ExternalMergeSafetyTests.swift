@@ -9,6 +9,11 @@ final class ExternalMergeSafetyTests: XCTestCase {
         let fixture = try await Fixture()
         defer { fixture.remove() }
         try FileManager.default.setAttributes([.posixPermissions: 0o640], ofItemAtPath: fixture.target.path)
+        let binaryProperty = fixture.directory.appendingPathComponent("binary-property")
+        try Data([0, 0xff, 1]).write(to: binaryProperty)
+        let propertyResult = try await ProcessRunner().run(.init(executableURL: fixture.executable,
+            arguments: ["propset", "custom:binary", "--file", binaryProperty.path, fixture.target.path]))
+        XCTAssertTrue(propertyResult.succeeded, propertyResult.standardErrorString)
         let session = try await fixture.prepare()
         defer { SVNExternalMerge.discard(session) }
         XCTAssertEqual(try String(contentsOf: session.baseURL, encoding: .utf8), "base\n")
@@ -50,7 +55,9 @@ final class ExternalMergeSafetyTests: XCTestCase {
     func testApplyPreservesExecutableBitExtendedAttributesAndACL() async throws {
         let fixture = try await Fixture()
         defer { fixture.remove() }
-        try FileManager.default.setAttributes([.posixPermissions: 0o750], ofItemAtPath: fixture.target.path)
+        let oldDate = Date(timeIntervalSince1970: 1_234_567)
+        try FileManager.default.setAttributes([.posixPermissions: 0o750, .modificationDate: oldDate], ofItemAtPath: fixture.target.path)
+        let originalSize = try Data(contentsOf: fixture.target).count
         let attribute = Data("preserved metadata".utf8)
         let set = attribute.withUnsafeBytes {
             setxattr(fixture.target.path, "com.svndock.merge-fixture", $0.baseAddress, $0.count, 0, 0)
@@ -66,11 +73,16 @@ final class ExternalMergeSafetyTests: XCTestCase {
         let originalACL = try readACL(fixture.target)
         let session = try await fixture.prepare()
         defer { SVNExternalMerge.discard(session) }
-        try Data("merged metadata\n".utf8).write(to: session.resultURL, options: .atomic)
+        let merged = Data(repeating: 0x6d, count: originalSize)
+        try merged.write(to: session.resultURL, options: .atomic)
         _ = try await fixture.service.previewExternalMerge(id: session.id)
         try await fixture.service.applyExternalMerge(id: session.id)
         let finalMode = try FileManager.default.attributesOfItem(atPath: fixture.target.path)[.posixPermissions] as? NSNumber
         XCTAssertEqual(finalMode?.intValue, 0o750)
+        XCTAssertEqual(try Data(contentsOf: fixture.target), merged)
+        let finalDate = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: fixture.target.path)[.modificationDate] as? Date)
+        XCTAssertGreaterThan(finalDate.timeIntervalSince1970, oldDate.timeIntervalSince1970 + 1,
+                             "Same-size output must receive a new mtime instead of copied source metadata")
         var buffer = [UInt8](repeating: 0, count: 128)
         let length = getxattr(fixture.target.path, "com.svndock.merge-fixture", &buffer, buffer.count, 0, 0)
         XCTAssertEqual(length, attribute.count)
