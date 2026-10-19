@@ -95,6 +95,7 @@ final class DiffTextCanvas: NSView {
             }
             if changed || styleChanged { text.applyStyle(fontSize: fontSize, wraps: wraps) }
             text.setAccessibilityIdentifier(sideBySide ? (scroll === left ? "diff.old" : "diff.new") : "diff.unified")
+            text.setAccessibilityLabel(sideBySide ? (scroll === left ? "旧版本差异文本" : "新版本差异文本") : "合并差异文本")
         }
         presentationID = presentation.id
         if changed || styleChanged {

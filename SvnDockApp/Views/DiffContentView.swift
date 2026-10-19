@@ -411,6 +411,7 @@ struct DiffRawTextView: NSViewRepresentable {
         view.isVerticallyResizable = true
         view.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         view.setAccessibilityIdentifier("diff.raw")
+        view.setAccessibilityLabel("文本预览")
         scroll.documentView = view
         return scroll
     }
