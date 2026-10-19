@@ -213,6 +213,8 @@ private struct UnavailableSvnDockService: SvnDockServicing {
 
 private struct SvnDockCommands: Commands {
     @Bindable var store: SvnDockStore
+    @FocusedValue(\.svnDockDiffActions) private var diffActions
+    @FocusedValue(\.svnDockFileNavigation) private var fileNavigation
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
@@ -233,6 +235,10 @@ private struct SvnDockCommands: Commands {
             .keyboardShortcut("r", modifiers: [.command])
             .disabled(store.selectedWorkingCopy == nil || store.isInteractionBlocked)
 
+            Button("检查服务器") { Task { await store.checkSelectedRemoteStatus() } }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .disabled(store.selectedWorkingCopy == nil || store.isInteractionBlocked || store.selectedRemoteStatus.isChecking)
+
             Button("更新") {
                 Task { await store.updateSelectedWorkingCopy() }
             }
@@ -250,10 +256,11 @@ private struct SvnDockCommands: Commands {
             Button("查看提交历史…") {
                 Task { await store.showHistoryForSelection() }
             }
+            .keyboardShortcut("y", modifiers: .command)
             .disabled(
                 store.selectedWorkingCopy == nil
                     || store.selectedEntryIDs.count > 1
-                    || store.isInteractionBlocked
+                    || store.isReadOnlyInteractionBlocked
             )
 
             Button("解决所选冲突…") {
@@ -271,7 +278,39 @@ private struct SvnDockCommands: Commands {
             }
             .disabled(store.selectedWorkingCopy == nil || store.isInteractionBlocked)
         }
+        CommandMenu("显示") {
+            Button("搜索文件或路径") { SvnDockFileActions.focusSearch() }.keyboardShortcut("k", modifiers: .command)
+            Button("差异检查器") { store.inspectorTab = .diff }.keyboardShortcut("1", modifiers: [.option, .command])
+            Button("历史检查器") { store.inspectorTab = .history }.keyboardShortcut("2", modifiers: [.option, .command])
+            Divider()
+            Button("上一个工作副本") { selectWorkingCopy(by: -1) }.keyboardShortcut("[", modifiers: [.option, .command])
+                .disabled(store.isSidebarNavigationBlocked || store.workingCopies.isEmpty)
+            Button("下一个工作副本") { selectWorkingCopy(by: 1) }.keyboardShortcut("]", modifiers: [.option, .command])
+                .disabled(store.isSidebarNavigationBlocked || store.workingCopies.isEmpty)
+            Divider()
+            Button("上一处变更") { diffActions?.previousChange() }.keyboardShortcut(.upArrow, modifiers: [.option, .command])
+                .disabled(diffActions?.canPreviousChange != true)
+            Button("下一处变更") { diffActions?.nextChange() }.keyboardShortcut(.downArrow, modifiers: [.option, .command])
+                .disabled(diffActions?.canNextChange != true)
+            Button("上一个文件") { fileNavigation?.previous() }.keyboardShortcut(.upArrow, modifiers: [.control, .command])
+                .disabled(fileNavigation?.canPrevious != true)
+            Button("下一个文件") { fileNavigation?.next() }.keyboardShortcut(.downArrow, modifiers: [.control, .command])
+                .disabled(fileNavigation?.canNext != true)
+            Divider()
+            Button("放大差异字号") { diffActions?.increaseFont() }.keyboardShortcut("+", modifiers: .command).disabled(diffActions == nil)
+            Button("缩小差异字号") { diffActions?.decreaseFont() }.keyboardShortcut("-", modifiers: .command).disabled(diffActions == nil)
+            Button("恢复差异字号") { diffActions?.resetFont() }.keyboardShortcut("0", modifiers: .command).disabled(diffActions == nil)
+        }
     }
+
+    private func selectWorkingCopy(by offset: Int) {
+        let copies = store.workingCopies
+        guard !copies.isEmpty else { return }
+        let index = copies.firstIndex { $0.id == store.selectedWorkingCopyID } ?? 0
+        let next = (index + offset + copies.count) % copies.count
+        Task { await store.selectWorkingCopyFromMenu(copies[next].id) }
+    }
+
 }
 
 private struct SvnDockMenuBarContent: View {
