@@ -21,6 +21,10 @@ protocol SvnDockServicing: Sendable {
         in workingCopy: SvnDockWorkingCopy
     ) async throws -> [SvnDockStatusEntry]
     func diff(relativePath: String, in workingCopy: SvnDockWorkingCopy) async throws -> String
+    func decodedDiff(relativePath: String, in workingCopy: SvnDockWorkingCopy,
+                     encoding: SVNTextEncoding?) async throws -> SVNDecodedText
+    func decodedRevisionDiff(revision: Int, change: SVNChangedPath, repositoryRoot: URL,
+                             in workingCopy: SvnDockWorkingCopy, encoding: SVNTextEncoding?) async throws -> SVNDecodedText
     func classifyLocalDifference(relativePath: String, in workingCopy: SvnDockWorkingCopy) async throws -> SVNLocalDifferenceKind
     func history(
         for workingCopy: SvnDockWorkingCopy,
@@ -88,6 +92,18 @@ protocol SvnDockServicing: Sendable {
 }
 
 extension SvnDockServicing {
+    func decodedDiff(relativePath: String, in workingCopy: SvnDockWorkingCopy,
+                     encoding: SVNTextEncoding? = nil) async throws -> SVNDecodedText {
+        let text = try await diff(relativePath: relativePath, in: workingCopy)
+        return try SVNTextDecoder.decode(Data(text.utf8), encoding: encoding)
+    }
+
+    func decodedRevisionDiff(revision: Int, change: SVNChangedPath, repositoryRoot: URL,
+                             in workingCopy: SvnDockWorkingCopy, encoding: SVNTextEncoding? = nil) async throws -> SVNDecodedText {
+        let text = try await revisionDiff(revision: revision, change: change, repositoryRoot: repositoryRoot, in: workingCopy)
+        return try SVNTextDecoder.decode(Data(text.utf8), encoding: encoding)
+    }
+
     func commitCommandPreview(workingCopy: SvnDockWorkingCopy, relativePaths: [String], message: String) async throws -> SvnDockCommitCommandPreview {
         throw SvnDockServiceError.unavailable("当前服务不支持预览提交指令。")
     }

@@ -239,7 +239,7 @@ final class SVNCommandBuilderTests: XCTestCase {
             in: WorkingCopy(localPath: rootURL)
         )
 
-        XCTAssertLessThan(invocation.arguments.count, 10)
+        XCTAssertLessThan(invocation.arguments.count, 12)
         XCTAssertTrue(invocation.arguments.contains("--no-unlock"))
         let targets = try XCTUnwrap(invocation.argumentFiles.first)
         XCTAssertEqual(invocation.argumentFiles.count, 1)

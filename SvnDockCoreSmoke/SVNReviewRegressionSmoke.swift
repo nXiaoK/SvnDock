@@ -7,6 +7,14 @@ enum SVNReviewRegressionSmoke {
     struct Failure: Error, CustomStringConvertible { let description: String }
 
     static func run() async throws {
+        let header = "Index: café.java\r\n--- café.java\r\n+++ café.java\r\n@@ -1 +1 @@\r\n"
+        let legacyPatch = Data(header.utf8) + Data([45, 190, 201, 196, 218, 200, 221, 13, 10,
+                                                   43, 208, 194, 196, 218, 200, 221, 13, 10])
+        let decodedPatch = try SVNTextDecoder.decode(legacyPatch)
+        guard decodedPatch.encoding == .gb18030, decodedPatch.text == header + "-旧内容\r\n+新内容\r\n",
+              try SVNTextDecoder.decode(Data([10, 149, 52, 178, 53, 10, 10])).text == "\n𠮷\n\n" else {
+            throw Failure(description: "Legacy decoding must preserve UTF-8 headers, CRLF, empty lines and GB18030 four-byte characters")
+        }
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("SvnDock-review-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
@@ -102,7 +110,19 @@ enum SVNReviewRegressionSmoke {
                 throw Failure(description: "Local BASE history must retain an upstream-deleted/moved node's ancestry")
             }
         }
-        print("SVN review regressions passed: NFC filenames and explicit UTF-8 messages/properties under GBK configuration, explicit unified whitespace diffs, selected semicolon/Unicode commits, deleted/moved history fallback")
+        let legacyPath = "legacy.properties"
+        let legacyURL = copy.localPath.appendingPathComponent(legacyPath)
+        try Data([190, 201, 196, 218, 200, 221, 10]).write(to: legacyURL)
+        _ = try await run(.add(paths: [legacyPath], parents: false, force: false, depth: nil))
+        _ = try await checked(ProcessInvocation(executableURL: executable,
+            arguments: ["propset", "svn:mime-type", "text/plain", "--", legacyPath], currentDirectoryURL: copy.localPath))
+        _ = try await run(.commit(paths: [legacyPath], message: "Seed legacy text", keepLocks: false))
+        try Data([208, 194, 196, 218, 200, 221, 10]).write(to: legacyURL)
+        let legacyDiff = try SVNTextDecoder.decode(try await run(.diff(paths: [legacyPath])).standardOutput)
+        guard legacyDiff.encoding == .gb18030, legacyDiff.text.contains("-旧内容"), legacyDiff.text.contains("+新内容") else {
+            throw Failure(description: "Real SVN GBK diff must retain Chinese text")
+        }
+        print("SVN review regressions passed: NFC filenames and explicit UTF-8 messages/properties under GBK configuration, explicit unified whitespace diffs, selected semicolon/Unicode commits, deleted/moved history fallback, GBK diff text")
     }
 }
 #endif

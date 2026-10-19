@@ -455,19 +455,20 @@ actor CoreSvnDockService: SvnDockServicing {
         return makeUIDirectoryChildren(listing, in: coreCopy)
     }
 
-    func diff(
-        relativePath: String,
-        in workingCopy: SvnDockWorkingCopy
-    ) async throws -> String {
+    func diff(relativePath: String, in workingCopy: SvnDockWorkingCopy) async throws -> String {
+        try await decodedDiff(relativePath: relativePath, in: workingCopy).text
+    }
+
+    func decodedDiff(relativePath: String, in workingCopy: SvnDockWorkingCopy,
+                     encoding: SVNTextEncoding? = nil) async throws -> SVNDecodedText {
         let coreCopy = coreWorkingCopy(for: workingCopy)
-        let result: ProcessResult
         do {
-            result = try await run(.diff(paths: [relativePath], depth: .empty), in: coreCopy,
-                                   outputByteLimit: 8 * 1_024 * 1_024)
+            let result = try await run(.diff(paths: [relativePath], depth: .empty), in: coreCopy,
+                                       outputByteLimit: 8 * 1_024 * 1_024)
+            return try SVNTextDecoder.decodeDiff(result.standardOutput, encoding: encoding)
         } catch ProcessRunnerError.outputLimitExceeded {
             throw SvnDockServiceError.unavailable("差异超过预览大小限制，请选择单个文件查看。此限制不影响提交范围。")
         }
-        return result.standardOutputString
     }
 
     func classifyLocalDifference(
@@ -656,12 +657,17 @@ actor CoreSvnDockService: SvnDockServicing {
 
     func revisionDiff(revision: Int, change: SVNChangedPath, repositoryRoot: URL,
                       in workingCopy: SvnDockWorkingCopy) async throws -> String {
+        try await decodedRevisionDiff(revision: revision, change: change, repositoryRoot: repositoryRoot, in: workingCopy).text
+    }
+
+    func decodedRevisionDiff(revision: Int, change: SVNChangedPath, repositoryRoot: URL,
+                             in workingCopy: SvnDockWorkingCopy, encoding: SVNTextEncoding? = nil) async throws -> SVNDecodedText {
         do {
             let result = try await run(
                 .revisionDiff(repositoryRoot: repositoryRoot, revision: revision, change: change),
                 in: coreWorkingCopy(for: workingCopy), outputByteLimit: 8 * 1_024 * 1_024
             )
-            return result.standardOutputString
+            return try SVNTextDecoder.decodeDiff(result.standardOutput, encoding: encoding)
         } catch ProcessRunnerError.outputLimitExceeded {
             throw SvnDockServiceError.unavailable("历史差异超过 8 MiB 预览上限，请使用 SVN 命令行查看完整差异。此限制不影响历史记录或工作副本内容。")
         }

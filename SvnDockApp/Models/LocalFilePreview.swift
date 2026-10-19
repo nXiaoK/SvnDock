@@ -1,8 +1,10 @@
 import Darwin
 import Foundation
+import SvnDockCore
 
 enum LocalFilePreview: Equatable, Sendable {
     case text(String)
+    case encodedText(SVNDecodedText)
     case tooLarge(limit: Int)
     case binary
     case unsupportedEncoding
@@ -13,7 +15,7 @@ enum LocalFilePreview: Equatable, Sendable {
 
     /// Opens each component relative to an already-open directory without
     /// following links. Bounded reads also handle files growing during preview.
-    static func read(relativePath: String, rootURL: URL, limit: Int = maximumBytes) -> Self {
+    static func read(relativePath: String, rootURL: URL, limit: Int = maximumBytes, encoding: SVNTextEncoding? = nil) -> Self {
         let components = relativePath.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         guard rootURL.isFileURL, limit > 0, limit < Int.max,
               !relativePath.hasPrefix("/"),
@@ -60,7 +62,7 @@ enum LocalFilePreview: Equatable, Sendable {
         if data.contains(where: { $0 == 0 || ($0 < 32 && $0 != 9 && $0 != 10 && $0 != 13 && $0 != 12) }) {
             return .binary
         }
-        guard let text = String(data: data, encoding: .utf8) else { return .unsupportedEncoding }
-        return .text(text)
+        guard let decoded = try? SVNTextDecoder.decode(data, encoding: encoding) else { return .unsupportedEncoding }
+        return decoded.encoding == .utf8 ? .text(decoded.text) : .encodedText(decoded)
     }
 }
