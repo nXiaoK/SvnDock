@@ -11,7 +11,12 @@ final class WorkingCopyActionStore {
 
     init(workspace: SvnDockStore) {
         self.workspace = workspace
-        errorQueue.stateDidChange = { [weak workspace] in workspace?.interactionGate.signal() }
+        errorQueue.stateDidChange = { [weak workspace] in
+            guard let workspace else { return }
+            workspace.interactionGate.signal()
+            if workspace.hasPendingErrors { workspace.requestMainWindow() }
+            else { Task { [weak workspace] in await workspace?.processPendingFinderCommands() } }
+        }
     }
 
     var operationRecords: [SvnDockOperationRecord] = []
@@ -30,25 +35,49 @@ final class WorkingCopyActionStore {
 
     func dismissError(id: UUID) { errorQueue.remove(id: id) }
 
-    var isPresentingUnscheduleAddConfirmation = false { didSet { workspace.interactionGate.signal() } }
+    var isPresentingUnscheduleAddConfirmation: Bool {
+        get { workspace.presentations.active == .unscheduleAdd }
+        set { workspace.presentations.set(.unscheduleAdd, isPresented: newValue) }
+    }
 
-    var isPresentingMissingDeletionConfirmation = false { didSet { workspace.interactionGate.signal() } }
+    var isPresentingMissingDeletionConfirmation: Bool {
+        get { workspace.presentations.active == .missingDeletion }
+        set { workspace.presentations.set(.missingDeletion, isPresented: newValue) }
+    }
 
-    var isPresentingFileRestore = false { didSet { workspace.interactionGate.signal() } }
+    var isPresentingFileRestore: Bool {
+        get { workspace.presentations.active == .fileRestore }
+        set { workspace.presentations.set(.fileRestore, isPresented: newValue) }
+    }
 
     var pendingFileRestore: SvnDockFileRestoreRequest?
 
-    var isPresentingRevertConfirmation = false { didSet { workspace.interactionGate.signal() } }
+    var isPresentingRevertConfirmation: Bool {
+        get { workspace.presentations.active == .revert }
+        set { workspace.presentations.set(.revert, isPresented: newValue) }
+    }
 
-    var isPresentingResolveConfirmation = false { didSet { workspace.interactionGate.signal() } }
+    var isPresentingResolveConfirmation: Bool {
+        get { workspace.presentations.active == .resolve }
+        set { workspace.presentations.set(.resolve, isPresented: newValue) }
+    }
 
-    var isPresentingIgnoreRecommendations = false { didSet { workspace.interactionGate.signal() } }
+    var isPresentingIgnoreRecommendations: Bool {
+        get { workspace.presentations.active == .ignoreRecommendations }
+        set { workspace.presentations.set(.ignoreRecommendations, isPresented: newValue) }
+    }
 
     var ignoreRecommendationWorkingCopy: SvnDockWorkingCopy?
 
-    var isPresentingIgnoreConfirmation = false { didSet { workspace.interactionGate.signal() } }
+    var isPresentingIgnoreConfirmation: Bool {
+        get { workspace.presentations.active == .ignore }
+        set { workspace.presentations.set(.ignore, isPresented: newValue) }
+    }
 
-    var isPresentingIgnoreRemovalConfirmation = false { didSet { workspace.interactionGate.signal() } }
+    var isPresentingIgnoreRemovalConfirmation: Bool {
+        get { workspace.presentations.active == .ignoreRemoval }
+        set { workspace.presentations.set(.ignoreRemoval, isPresented: newValue) }
+    }
 
     var pendingUnscheduleAdd: PendingUnscheduleAdd?
 
@@ -343,6 +372,7 @@ final class WorkingCopyActionStore {
     func cancelMissingDeletionConfirmation() {
         pendingMissingDeletion = nil
         isPresentingMissingDeletionConfirmation = false
+        workspace.presentations.completeDismissal(.missingDeletion)
     }
 
     func confirmMissingDeletion() {
@@ -394,6 +424,7 @@ final class WorkingCopyActionStore {
         let finderClaim = pendingUnscheduleAdd?.finderClaim
         pendingUnscheduleAdd = nil
         isPresentingUnscheduleAddConfirmation = false
+        workspace.presentations.completeDismissal(.unscheduleAdd)
         workspace.finalizeAwaitingFinderClaim(finderClaim, outcome: .cancelled)
     }
 
@@ -500,6 +531,7 @@ final class WorkingCopyActionStore {
         let finderClaim = pendingRevert?.finderClaim
         pendingRevert = nil
         isPresentingRevertConfirmation = false
+        workspace.presentations.completeDismissal(.revert)
         workspace.finalizeAwaitingFinderClaim(finderClaim, outcome: .cancelled)
     }
 
@@ -895,6 +927,7 @@ final class WorkingCopyActionStore {
     func cancelIgnoreRemoval() {
         pendingIgnoreRemoval = nil
         isPresentingIgnoreRemovalConfirmation = false
+        workspace.presentations.completeDismissal(.ignoreRemoval)
     }
 
     func confirmIgnoreRemoval() {
@@ -1070,6 +1103,7 @@ final class WorkingCopyActionStore {
         let finderClaim = pendingIgnore?.finderClaim
         pendingIgnore = nil
         isPresentingIgnoreConfirmation = false
+        workspace.presentations.completeDismissal(.ignore)
         workspace.finalizeAwaitingFinderClaim(finderClaim, outcome: .cancelled)
     }
 

@@ -17,6 +17,7 @@ struct HistoryInspectorView: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
+        let splitThreshold = minimumSplitHeight
         let entries = query.filter(store.historyEntries)
         let compact = isCompactLayout
         Group {
@@ -42,7 +43,7 @@ struct HistoryInspectorView: View {
                 showsCompactDetail = true
             }
         }
-        .onGeometryChange(for: Bool.self) { $0.size.height < minimumSplitHeight } action: { isCompactLayout = $0 }
+        .onGeometryChange(for: Bool.self) { $0.size.height < splitThreshold } action: { isCompactLayout = $0 }
         .onChange(of: store.historyTarget?.id) { _, _ in
             showsCompactDetail = false
             selectedRevision = nil

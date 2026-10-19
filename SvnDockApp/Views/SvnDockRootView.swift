@@ -19,15 +19,14 @@ struct SvnDockRootView: View {
 
     var body: some View {
         workspaceWithLifecycle
-            .modifier(PresentationLifecycleModifier(store: store))
             .modifier(WorkingCopyImportModifier(store: store))
             .modifier(PrimaryPresentationsModifier(store: store))
             .modifier(WorkingCopyConfirmationsModifier(store: store))
-        .modifier(FileRestorePresentationModifier(store: store))
-        .modifier(UnscheduleAddPresentationModifier(store: store))
-        .modifier(IgnoreRemovalPresentationModifier(store: store))
-        .modifier(IgnoreRecommendationsPresentationModifier(store: store))
-        .modifier(MissingDeletionPresentationModifier(store: store))
+            .modifier(FileRestorePresentationModifier(store: store))
+            .modifier(UnscheduleAddPresentationModifier(store: store))
+            .modifier(IgnoreRemovalPresentationModifier(store: store))
+            .modifier(IgnoreRecommendationsPresentationModifier(store: store))
+            .modifier(MissingDeletionPresentationModifier(store: store))
     }
 
     private var workspaceWithLifecycle: some View {
@@ -49,8 +48,6 @@ struct SvnDockRootView: View {
         }
         .onChange(of: store.selectedWorkingCopyID) {
             isRemoteStatusPresented = false
-            let selectedID = store.selectedWorkingCopyID
-            Task { await store.selectedWorkingCopyDidChange(to: selectedID) }
         }
     }
 
@@ -216,12 +213,6 @@ private struct IgnoreRemovalPresentationModifier: ViewModifier {
             } message: {
                 Text(store.pendingIgnoreRemovalMessage)
             }
-            .onChange(of: store.isPresentingIgnoreRemovalConfirmation) {
-                if !store.isPresentingIgnoreRemovalConfirmation {
-                    store.cancelIgnoreRemoval()
-                    Task { await store.processPendingFinderCommands() }
-                }
-            }
     }
 }
 private struct MissingDeletionPresentationModifier: ViewModifier {
@@ -229,12 +220,6 @@ private struct MissingDeletionPresentationModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: store.isPresentingMissingDeletionConfirmation) {
-                if !store.isPresentingMissingDeletionConfirmation {
-                    store.cancelMissingDeletionConfirmation()
-                    Task { await store.processPendingFinderCommands() }
-                }
-            }
             .alert("标记为 SVN 删除？", isPresented: $store.isPresentingMissingDeletionConfirmation) {
                 Button("取消", role: .cancel) {
                     store.cancelMissingDeletionConfirmation()
@@ -253,12 +238,6 @@ private struct UnscheduleAddPresentationModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: store.isPresentingUnscheduleAddConfirmation) {
-                if !store.isPresentingUnscheduleAddConfirmation {
-                    store.cancelUnscheduleAddConfirmation()
-                    Task { await store.processPendingFinderCommands() }
-                }
-            }
             .alert(
                 store.isConfirmingMissingAdditionCleanup ? "清理缺失的添加记录？" : "取消添加所选项目？",
                 isPresented: $store.isPresentingUnscheduleAddConfirmation
@@ -286,9 +265,7 @@ private struct UnscheduleAddPresentationModifier: ViewModifier {
 private struct IgnoreRecommendationsPresentationModifier: ViewModifier {
     @Bindable var store: SvnDockStore
     func body(content: Content) -> some View {
-        content.sheet(isPresented: $store.isPresentingIgnoreRecommendations, onDismiss: {
-            Task { await store.processPendingFinderCommands() }
-        }) {
+        content.sheet(isPresented: $store.isPresentingIgnoreRecommendations) {
             if let workingCopy = store.ignoreRecommendationWorkingCopy {
                 IgnoreRecommendationsSheet(store: store, workingCopy: workingCopy)
             }
@@ -296,49 +273,7 @@ private struct IgnoreRecommendationsPresentationModifier: ViewModifier {
     }
 }
 
-private struct PresentationLifecycleModifier: ViewModifier {
-    @Bindable var store: SvnDockStore
-    func body(content: Content) -> some View {
-        content
-        .onChange(of: store.isPresentingCommit) {
-            if !store.isPresentingCommit {
-                store.commitPresentationDidDismiss()
-                resumeFinderQueueAfterPresentation()
-            }
-        }
-        .onChange(of: store.isPresentingRevertConfirmation) {
-            if !store.isPresentingRevertConfirmation {
-                store.cancelRevertConfirmation()
-                resumeFinderQueueAfterPresentation()
-            }
-        }
-        .onChange(of: store.isPresentingRemovalConfirmation) {
-            if !store.isPresentingRemovalConfirmation {
-                resumeFinderQueueAfterPresentation()
-            }
-        }
-        .onChange(of: store.isPresentingResolveConfirmation) {
-            if !store.isPresentingResolveConfirmation {
-                store.cancelResolveConfirmation()
-                resumeFinderQueueAfterPresentation()
-            }
-        }
-        .onChange(of: store.isPresentingIgnoreConfirmation) {
-            if !store.isPresentingIgnoreConfirmation {
-                store.cancelIgnoreConfirmation()
-                resumeFinderQueueAfterPresentation()
-            }
-        }
-        .onChange(of: store.presentedError) {
-            if store.presentedError == nil {
-                resumeFinderQueueAfterPresentation()
-            }
-        }
-    }
-    private func resumeFinderQueueAfterPresentation() {
-        Task { await store.processPendingFinderCommands() }
-    }
-}
+
 
 private struct WorkingCopyImportModifier: ViewModifier {
     @Bindable var store: SvnDockStore
@@ -368,9 +303,6 @@ private struct PrimaryPresentationsModifier: ViewModifier {
         content
         .sheet(isPresented: $store.isPresentingCheckout) {
             CheckoutSheet(store: store).id(store.checkoutPresentationID)
-        }
-        .onChange(of: store.isPresentingCheckout) {
-            if !store.isPresentingCheckout { store.dismissCheckout() }
         }
         .sheet(isPresented: $store.isPresentingCommit) {
             CommitSheet(store: store)

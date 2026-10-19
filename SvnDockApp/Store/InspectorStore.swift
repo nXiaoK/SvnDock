@@ -22,6 +22,7 @@ final class InspectorStore {
             if oldValue == .history, inspectorTab != .history {
                 cancelHiddenHistoryLoad()
             }
+            if oldValue != inspectorTab { selectionDidChange() }
         }
     }
     var diffText = ""
@@ -41,8 +42,34 @@ final class InspectorStore {
 
     private var historyLoadGeneration: UUID?
     private var diffLoadGeneration = UUID()
-    private var diffLoadTask: Task<SVNDecodedText, Error>?
-    private var historyLoadTask: Task<Void, Never>?
+    @ObservationIgnored private var diffLoadTask: Task<SVNDecodedText, Error>?
+    @ObservationIgnored private var historyLoadTask: Task<Void, Never>?
+    @ObservationIgnored private var automaticLoadTask: Task<Void, Never>?
+    @ObservationIgnored private var automaticLoadingEnabled = false
+
+    func enableAutomaticLoading() {
+        automaticLoadingEnabled = true
+        selectionDidChange()
+    }
+
+    func selectionDidChange() {
+        guard automaticLoadingEnabled else { return }
+        automaticLoadTask?.cancel()
+        automaticLoadTask = Task { [weak workspace = workspace] in
+            await Task.yield()
+            guard !Task.isCancelled, let workspace else { return }
+            switch workspace.inspectorTab {
+            case .diff:
+                guard !workspace.isLoadingDiff, workspace.diffText.isEmpty,
+                      workspace.inspector.diffOriginalData == nil else { return }
+                _ = await workspace.loadDiffForSelection()
+            case .history:
+                await workspace.ensureHistoryForSelection()
+            case .information: break
+            }
+        }
+    }
+
     private var historyNeedsReload = false
     private var historyPageRequest: HistoryPageRequest = .refresh
     private var historyRetryRequest: HistoryPageRequest?
@@ -70,6 +97,8 @@ final class InspectorStore {
         allowDuringFinderRouting: Bool = false,
         preservingContent: Bool = false
     ) async -> Bool {
+        let retainedWorkspace = workspace
+        defer { withExtendedLifetime(retainedWorkspace) {} }
         if !allowDuringFinderRouting,
            !(await workspace.waitForFinderRoutingToFinish()) {
             return false
@@ -165,6 +194,8 @@ final class InspectorStore {
     }
 
     func diffText(for request: SvnDockDiffRequest) async throws -> String {
+        let retainedWorkspace = workspace
+        defer { withExtendedLifetime(retainedWorkspace) {} }
         try Task.checkCancellation()
         guard let workingCopy = workspace.workingCopies.first(where: {
             $0.id == request.workingCopyID
@@ -184,6 +215,8 @@ final class InspectorStore {
     }
 
     func revisionDetails(for request: SvnDockRevisionRequest) async throws -> SVNRevisionDetails {
+        let retainedWorkspace = workspace
+        defer { withExtendedLifetime(retainedWorkspace) {} }
         guard let copy = workspace.workingCopies.first(where: { $0.id == request.workingCopyID }) else {
             throw SvnDockServiceError.unavailable("该工作副本已不在登记列表中。")
         }
@@ -192,6 +225,8 @@ final class InspectorStore {
 
     func revisionDiff(for request: SvnDockRevisionRequest, change: SVNChangedPath,
                       repositoryRoot: URL) async throws -> String {
+        let retainedWorkspace = workspace
+        defer { withExtendedLifetime(retainedWorkspace) {} }
         guard let copy = workspace.workingCopies.first(where: { $0.id == request.workingCopyID }) else {
             throw SvnDockServiceError.unavailable("该工作副本已不在登记列表中。")
         }
@@ -201,6 +236,8 @@ final class InspectorStore {
 
     func decodedRevisionDiff(for request: SvnDockRevisionRequest, change: SVNChangedPath,
                              repositoryRoot: URL) async throws -> SVNDecodedText {
+        let retainedWorkspace = workspace
+        defer { withExtendedLifetime(retainedWorkspace) {} }
         guard let copy = workspace.workingCopies.first(where: { $0.id == request.workingCopyID }) else {
             throw SvnDockServiceError.unavailable("该工作副本已不在登记列表中。")
         }
@@ -211,6 +248,8 @@ final class InspectorStore {
     func showHistoryForSelection(
         allowDuringFinderRouting: Bool = false
     ) async {
+        let retainedWorkspace = workspace
+        defer { withExtendedLifetime(retainedWorkspace) {} }
         guard let workingCopy = workspace.selectedWorkingCopy else {
             clearHistory()
             return
@@ -250,6 +289,8 @@ final class InspectorStore {
     }
 
     func showHistory(for workingCopy: SvnDockWorkingCopy) async {
+        let retainedWorkspace = workspace
+        defer { withExtendedLifetime(retainedWorkspace) {} }
         guard await workspace.waitForFinderRoutingToFinish() else { return }
         if workspace.selectedWorkingCopyID != workingCopy.id {
             clearHistory()
@@ -274,6 +315,8 @@ final class InspectorStore {
     }
 
     func ensureHistoryForSelection() async {
+        let retainedWorkspace = workspace
+        defer { withExtendedLifetime(retainedWorkspace) {} }
         guard inspectorTab == .history,
               let workingCopy = workspace.selectedWorkingCopy else { return }
 
@@ -315,6 +358,8 @@ final class InspectorStore {
     }
 
     func refreshHistory() async {
+        let retainedWorkspace = workspace
+        defer { withExtendedLifetime(retainedWorkspace) {} }
         guard let target = historyTarget else {
             await showHistoryForSelection()
             return
@@ -323,6 +368,8 @@ final class InspectorStore {
     }
 
     func retryHistory() async {
+        let retainedWorkspace = workspace
+        defer { withExtendedLifetime(retainedWorkspace) {} }
         guard let target = historyTarget else {
             await showHistoryForSelection()
             return
@@ -331,6 +378,8 @@ final class InspectorStore {
     }
 
     func loadMoreHistory() async {
+        let retainedWorkspace = workspace
+        defer { withExtendedLifetime(retainedWorkspace) {} }
         guard let target = historyTarget, canLoadMoreHistory,
               let revision = historyEntries.last?.revision else { return }
         await loadHistory(target: target, request: .older(beforeRevision: revision))
@@ -344,6 +393,8 @@ final class InspectorStore {
         preferredRepositoryPath: String? = nil,
         allowDuringFinderRouting: Bool
     ) async {
+        let retainedWorkspace = workspace
+        defer { withExtendedLifetime(retainedWorkspace) {} }
         if !allowDuringFinderRouting,
            !(await workspace.waitForFinderRoutingToFinish()) {
             return
@@ -371,6 +422,8 @@ final class InspectorStore {
         request: HistoryPageRequest,
         allowDuringFinderRouting: Bool = false
     ) async {
+        let retainedWorkspace = workspace
+        defer { withExtendedLifetime(retainedWorkspace) {} }
         if !allowDuringFinderRouting,
            !(await workspace.waitForFinderRoutingToFinish()) {
             return
@@ -429,6 +482,8 @@ final class InspectorStore {
         request: HistoryPageRequest,
         generation: UUID
     ) async {
+        let retainedWorkspace = workspace
+        defer { withExtendedLifetime(retainedWorkspace) {} }
         do {
             // One look-ahead row distinguishes a full final page from a page
             // with more visible history, even when revision numbers have gaps.
@@ -522,4 +577,9 @@ final class InspectorStore {
         finishHistoryLoad()
     }
 
+    deinit {
+        diffLoadTask?.cancel()
+        historyLoadTask?.cancel()
+        automaticLoadTask?.cancel()
+    }
 }

@@ -17,9 +17,12 @@ final class CommitStore {
 
     var commitHistoryWarning: String?
 
-    var isPresentingCommit = false {
-        didSet {
-            workspace.interactionGate.signal()
+    var isPresentingCommit: Bool {
+        get { workspace.presentations.active == .commit }
+        set {
+            let previous = isPresentingCommit
+            workspace.presentations.set(.commit, isPresented: newValue)
+            guard previous != isPresentingCommit else { return }
             if isPresentingCommit { workspace.cancelDifferenceClassification(clearResults: false) }
             else { workspace.startDifferenceClassificationIfNeeded() }
         }

@@ -31,14 +31,6 @@ struct InspectorView: View {
         .onChange(of: store.inspectorTab) { _, tab in
             if tab == .information { showsInformation = true; store.inspectorTab = .diff }
         }
-        .task(id: diffTaskID) {
-            guard store.inspectorTab == .diff else { return }
-            await store.loadDiffForSelection()
-        }
-        .task(id: historyTaskID) {
-            guard store.inspectorTab == .history else { return }
-            await store.ensureHistoryForSelection()
-        }
     }
 
     @ViewBuilder
@@ -98,15 +90,7 @@ struct InspectorView: View {
         }
     }
 
-    private var diffTaskID: String {
-        "\(store.inspectorTab.rawValue)::\(store.selectedWorkingCopyID?.uuidString ?? "none")::\(store.selectedEntryIDs.count)::\(store.primarySelectedEntry?.id ?? "none")"
-    }
 
-    private var historyTaskID: String {
-        let workingCopyID = store.selectedWorkingCopyID?.uuidString ?? "none"
-        let entryID = store.primarySelectedEntry?.id ?? "none"
-        return "\(store.inspectorTab.rawValue)::\(workingCopyID)::\(store.selectedEntryIDs.count)::\(entryID)"
-    }
 }
 
 private struct SelectionInspector: View {

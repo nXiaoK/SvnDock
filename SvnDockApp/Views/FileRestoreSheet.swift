@@ -10,12 +10,6 @@ struct FileRestorePresentationModifier: ViewModifier {
                     FileRestoreSheet(store: store, request: request).id(request.id)
                 }
             }
-            .onChange(of: store.isPresentingFileRestore) {
-                if !store.isPresentingFileRestore {
-                    store.cancelFileRestore()
-                    Task { await store.processPendingFinderCommands() }
-                }
-            }
     }
 }
 

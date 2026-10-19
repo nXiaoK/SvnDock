@@ -431,6 +431,7 @@ final class StatusListStore {
         applyStatusSummary(loadedSnapshot, to: workingCopyID)
         if statusFilter == .ignored { loadIgnoredEntriesIfNeeded() }
         workspace.startDifferenceClassificationIfNeeded()
+        workspace.inspector.selectionDidChange()
     }
 
     func applyStatusSummary(_ loadedSnapshot: SvnDockStatusSnapshot, to workingCopyID: UUID) {

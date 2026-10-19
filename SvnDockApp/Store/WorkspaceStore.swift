@@ -22,6 +22,7 @@ final class WorkspaceStore {
                 workspace.finderSelectedTarget = nil
                 workspace.selectedPresentationGroupPath = nil
                 workspace.invalidateIgnoredEntries()
+                scheduleSelectionReloadIfNeeded()
             }
         }
     }
@@ -34,7 +35,10 @@ final class WorkspaceStore {
 
     var remoteStatusGeneration: [UUID: UUID] = [:]
 
-    var isPresentingCheckout = false { didSet { workspace.interactionGate.signal() } }
+    var isPresentingCheckout: Bool {
+        get { workspace.presentations.active == .checkout }
+        set { workspace.presentations.set(.checkout, isPresented: newValue) }
+    }
 
     var checkoutPresentationID = UUID()
 
@@ -44,13 +48,19 @@ final class WorkspaceStore {
 
     @ObservationIgnored var checkoutTask: Task<Void, Never>?
 
-    var isPresentingFileImporter = false { didSet { workspace.interactionGate.signal() } }
+    var isPresentingFileImporter: Bool {
+        get { workspace.presentations.active == .fileImporter }
+        set { workspace.presentations.set(.fileImporter, isPresented: newValue) }
+    }
 
     var fileImportRequest: SvnDockFileImportRequest? { didSet { workspace.interactionGate.signal() } }
 
     var isCompletingFileImport = false
 
-    var isPresentingRemovalConfirmation = false { didSet { workspace.interactionGate.signal() } }
+    var isPresentingRemovalConfirmation: Bool {
+        get { workspace.presentations.active == .removal }
+        set { workspace.presentations.set(.removal, isPresented: newValue) }
+    }
 
     @ObservationIgnored var finderBadgeRefreshTask: Task<Void, Never>?
 
@@ -63,6 +73,18 @@ final class WorkspaceStore {
     @ObservationIgnored var startupTask: Task<Void, Never>?
 
     var hasStarted = false
+    @ObservationIgnored private var automaticSelectionLoadingEnabled = false
+    @ObservationIgnored private var selectionReloadTask: Task<Void, Never>?
+
+    private func scheduleSelectionReloadIfNeeded() {
+        guard automaticSelectionLoadingEnabled else { return }
+        selectionReloadTask?.cancel()
+        let expectedID = selectedWorkingCopyID
+        selectionReloadTask = Task { [weak workspace = workspace] in
+            guard let workspace else { return }
+            await workspace.selectedWorkingCopyDidChange(to: expectedID)
+        }
+    }
 
     var pendingRemoval: SvnDockWorkingCopy?
 
@@ -188,6 +210,8 @@ final class WorkspaceStore {
             defer { startupTask = nil }
             guard await load() else { return }
             hasStarted = true
+            automaticSelectionLoadingEnabled = true
+            workspace.inspector.enableAutomaticLoading()
             workspace.workspaceMetadata.start(workingCopies, service: workspace.service,
                 apply: { [weak self] in self?.applyWorkingCopyMetadata($0) ?? false },
                 isRegistered: { [weak self] in self?.containsWorkingCopy($0) ?? false })
@@ -427,6 +451,7 @@ final class WorkspaceStore {
     func cancelRemoval() {
         pendingRemoval = nil
         isPresentingRemovalConfirmation = false
+        workspace.presentations.completeDismissal(.removal)
     }
 
     func confirmRemoval() {
@@ -656,5 +681,6 @@ final class WorkspaceStore {
         checkoutTask?.cancel()
         finderBadgeRefreshTask?.cancel()
         startupTask?.cancel()
+        selectionReloadTask?.cancel()
     }
 }

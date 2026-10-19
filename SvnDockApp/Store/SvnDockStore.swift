@@ -162,6 +162,8 @@ final class SvnDockStore {
     let service: any SvnDockServicing
     let transferProgress = SvnDockTransferProgressModel()
     let operations = OperationCoordinator()
+    let presentations = PresentationCoordinator()
+    @ObservationIgnored var requestMainWindow: @MainActor () -> Void = {}
     let workspaceMetadata = WorkspaceMetadataController()
     @ObservationIgnored let interactionGate = AsyncConditionGate()
     @ObservationIgnored lazy var inspector = InspectorStore(workspace: self, service: service)
@@ -244,6 +246,9 @@ final class SvnDockStore {
                 self.finderIntegrationError = error.localizedDescription
             }
         }
+        self.presentations.willPresent = { [weak self] in self?.requestMainWindow() }
+        self.presentations.didDismiss = { [weak self] in self?.presentationDidDismiss($0) }
+        self.presentations.stateDidChange = { [weak self] in self?.interactionGate.signal() }
         self.operations.stateDidChange = { [weak self] in self?.interactionGate.signal() }
         self.finderHandoffObserver = DistributedNotificationCenter.default().addObserver(
             forName: Self.finderHandoffNotification,
@@ -335,19 +340,25 @@ final class SvnDockStore {
     }
 
     var hasBlockingPresentation: Bool {
-        isPresentingCommit
-            || isPresentingCheckout
-            || fileImportRequest != nil
-            || isPresentingUnscheduleAddConfirmation
-            || isPresentingMissingDeletionConfirmation
-            || isPresentingFileRestore
-            || isPresentingRevertConfirmation
-            || isPresentingRemovalConfirmation
-            || isPresentingResolveConfirmation
-            || isPresentingIgnoreRecommendations
-            || isPresentingIgnoreConfirmation
-            || isPresentingIgnoreRemovalConfirmation
-            || hasPendingErrors
+        presentations.isBlocking || fileImportRequest != nil || hasPendingErrors
+    }
+
+    private func presentationDidDismiss(_ presentation: SvnDockActivePresentation) {
+        switch presentation {
+        case .commit: commitPresentationDidDismiss()
+        case .checkout: dismissCheckout()
+        case .fileImporter: break
+        case .unscheduleAdd: cancelUnscheduleAddConfirmation()
+        case .missingDeletion: cancelMissingDeletionConfirmation()
+        case .fileRestore: cancelFileRestore()
+        case .revert: cancelRevertConfirmation()
+        case .removal: cancelRemoval()
+        case .resolve: cancelResolveConfirmation()
+        case .ignoreRecommendations: ignoreRecommendationWorkingCopy = nil
+        case .ignore: cancelIgnoreConfirmation()
+        case .ignoreRemoval: cancelIgnoreRemoval()
+        }
+        Task { [weak self] in await self?.processPendingFinderCommands() }
     }
 
     func selectedWorkingCopyDidChange(to expectedID: UUID?) async { await workspaceStore.selectedWorkingCopyDidChange(to: expectedID) }

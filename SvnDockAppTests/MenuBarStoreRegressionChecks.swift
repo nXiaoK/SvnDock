@@ -7,10 +7,37 @@ import SvnDockCore
 enum MenuBarStoreRegressionChecks {
     @MainActor
     static func run() async throws {
+        try await automaticSelectionLoadsWithoutAnObserver()
         try await startupSurvivesWindowCancellation()
         try await failedStartupCanRetry()
         try await menuSelectionLoadsWithoutAnObserver()
         try await menuSelectionRejectsStaleResults()
+    }
+
+    @MainActor
+    private static func automaticSelectionLoadsWithoutAnObserver() async throws {
+        let service = MenuBarStoreService()
+        let store = SvnDockStore(service: service)
+        await store.startIfNeeded()
+        let second = service.copies[1]
+        store.selectedWorkingCopyID = second.id
+        try await waitUntil {
+            store.hasLoadedStatus && store.entries.first?.workingCopyID == second.id && !store.isBusy
+        }
+        let entry = try unwrap(store.entries.first)
+        store.selectedEntryIDs = [entry.id]
+        try await waitUntil { store.diffText == "diff:\(entry.relativePath)" }
+        let diffCount = await service.diffPaths.count
+        store.selectedEntryIDs = [entry.id]
+        await Task.yield()
+        try check(await service.diffPaths.count == diffCount,
+                  "equivalent selection IDs do not restart automatic Inspector reads")
+        store.inspectorTab = .history
+        try await waitUntil { store.historyHasLoaded && !store.isLoadingHistory }
+        let historyPaths = await service.historyPaths
+        try check(store.historyTarget?.relativePaths == [entry.relativePath]
+                    && historyPaths == [[entry.relativePath]],
+                  "Store startup owns workspace, diff and history selection loading without View callbacks")
     }
 
     @MainActor
@@ -208,13 +235,19 @@ private actor MenuBarStoreService: SvnDockServicing {
         ])
     }
 
+    private(set) var diffPaths: [String] = []
+    private(set) var historyPaths: [[String]] = []
     func history(for workingCopy: SvnDockWorkingCopy, relativePaths: [String], limit: Int) async throws -> [SvnDockLogEntry] {
-        [.init(revision: 1, author: "fixture", date: nil, message: "fixture history")]
+        historyPaths.append(relativePaths)
+        return [.init(revision: 1, author: "fixture", date: nil, message: "fixture history")]
     }
     func registerWorkingCopy(at url: URL) async throws -> SvnDockWorkingCopy { throw unsupported }
     func unregisterWorkingCopy(id: UUID) async throws { throw unsupported }
     func directoryChildren(relativePath: String, in workingCopy: SvnDockWorkingCopy) async throws -> [SvnDockStatusEntry] { throw unsupported }
-    func diff(relativePath: String, in workingCopy: SvnDockWorkingCopy) async throws -> String { throw unsupported }
+    func diff(relativePath: String, in workingCopy: SvnDockWorkingCopy) async throws -> String {
+        diffPaths.append(relativePath)
+        return "diff:\(relativePath)"
+    }
     func revisionDetails(revision: Int, in workingCopy: SvnDockWorkingCopy) async throws -> SVNRevisionDetails { throw unsupported }
     func revisionDiff(revision: Int, change: SVNChangedPath, repositoryRoot: URL, in workingCopy: SvnDockWorkingCopy) async throws -> String { throw unsupported }
     func update(workingCopies: [SvnDockWorkingCopy]) async throws { throw unsupported }

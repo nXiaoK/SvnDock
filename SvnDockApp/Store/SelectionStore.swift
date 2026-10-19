@@ -37,6 +37,7 @@ final class SelectionStore {
                !selectedEntryIDs.contains(target.entry.id) {
                 finderSelectedTarget = nil
             }
+            workspace.inspector.selectionDidChange()
         }
     }
 

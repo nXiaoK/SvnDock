@@ -36,6 +36,8 @@ enum MissingDeletionRegressionChecks {
         try check(store.missingDeletionConfirmationMessage == message, "a pending confirmation cannot be replaced")
         store.selectedWorkingCopyID = service.secondary.id
 
+        // Native alerts may clear their binding before invoking the action.
+        store.isPresentingMissingDeletionConfirmation = false
         store.confirmMissingDeletion()
         try check(!store.isPresentingMissingDeletionConfirmation && store.activeOperation?.kind == .deleting,
                   "confirmation synchronously blocks new operations before starting deletion")

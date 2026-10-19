@@ -18,6 +18,7 @@ enum FinderRoutingRegressionChecks {
         try await finderCommitOverridesOnlyTheInitialScope()
         try await directorySelectionRespectsPathBoundaries()
         try await openingDirectoriesLocatesTheExactNode()
+        try await nativeDismissalFinalizesWithoutViewCallbacks()
         try await confirmationBlocksLaterRequestsAndCancellationIsDurable()
         try await invalidRequestsCannotReachTargetOperations()
         try await backgroundBadgesPreserveInteractionAndRespectGates()
@@ -214,6 +215,26 @@ enum FinderRoutingRegressionChecks {
         }
         try check(await fixture.service.targetPaths == ["D/sub"],
                   "known modified and unversioned nodes do not require a versioned-only target lookup")
+    }
+
+    @MainActor
+    private static func nativeDismissalFinalizesWithoutViewCallbacks() async throws {
+        let fixture = try await FinderRoutingFixture.make()
+        defer { fixture.remove() }
+        var windowRequests = 0
+        fixture.store.requestMainWindow = { windowRequests += 1 }
+        for kind in [FinderCommandKind.commit, .revert] {
+            let command = try await fixture.enqueue(kind, paths: ["A.swift"])
+            await fixture.store.handleFinderURL(fixture.url(for: command))
+            if kind == .commit { fixture.store.isPresentingCommit = false }
+            else { fixture.store.isPresentingRevertConfirmation = false }
+            try await waitUntil {
+                (try? await fixture.coordinator.location(of: command.id)) == .completed(.cancelled)
+            }
+        }
+        try check(windowRequests == 2 && !fixture.store.hasBlockingPresentation,
+                  "native sheet and alert dismissal finalize Finder claims and request the main window through Store lifecycle")
+        try check(await fixture.service.commitPaths.isEmpty, "native dismissal never executes a queued commit")
     }
 
     @MainActor
