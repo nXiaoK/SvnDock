@@ -7,6 +7,9 @@ import SvnDockCore
 @MainActor
 enum DifferenceFilterStoreRegressionChecks {
     static func run() async throws {
+        try await cachedComparisonsValidateFileAndSVNIdentity()
+        try await cancelledComparisonsAreNotCached()
+        try await filesChangingDuringClassificationStayVisible()
         try await filteringPreservesStatusAndCommitChoices()
         try await unavailableComparisonsRemainVisibleAndRetry()
         try await disablingRejectsLateResults()
@@ -14,6 +17,115 @@ enum DifferenceFilterStoreRegressionChecks {
         try await mutationsInvalidateAndResumeClassification()
         try await unrelatedPresentationsDoNotStrandComparisons()
         print("Difference filter store checks passed: conservative scope, selections, retry, cancellation and stale results")
+    }
+
+    static func cachedComparisonsValidateFileAndSVNIdentity() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("difference-cache-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("line-endings.txt")
+        try Data("a\r\n".utf8).write(to: file)
+        let service = DifferenceFilterFixtureService(cacheRoot: root)
+        let store = SvnDockStore(service: service)
+        _ = await store.load()
+        store.differenceFilter = .hideLineEndings
+        try await waitUntil { await service.requests.count == 1 && !store.isCheckingDifferences }
+        await store.reloadSelectedWorkingCopy()
+        try await waitUntil { !store.isCheckingDifferences && !store.isFilteringStatusEntries }
+        try check(await service.requests.count == 1 && store.hiddenDifferenceCount == 1,
+                  "an unchanged disk and SVN snapshot reuses its confirmed comparison")
+
+        let modifiedAt = try FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate]
+        try Data("b\r\n".utf8).write(to: file)
+        if let modifiedAt { try FileManager.default.setAttributes([.modificationDate: modifiedAt], ofItemAtPath: file.path) }
+        await service.setKind(.substantive, for: "line-endings.txt")
+        await store.reloadSelectedWorkingCopy()
+        try await waitUntil { !store.isCheckingDifferences && !store.isFilteringStatusEntries }
+        try check(await service.requests.count == 2 && store.hiddenDifferenceCount == 0,
+                  "ctime invalidates same-size edits even when mtime is restored")
+
+        await service.changeBaseRevision(13)
+        await service.setKind(.lineEndingsOnly, for: "line-endings.txt")
+        await store.reloadSelectedWorkingCopy()
+        try await waitUntil { !store.isCheckingDifferences }
+        try check(await service.requests.count == 3 && store.hiddenDifferenceCount == 1,
+                  "a changed BASE revision invalidates a comparison without a disk edit")
+        await service.changeRepositoryIdentity()
+        await store.reloadSelectedWorkingCopy()
+        try await waitUntil { !store.isCheckingDifferences }
+        try check(await service.requests.count == 4, "fresh root info prevents cross-repository cache reuse")
+
+        await service.setPropertyChanges(true)
+        await service.setKind(.substantive, for: "line-endings.txt")
+        for _ in 0..<2 {
+            await store.reloadSelectedWorkingCopy()
+            try await waitUntil { !store.isCheckingDifferences }
+        }
+        try check(await service.requests.count == 6 && store.hiddenDifferenceCount == 0,
+                  "property changes are never hidden using a cached text result")
+        await service.setPropertyChanges(false)
+        await service.setSwitchedAncestor("parent")
+        for _ in 0..<2 {
+            await store.reloadSelectedWorkingCopy()
+            try await waitUntil { !store.isCheckingDifferences }
+        }
+        try check(await service.requests.count == 8, "switched targets do not reuse or publish cache entries")
+        await service.setSwitchedAncestor(nil)
+        await service.changeBaseRevision(14)
+        await service.setKind(.unknown, for: "line-endings.txt")
+        for _ in 0..<2 {
+            await store.reloadSelectedWorkingCopy()
+            try await waitUntil { !store.isCheckingDifferences }
+        }
+        try check(await service.requests.count == 10 && store.hiddenDifferenceCount == 0
+                    && store.uncheckedDifferenceCount == 1,
+                  "unknown comparisons remain visible and are never cached")
+        store.differenceFilter = .all
+    }
+
+    static func cancelledComparisonsAreNotCached() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("difference-cache-cancel-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data("a\r\n".utf8).write(to: root.appendingPathComponent("line-endings.txt"))
+        let service = DifferenceFilterFixtureService(cacheRoot: root)
+        let store = SvnDockStore(service: service)
+        _ = await store.load()
+        await service.holdNextClassification()
+        store.differenceFilter = .hideLineEndings
+        try await waitUntil { await service.pendingClassificationIndices == [0] }
+        store.differenceFilter = .all
+        await service.finishClassification(at: 0, kind: .lineEndingsOnly)
+        try await waitUntil { await service.completedIndices.contains(0) }
+        await service.setKind(.substantive, for: "line-endings.txt")
+        store.differenceFilter = .hideLineEndings
+        try await waitUntil { await service.requests.count == 2 && !store.isCheckingDifferences }
+        try check(store.hiddenDifferenceCount == 0, "a cancelled comparison cannot populate a later snapshot's cache")
+        store.differenceFilter = .all
+    }
+
+    static func filesChangingDuringClassificationStayVisible() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("difference-cache-rewrite-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("line-endings.txt")
+        try Data("a\r\n".utf8).write(to: file)
+        let service = DifferenceFilterFixtureService(cacheRoot: root)
+        let store = SvnDockStore(service: service)
+        _ = await store.load()
+        await service.holdNextClassification()
+        store.differenceFilter = .hideLineEndings
+        try await waitUntil { await service.pendingClassificationIndices == [0] }
+        try Data("rewritten content\n".utf8).write(to: file)
+        await service.finishClassification(at: 0, kind: .lineEndingsOnly)
+        try await waitUntil { !store.isCheckingDifferences }
+        try check(store.hiddenDifferenceCount == 0 && store.uncheckedDifferenceCount == 1,
+                  "a rewrite crossing the comparison boundary invalidates the result and leaves the file visible")
+        await service.setKind(.substantive, for: "line-endings.txt")
+        await store.reloadSelectedWorkingCopy()
+        try await waitUntil { await service.requests.count == 2 && !store.isCheckingDifferences }
+        try check(store.hiddenDifferenceCount == 0, "the interrupted file is compared again after refresh")
+        store.differenceFilter = .all
     }
 
     static func filteringPreservesStatusAndCommitChoices() async throws {
@@ -264,7 +376,7 @@ private struct DifferenceFilterFixtureFailure: Error { let message: String }
 
 private actor DifferenceFilterFixtureService: SvnDockServicing {
     struct Request: Sendable { let copyID: UUID; let path: String }
-    private let first = SvnDockWorkingCopy(name: "Alpha", rootURL: URL(fileURLWithPath: "/fixture/difference-alpha"))
+    private var first = SvnDockWorkingCopy(name: "Alpha", rootURL: URL(fileURLWithPath: "/fixture/difference-alpha"))
     private let second = SvnDockWorkingCopy(name: "Beta", rootURL: URL(fileURLWithPath: "/fixture/difference-beta"))
     private let comprehensive: Bool
     private var kinds: [String: SVNLocalDifferenceKind] = [
@@ -281,7 +393,27 @@ private actor DifferenceFilterFixtureService: SvnDockServicing {
     private(set) var cancelledIndices: Set<Int> = []
     private(set) var updateCount = 0
 
-    init(comprehensive: Bool = false) { self.comprehensive = comprehensive }
+    private var cacheEntryRevision: Int?
+    private var propertyChanges = false
+    private var switchedAncestor: String?
+
+    init(comprehensive: Bool = false, cacheRoot: URL? = nil) {
+        self.comprehensive = comprehensive
+        if let cacheRoot {
+            first.rootURL = cacheRoot
+            first.repositoryURL = URL(string: "https://svn.example.test/cache/trunk")
+            first.repositoryUUID = "cache-repository"
+            first.revision = 12
+            cacheEntryRevision = 12
+        }
+    }
+    func changeBaseRevision(_ revision: Int) { cacheEntryRevision = revision }
+    func changeRepositoryIdentity() { first.repositoryUUID = UUID().uuidString }
+    func setPropertyChanges(_ value: Bool) { propertyChanges = value }
+    func setSwitchedAncestor(_ path: String?) { switchedAncestor = path }
+    func refreshWorkingCopyMetadata(for workingCopy: SvnDockWorkingCopy) async throws -> SvnDockWorkingCopy {
+        workingCopy.id == first.id ? first : second
+    }
     var pendingClassificationIndices: Set<Int> { Set(classifications.keys) }
     var hasPendingUpdate: Bool { pendingUpdate != nil }
     func holdNextClassification() { shouldHoldClassification = true }
@@ -297,8 +429,10 @@ private actor DifferenceFilterFixtureService: SvnDockServicing {
     func status(for workingCopy: SvnDockWorkingCopy) async throws -> SvnDockStatusSnapshot {
         let id = workingCopy.id
         var entries: [SvnDockStatusEntry] = [
-            .init(workingCopyID: id, relativePath: "line-endings.txt", nodeKind: .file, status: .modified)
+            .init(workingCopyID: id, relativePath: "line-endings.txt", nodeKind: .file, status: .modified,
+                  workingCopyRevision: cacheEntryRevision, hasPropertyChanges: propertyChanges)
         ]
+        entries[0].switchedAncestorPath = switchedAncestor
         if comprehensive {
             entries += [
                 .init(workingCopyID: id, relativePath: "whitespace.txt", nodeKind: .file, status: .modified),

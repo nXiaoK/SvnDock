@@ -243,6 +243,8 @@ struct SvnDockStatusEntry: Identifiable, Hashable, Sendable {
     var nodeKind: SvnDockNodeKind
     var isSymbolicLink: Bool
     var status: SvnDockStatusKind
+    /// Includes unknown property states so a cached text comparison cannot hide them.
+    var hasPropertyChanges: Bool
     var repositoryStatus: SvnDockStatusKind?
     var conflictKinds: Set<SvnDockConflictKind>
     var changelist: String?
@@ -273,7 +275,8 @@ struct SvnDockStatusEntry: Identifiable, Hashable, Sendable {
         fileSize: Int64? = nil,
         modifiedAt: Date? = nil,
         workingCopySchedule: String? = nil,
-        workingCopyRevision: Int? = nil
+        workingCopyRevision: Int? = nil,
+        hasPropertyChanges: Bool = false
     ) {
         self.workingCopyID = workingCopyID
         self.relativePath = relativePath
@@ -281,6 +284,7 @@ struct SvnDockStatusEntry: Identifiable, Hashable, Sendable {
         self.nodeKind = nodeKind
         self.isSymbolicLink = isSymbolicLink
         self.status = status
+        self.hasPropertyChanges = hasPropertyChanges
         self.repositoryStatus = repositoryStatus
         self.conflictKinds = conflictKinds
             ?? (status == .conflicted ? [.text] : [])

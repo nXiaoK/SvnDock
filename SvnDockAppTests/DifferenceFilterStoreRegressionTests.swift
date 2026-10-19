@@ -1,6 +1,15 @@
 import XCTest
 
 final class DifferenceFilterStoreRegressionTests: XCTestCase {
+    func testCachedComparisonsValidateFileAndSVNIdentity() async throws {
+        try await DifferenceFilterStoreRegressionChecks.cachedComparisonsValidateFileAndSVNIdentity()
+    }
+    func testCancelledComparisonsAreNotCached() async throws {
+        try await DifferenceFilterStoreRegressionChecks.cancelledComparisonsAreNotCached()
+    }
+    func testFilesChangingDuringClassificationStayVisible() async throws {
+        try await DifferenceFilterStoreRegressionChecks.filesChangingDuringClassificationStayVisible()
+    }
     func testFilteringPreservesStatusAndCommitChoices() async throws {
         try await DifferenceFilterStoreRegressionChecks.filteringPreservesStatusAndCommitChoices()
     }

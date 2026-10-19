@@ -36,6 +36,8 @@ final class DifferenceFilterController {
 
     var differenceClassificationGeneration = UUID()
 
+    @ObservationIgnored private let comparisonCache = LocalDifferenceCache()
+
     func cancelDifferenceClassification(clearResults: Bool) {
         differenceClassificationTask?.cancel()
         differenceClassificationTask = nil
@@ -93,7 +95,18 @@ final class DifferenceFilterController {
         differenceClassificationGeneration = generation
         isCheckingDifferences = true
         let service = workspace.service
+        let comparisonCache = comparisonCache
+        let registeredCopyIDs = Set(workspace.workingCopies.map(\.id))
+        let snapshotEntryIDs = Set(workspace.entries.map(\.id))
         differenceClassificationTask = Task.detached(priority: .utility) { [weak workspace = workspace] in
+            await comparisonCache.retainEntries(snapshotEntryIDs, for: copy.id,
+                                                registeredCopyIDs: registeredCopyIDs)
+            // Read root info once per snapshot only when caching can apply.
+            // File BASE revisions come from the authoritative status snapshot.
+            let metadata = candidates.contains(where: {
+                $0.workingCopyRevision != nil && !$0.hasPropertyChanges && $0.switchedAncestorPath == nil
+            }) ? try? await service.refreshWorkingCopyMetadata(for: copy) : nil
+            let identity = metadata.flatMap { LocalDifferenceCache.Identity($0, matching: copy) }
             var batch: [SvnDockStatusEntry.ID: SVNLocalDifferenceKind] = [:]
             let clock = ContinuousClock()
             var lastPublication = clock.now
@@ -103,12 +116,26 @@ final class DifferenceFilterController {
                     await workspace?.finishDifferenceClassification(generation: generation)
                     return
                 }
-                let kind: SVNLocalDifferenceKind
-                do {
-                    kind = try await service.classifyLocalDifference(relativePath: entry.relativePath, in: copy)
-                } catch {
-                    guard !Task.isCancelled else { return }
-                    kind = .unknown
+                let key = LocalDifferenceCache.key(for: entry, identity: identity)
+                var kind: SVNLocalDifferenceKind
+                if let key, let cached = await comparisonCache.kind(for: key) {
+                    kind = LocalDifferenceCache.key(for: entry, identity: identity) == key ? cached : .unknown
+                } else {
+                    do {
+                        kind = try await service.classifyLocalDifference(relativePath: entry.relativePath, in: copy)
+                    } catch {
+                        guard !Task.isCancelled else { return }
+                        kind = .unknown
+                    }
+                    guard !Task.isCancelled,
+                          await workspace?.canContinueDifferenceClassification(generation: generation, copy: copy) == true else { return }
+                    if let key {
+                        if LocalDifferenceCache.key(for: entry, identity: identity) == key {
+                            await comparisonCache.store(kind, for: key)
+                        } else {
+                            kind = .unknown
+                        }
+                    }
                 }
                 guard !Task.isCancelled else { return }
                 batch[entry.id] = kind
@@ -128,8 +155,30 @@ final class DifferenceFilterController {
     func publishDifferenceKinds(_ kinds: [SvnDockStatusEntry.ID: SVNLocalDifferenceKind],
                                         generation: UUID, copy: SvnDockWorkingCopy) {
         guard canContinueDifferenceClassification(generation: generation, copy: copy), !kinds.isEmpty else { return }
-        differenceKindsByID.merge(kinds) { _, new in new }
-        updateDifferenceVisibility()
+        var newlyHidden: Set<SvnDockStatusEntry.ID> = []
+        var visibilityChanged = false
+        for (id, kind) in kinds where differenceKindsByID[id] != kind {
+            if differenceKindsByID[id] == .unknown { uncheckedDifferenceCount -= 1 }
+            if kind == .unknown { uncheckedDifferenceCount += 1 }
+            differenceKindsByID[id] = kind
+            let shouldHide: Bool
+            switch (differenceFilter, kind) {
+            case (.hideLineEndings, .lineEndingsOnly),
+                 (.hideWhitespace, .lineEndingsOnly), (.hideWhitespace, .whitespaceOnly): shouldHide = true
+            default: shouldHide = false
+            }
+            if shouldHide {
+                if hiddenDifferenceEntryIDs.insert(id).inserted {
+                    newlyHidden.insert(id)
+                    visibilityChanged = true
+                }
+            } else if hiddenDifferenceEntryIDs.remove(id) != nil {
+                visibilityChanged = true
+            }
+        }
+        hiddenDifferenceCount = hiddenDifferenceEntryIDs.count
+        if !newlyHidden.isEmpty { workspace.selectedEntryIDs.subtract(newlyHidden) }
+        if visibilityChanged { workspace.rebuildStatusPresentation(resetLimit: false, debounce: false) }
     }
 
     func finishDifferenceClassification(generation: UUID) {
