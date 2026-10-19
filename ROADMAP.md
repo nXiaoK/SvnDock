@@ -5,11 +5,11 @@ direction, not a release commitment.
 
 ## Distribution readiness
 
-- Add an application icon and release-quality onboarding.
+- Improve release-quality onboarding; the application icon is included.
 - Validate Developer ID signing, App Group provisioning, notarization and
   stapling in a repeatable release workflow.
-- Publish checksums and signature verification instructions with the first
-  portable release.
+- Retain the existing portable-package checksums and signature verification
+  instructions while validating the trusted distribution path.
 - Validate the local and formal build paths on physical Intel hardware.
 
 ## Finder and background operation

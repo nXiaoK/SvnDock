@@ -63,7 +63,7 @@ SvnDock 是一款原生 macOS SVN 客户端，专注多工作副本管理与 Fin
 - 通过 Finder 右键菜单执行常用操作。
 - Finder 只读取状态缓存来展示角标，不会在 Finder 进程中运行 SVN。
 - 同一工作副本的写操作会串行执行，App 与可选 Agent 之间也使用同一套协调机制。
-- 使用 `Foundation.Process` 和独立参数数组调用 SVN，不经过 shell。
+- 使用 POSIX spawn 和逐字节保留的 UTF-8 参数数组调用 SVN，不经过 shell。
 - 认证交由已安装的 SVN 客户端及其配置处理；SvnDock 不接收或保存密码。
 
 切换预览选择会取消过时的差异请求。大状态列表和差异视图复用数据，Finder
@@ -113,7 +113,7 @@ Apple Silicon 选择 `arm64`，Intel 选择 `x64`。打开后将 **SvnDock.app**
 仍需单独安装 SVN 1.14，例如 `brew install subversion`。测试包尚未经过 Apple
 公证，首次打开时 macOS 可能需要用户明确批准。
 
-每次 push 都会构建两种架构，通过验证后将两个安装包及 SHA-256 校验文件一起发布为
+版本标签或手动触发发布时会构建两种架构，通过验证后将两个安装包及 SHA-256 校验文件一起发布为
 预发布版本。触发规则、签名限制和故障排查见
 [自动 DMG 发布说明](Docs/GitHub-Releases.md)。
 
@@ -246,10 +246,12 @@ SvnDockCore/       SVN 命令、XML 解析、进程执行和共享状态
 SvnDockCoreTests/  核心 XCTest 测试
 SvnDockCoreSmoke/  不依赖 XCTest 的冒烟检查
 SvnDockApp/        SwiftUI 主应用
+SvnDockAppTests/   App 状态、服务和 UI 快照回归测试
 FinderExtension/   Finder Sync 菜单、角标和命令入队
+FinderExtensionTests/ Finder 缓存、菜单、角标和便携路径回归测试
 SvnDockAgent/      后台消费者原型，尚未嵌入 App
 Docs/              架构和本机构建文档
-Scripts/           本机 App 组装脚本
+Scripts/           构建、打包、集成和回归检查工具
 Packaging/         本机构建使用的 entitlements
 project.yml        XcodeGen 工程定义
 ```
@@ -259,7 +261,8 @@ project.yml        XcodeGen 工程定义
 ## 当前限制
 
 - 支持检出（Checkout）和登记已有工作副本；尚未实现仓库导入（Import）。
-- 后台 Agent 已能作为独立可执行文件构建和测试，但尚未嵌入 App，也未通过
+- 后台 Agent 可作为独立可执行文件构建，共享协调协议有测试，但 Agent 的生命周期和部署尚未验证。
+  它尚未嵌入 App，也未通过
   `SMAppService` 注册；Finder 命令目前由前台 App 消费。
 - 没有内置凭据编辑器，认证行为由本机 SVN 客户端负责。
 - Finder 扩展的生命周期、菜单位置和角标优先级由 macOS 管理，其他 Finder

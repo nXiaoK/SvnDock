@@ -2,6 +2,10 @@
 
 Notable user-facing changes to SvnDock are recorded here. This project follows
 [Semantic Versioning](https://semver.org/) while it is in active development.
+Source marketing versions are defined in `project.yml` and can include
+development prereleases. Changes after the documented 0.3.0 release remain
+grouped below until a verified versioned release is cut; development build
+tags do not establish a separate release history.
 
 ## [Unreleased]
 

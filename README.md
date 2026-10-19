@@ -85,8 +85,7 @@ SvnDock does not invoke Git or intentionally modify `.git`.
 - Display Finder badges from cached status without running SVN inside Finder.
 - Serialize mutations per working copy, including coordination between the app
   and the optional Agent executable.
-- Execute SVN through `Foundation.Process` with an argument array rather than a
-  shell.
+- Execute SVN through POSIX spawn with literal UTF-8 argument arrays and no shell.
 - Leave authentication to the installed SVN client and its configuration;
   SvnDock does not accept or persist passwords.
 
@@ -147,8 +146,9 @@ the installed App. SVN 1.14 is a separate runtime prerequisite, for example
 `brew install subversion`. Downloaded ad-hoc builds may require explicit macOS
 approval before first launch.
 
-Every push builds both architectures and publishes a complete prerelease with
-checksums after verification. See [automatic DMG releases](Docs/GitHub-Releases.md)
+Version tags and manually requested releases build both architectures and
+publish a complete prerelease with checksums after verification. Branch pushes
+run CI. See [automatic DMG releases](Docs/GitHub-Releases.md)
 for build triggers, installation, signing limits, and troubleshooting.
 
 ## Build a local app
@@ -273,10 +273,12 @@ SvnDockCore/       SVN commands, XML parsing, process execution and shared state
 SvnDockCoreTests/  Core XCTest suite
 SvnDockCoreSmoke/  Dependency-free smoke checks
 SvnDockApp/        SwiftUI application
+SvnDockAppTests/   App state, service and UI snapshot regressions
 FinderExtension/   Finder Sync menus, badges and command enqueueing
+FinderExtensionTests/ Finder cache, menu, badge and portable-path regressions
 SvnDockAgent/      Background consumer prototype; not embedded in the app
 Docs/              Architecture and local-build documentation
-Scripts/           Local app assembly script
+Scripts/           Build, package, integration and regression tools
 Packaging/         Entitlements used by the local builder
 project.yml        XcodeGen project definition
 ```
@@ -284,11 +286,17 @@ project.yml        XcodeGen project definition
 The process boundaries and command ownership model are described in
 [Architecture](Docs/Architecture.md).
 
+Workflow guides cover [commit command previews](Docs/Commit-Command-Preview.md),
+[conflict review](Docs/Conflict-Review.md),
+[historical file restore](Docs/Historical-File-Restore.md) and
+[history review](Docs/History-Review.md).
+
 ## Known limitations
 
 - Checkout and existing-working-copy registration are supported. Repository
   import is not implemented. See [Checkout](Docs/Checkout.md).
-- The background Agent is built and tested as a separate executable, but is not
+- The background Agent builds as a separate executable. Shared coordination is
+  tested, but Agent lifecycle and deployment are not covered. It is not
   embedded or registered with `SMAppService`. Finder commands are currently
   consumed by the foreground app.
 - There is no built-in credentials editor. Authentication behavior belongs to

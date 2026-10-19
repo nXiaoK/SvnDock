@@ -1,9 +1,11 @@
 # Automatic DMG releases
 
-The **Build and release DMGs** workflow runs on every push (branches and tags)
-and can also be started with **Run workflow** once present on the default
-branch. Deleted refs do not produce a build. New pushes do not cancel earlier
-ones. Pull requests do not publish releases.
+The **Build and release DMGs** workflow runs on `v<version>` tags and can also
+be started with **Run workflow** once present on the default branch. A version
+tag must match `MARKETING_VERSION` in `project.yml`. Branch pushes and pull
+requests run CI without publishing a release. New release requests do not
+cancel earlier builds. Increase the marketing version before tagging a new
+version; build numbers derive from the full source commit count.
 
 Two native macOS jobs build the same source commit:
 
@@ -13,8 +15,10 @@ Two native macOS jobs build the same source commit:
 | `SvnDock-<version>-x64.dmg` | `macos-15-intel` | `x86_64` |
 
 Both jobs select Xcode 16.4 explicitly, verify the host architecture, ensure
-`svn` and `svnadmin` are available, and run unit/integration tests, portable
-directory checks, and Core smoke checks. Strict Swift 6 compilation builds the
+SVN 1.14 and `svnadmin` are available, and run unit tests, portable directory
+checks, and Core smoke checks against disposable local repositories. Homebrew's
+exact patch version is logged; the workflow checks the supported 1.14 series.
+Strict Swift 6 compilation builds the
 App and Finder extension. The packager checks every bundled Mach-O's actual
 architecture and rejects non-system runtime libraries.
 
@@ -62,11 +66,19 @@ fixed Application Support directory at runtime. See
 Run on macOS with a Swift 6-capable toolchain:
 
 ```sh
-./Scripts/build-release-app.sh arm64 ./dist/portable-arm64
-./Scripts/create-dmg.sh ./dist/portable-arm64/SvnDock.app ./dist/SvnDock-0.3.0-arm64.dmg
+./Scripts/package-dist.sh --arch arm64
+./Scripts/package-dist.sh --arch x64
+```
 
-./Scripts/build-release-app.sh x64 ./dist/portable-x64
-./Scripts/create-dmg.sh ./dist/portable-x64/SvnDock.app ./dist/SvnDock-0.3.0-x64.dmg
+Each clean committed build creates
+`dist/SvnDock-<version>-<12-character-revision>-<arch>/` with the App, a `ditto`
+ZIP, `SHA256SUMS` and `package.json`. The script checks App and extension
+architecture, source revision, signatures and the extracted ZIP. Existing
+packages are preserved; `--keep N` explicitly opts into retaining the latest N
+recognized packages. For a DMG, use the App path printed by the packager:
+
+```sh
+./Scripts/create-dmg.sh /path/to/package/SvnDock.app /path/to/SvnDock-<version>-arm64.dmg
 ```
 
 The App builder supports cross-compilation; the GitHub workflow uses native
@@ -78,7 +90,7 @@ To validate installation contents and failure/overwrite handling:
 
 ```sh
 ./Scripts/test-portable-shared-directory.sh
-./Scripts/test-create-dmg.sh ./dist/portable-arm64/SvnDock.app
+./Scripts/test-create-dmg.sh /path/to/package/SvnDock.app
 ```
 
 DMG verification requires macOS disk-image services, including permission to
@@ -98,5 +110,10 @@ cleans up its own temporary volume. It does not launch or install the App.
 - If runner toolchains change, update the fixed `DEVELOPER_DIR` after checking
   availability on both runner images. Do not assume `macos-latest` means Intel.
 - View the exact source commit in each release and in both bundles'
-  `SvnDockSourceRevision` plist field. Version and build number come from
-  `project.yml`.
+  `SvnDockSourceRevision` plist field. Marketing version comes from
+  `project.yml`; build number comes from `git rev-list --count HEAD`. Release
+  checkouts fetch complete history. Portable builds reject uncommitted source;
+  current-account local builds append `-dirty` when needed.
+
+The builders set `SOURCE_DATE_EPOCH` to the source commit time for tools that
+honor it. Byte-for-byte reproducibility of the signed App has not been proven.
