@@ -1,5 +1,5 @@
 import Foundation
-import SvnDockCore
+@_spi(Testing) import SvnDockCore
 #if !SVNDOCK_APP_SMOKE
 @testable import SvnDockApp
 #endif
@@ -113,8 +113,11 @@ enum FinderBadgeServiceRegressionChecks {
         let badgeURL = fixture.shared.directoryURL.appendingPathComponent(FinderSharedSchema.badgeSnapshotFileName)
         let data = try Data(contentsOf: badgeURL)
         let badges = try await fixture.shared.loadBadgeSnapshot()
-        try check(data.count <= FinderSharedSchema.maximumBadgeSnapshotBytes && badges.entries.count < store.entries.count,
-                  "only the optional Finder cache is bounded; App operation and commit lists stay complete")
+        let allPathsRetained = store.entries.allSatisfy {
+            badges.entries[fixture.copy.rootURL.appendingPathComponent($0.relativePath).standardizedFileURL.path] == .added
+        }
+        try check(data.count <= FinderSharedSchema.maximumBadgeSnapshotBytes && allPathsRetained,
+                  "the compact badge manifest remains bounded while shards retain every App path")
 
         // A cache I/O failure must not make a successful SVN read disappear.
         try FileManager.default.removeItem(at: badgeURL)
