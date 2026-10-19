@@ -164,6 +164,11 @@ Locks are keyed by the registered working-copy UUID. Registry and badge owner
 validation separately reject a delayed writer whose UUID has been retired or
 replaced at the same path.
 
+The badge snapshot and Finder command-state locks also acquire with nonblocking
+`flock` and cancellation-aware asynchronous polling. Waiting releases the actor
+executor; the protected read-modify-write section remains synchronous after
+acquisition, and cancellation before acquisition cannot publish a mutation.
+
 ## Badge consistency
 
 `badge-snapshot.lock` protects the registered-root ownership check and the

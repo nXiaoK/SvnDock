@@ -321,11 +321,11 @@ public actor FinderSharedStore {
         self.directoryURL = directoryURL.standardizedFileURL
     }
 
-    public func writeRegisteredRoots(_ workingCopies: [WorkingCopy]) throws {
-        try writeRegisteredRoots(RegisteredRootsDocument(roots: workingCopies.map(RegisteredRoot.init)))
+    public func writeRegisteredRoots(_ workingCopies: [WorkingCopy]) async throws {
+        try await writeRegisteredRoots(RegisteredRootsDocument(roots: workingCopies.map(RegisteredRoot.init)))
     }
 
-    public func writeRegisteredRoots(_ document: RegisteredRootsDocument) throws {
+    public func writeRegisteredRoots(_ document: RegisteredRootsDocument) async throws {
         try validateSchema(document.schemaVersion)
         try validate(document.roots)
         try ensureBaseDirectory()
@@ -333,16 +333,16 @@ public actor FinderSharedStore {
         // cross-process lock. A stale Agent cannot validate an old UUID and
         // publish after the App has replaced that registration at the same
         // path.
-        try withBadgeSnapshotLock {
+        try await withBadgeSnapshotLock {
             try writeRegisteredRootsUnlocked(document)
         }
     }
 
     @discardableResult
-    public func register(_ workingCopy: WorkingCopy) throws -> RegisteredRootsDocument {
+    public func register(_ workingCopy: WorkingCopy) async throws -> RegisteredRootsDocument {
         let registered = RegisteredRoot(workingCopy)
         try ensureBaseDirectory()
-        return try withBadgeSnapshotLock {
+        return try await withBadgeSnapshotLock {
             var roots = try loadRegisteredRootsUnlocked().roots
             roots.removeAll {
                 $0.id == registered.id ||
@@ -360,9 +360,9 @@ public actor FinderSharedStore {
     }
 
     @discardableResult
-    public func unregister(id: UUID) throws -> RegisteredRootsDocument {
+    public func unregister(id: UUID) async throws -> RegisteredRootsDocument {
         try ensureBaseDirectory()
-        return try withBadgeSnapshotLock {
+        return try await withBadgeSnapshotLock {
             var roots = try loadRegisteredRootsUnlocked().roots
             roots.removeAll { $0.id == id }
             let document = RegisteredRootsDocument(roots: roots)
@@ -385,7 +385,7 @@ public actor FinderSharedStore {
         return document
     }
 
-    public func writeBadgeSnapshot(_ snapshot: BadgeSnapshot) throws {
+    public func writeBadgeSnapshot(_ snapshot: BadgeSnapshot) async throws {
         try validateSchema(snapshot.schemaVersion)
         for path in snapshot.entries.keys {
             try validateAbsolute(path)
@@ -398,7 +398,7 @@ public actor FinderSharedStore {
         }
         try validateBadgeMetadata(snapshot)
         try ensureBaseDirectory()
-        try withBadgeSnapshotLock {
+        try await withBadgeSnapshotLock {
             try writeBadgeSnapshotUnlocked(snapshot)
         }
     }
@@ -412,8 +412,8 @@ public actor FinderSharedStore {
         with replacement: [String: BadgeKind],
         directEntries: [String: BadgeKind]? = nil,
         updatedAt: Date = Date()
-    ) throws {
-        try mutateBadgeEntries(
+    ) async throws {
+        try await mutateBadgeEntries(
             underWorkingCopyRoot: rootPath,
             replacement: replacement,
             directReplacement: directEntries,
@@ -428,8 +428,8 @@ public actor FinderSharedStore {
     public func removeBadgeEntries(
         forUnregisteredWorkingCopyID workingCopyID: UUID,
         underWorkingCopyRoot rootPath: String
-    ) throws {
-        try mutateBadgeEntries(
+    ) async throws {
+        try await mutateBadgeEntries(
             underWorkingCopyRoot: rootPath,
             replacement: [:],
             directReplacement: nil,
@@ -449,7 +449,7 @@ public actor FinderSharedStore {
         directReplacement: [String: BadgeKind]?,
         updatedAt: Date,
         mode: BadgeMutationMode
-    ) throws {
+    ) async throws {
         try validateAbsolute(rootPath)
         let standardizedRoot = URL(
             fileURLWithPath: rootPath,
@@ -480,7 +480,7 @@ public actor FinderSharedStore {
         }
 
         try ensureBaseDirectory()
-        try withBadgeSnapshotLock {
+        try await withBadgeSnapshotLock {
             let enabledRoots = try loadRegisteredRootsUnlocked().roots
                 .filter(\.enabled)
                 .map {
@@ -912,7 +912,7 @@ public actor FinderSharedStore {
         }
     }
 
-    private func withBadgeSnapshotLock<Result>(_ operation: () throws -> Result) throws -> Result {
+    private func withBadgeSnapshotLock<Result>(_ operation: () throws -> Result) async throws -> Result {
         let descriptor = open(
             badgeSnapshotLockURL.path,
             O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW,
@@ -932,11 +932,16 @@ public actor FinderSharedStore {
             throw FinderSharedStoreError.unsafeBadgeSnapshotLock
         }
 
-        while svnDockFlock(descriptor, LOCK_EX) != 0 {
-            if errno == EINTR { continue }
-            throw FinderSharedStoreError.cannotLockBadgeSnapshot(errno)
+        while svnDockFlock(descriptor, LOCK_EX | LOCK_NB) != 0 {
+            let code = errno
+            if code == EINTR { continue }
+            guard code == EWOULDBLOCK || code == EAGAIN else {
+                throw FinderSharedStoreError.cannotLockBadgeSnapshot(code)
+            }
+            try await Task.sleep(for: .milliseconds(25))
         }
         defer { _ = svnDockFlock(descriptor, LOCK_UN) }
+        try Task.checkCancellation()
         return try operation()
     }
 

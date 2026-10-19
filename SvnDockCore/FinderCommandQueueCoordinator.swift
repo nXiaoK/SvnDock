@@ -220,9 +220,9 @@ public actor FinderCommandQueueCoordinator {
     public func claimCommand(
         id: UUID,
         as owner: FinderCommandConsumer
-    ) throws -> FinderCommandClaim? {
+    ) async throws -> FinderCommandClaim? {
         try ensureDirectories()
-        return try withStateLock {
+        return try await withStateLock {
 
             // A durable receipt is the terminal authority for this immutable
             // request identifier. Never resurrect a duplicate pending file.
@@ -343,7 +343,7 @@ public actor FinderCommandQueueCoordinator {
     /// each identifier and trust only the command returned by that claim.
     public func availableCommandIDs(
         for owner: FinderCommandConsumer
-    ) throws -> [UUID] {
+    ) async throws -> [UUID] {
         try ensureDirectories()
         let directories = owner == .application
             ? [applicationInboxURL, pendingURL]
@@ -378,23 +378,27 @@ public actor FinderCommandQueueCoordinator {
             }
         }
 
-        return candidates.filter { id, _ in
+        var available: [(UUID, Date)] = []
+        for candidate in candidates {
+            let id = candidate.0
             do {
-                guard try loadReceipt(id: id) != nil else { return true }
-                // Producers can leave or recreate duplicate pending files.
-                // Retire them once a terminal receipt exists so every idle
-                // Agent scan does not keep decoding the same old receipts.
-                try withStateLock {
+                guard try loadReceipt(id: id) != nil else {
+                    available.append(candidate)
+                    continue
+                }
+                // Retire duplicate pending files behind a terminal receipt.
+                try await withStateLock {
                     if let receipt = try loadReceipt(id: id) {
                         try retireCompletedCommandCopies(receipt.command)
                     }
                 }
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
-                // An unreadable receipt fails closed for this UUID, without
-                // preventing unrelated queued commands from making progress.
+                // An unreadable receipt fails closed for this UUID.
             }
-            return false
-        }.sorted { lhs, rhs in
+        }
+        return available.sorted { lhs, rhs in
             if lhs.1 == rhs.1 { return lhs.0.uuidString < rhs.0.uuidString }
             return lhs.1 < rhs.1
         }.map(\.0)
@@ -402,14 +406,14 @@ public actor FinderCommandQueueCoordinator {
 
     public func markAwaitingUser(
         _ claim: FinderCommandClaim
-    ) throws -> FinderCommandClaim {
-        try transition(claim, to: .awaitingUser)
+    ) async throws -> FinderCommandClaim {
+        try await transition(claim, to: .awaitingUser)
     }
 
     public func markExecuting(
         _ claim: FinderCommandClaim
-    ) throws -> FinderCommandClaim {
-        try transition(claim, to: .executing)
+    ) async throws -> FinderCommandClaim {
+        try await transition(claim, to: .executing)
     }
 
     /// Atomically publishes an Agent-owned request to the App-specific inbox.
@@ -417,7 +421,7 @@ public actor FinderCommandQueueCoordinator {
     @discardableResult
     public func handoffToApplication(
         _ claim: FinderCommandClaim
-    ) throws -> FinderCommandHandoffDisposition {
+    ) async throws -> FinderCommandHandoffDisposition {
         guard claim.owner == .agent, claim.phase == .claimed else {
             throw FinderCommandQueueError.invalidPhaseTransition(
                 from: claim.phase,
@@ -425,7 +429,7 @@ public actor FinderCommandQueueCoordinator {
             )
         }
         try ensureDirectories()
-        return try withStateLock { () -> FinderCommandHandoffDisposition in
+        return try await withStateLock { () -> FinderCommandHandoffDisposition in
             try requireCurrent(claim)
             let destination = pendingFileURL(id: claim.command.id, in: applicationInboxURL)
             if existingCommandMatch(
@@ -476,7 +480,7 @@ public actor FinderCommandQueueCoordinator {
     public func acknowledge(
         _ claim: FinderCommandClaim,
         outcome: FinderCommandReceiptOutcome
-    ) throws {
+    ) async throws {
         try ensureDirectories()
         let validOutcome: Bool = switch (claim.phase, outcome) {
         case (.claimed, .cancelled), (.claimed, .rejected),
@@ -492,7 +496,7 @@ public actor FinderCommandQueueCoordinator {
                 outcome: outcome
             )
         }
-        try withStateLock {
+        try await withStateLock {
             try requireCurrent(claim)
             let receipt = FinderCommandReceipt(
                 command: claim.command,
@@ -536,9 +540,9 @@ public actor FinderCommandQueueCoordinator {
     public func hasMatchingReceipt(
         for claim: FinderCommandClaim,
         outcome: FinderCommandReceiptOutcome
-    ) throws -> Bool {
+    ) async throws -> Bool {
         try ensureDirectories()
-        return try withStateLock {
+        return try await withStateLock {
             guard let receipt = try loadReceipt(id: claim.command.id) else {
                 return false
             }
@@ -554,7 +558,7 @@ public actor FinderCommandQueueCoordinator {
     @discardableResult
     public func releaseWithoutExecution(
         _ claim: FinderCommandClaim
-    ) throws -> FinderCommandReleaseDisposition {
+    ) async throws -> FinderCommandReleaseDisposition {
         guard claim.phase != .executing else {
             throw FinderCommandQueueError.invalidPhaseTransition(
                 from: claim.phase,
@@ -562,7 +566,7 @@ public actor FinderCommandQueueCoordinator {
             )
         }
         try ensureDirectories()
-        return try withStateLock { () -> FinderCommandReleaseDisposition in
+        return try await withStateLock { () -> FinderCommandReleaseDisposition in
             try requireCurrent(claim)
             let destinationDirectory = claim.owner == .application
                 ? applicationInboxURL
@@ -631,9 +635,9 @@ public actor FinderCommandQueueCoordinator {
 
     /// Moves a claim to the uncertain area. No consumer enumerates this
     /// directory, so commands with an unknown outcome can never hot-loop.
-    public func quarantine(_ claim: FinderCommandClaim) throws {
+    public func quarantine(_ claim: FinderCommandClaim) async throws {
         try ensureDirectories()
-        try withStateLock {
+        try await withStateLock {
             try quarantineLocked(claim)
         }
     }
@@ -651,9 +655,9 @@ public actor FinderCommandQueueCoordinator {
         }
     }
 
-    public func location(of id: UUID) throws -> FinderCommandLocation {
+    public func location(of id: UUID) async throws -> FinderCommandLocation {
         try ensureDirectories()
-        return try withStateLock {
+        return try await withStateLock {
             if let receipt = try loadReceipt(id: id) {
                 return .completed(receipt.outcome)
             }
@@ -722,7 +726,7 @@ public actor FinderCommandQueueCoordinator {
     public func recoverOrphanedClaims(
         for owner: FinderCommandConsumer,
         lease: FinderCommandConsumerLease
-    ) throws -> FinderCommandRecoverySummary {
+    ) async throws -> FinderCommandRecoverySummary {
         guard lease.owner == owner,
               lease.baseDirectoryPath == directoryURL.path else {
             throw FinderCommandQueueError.invalidConsumerLease
@@ -778,7 +782,7 @@ public actor FinderCommandQueueCoordinator {
                 // uncertain, even for an earlier claim phase. Keep the receipt
                 // as a deduplication barrier and isolate its claim without
                 // preventing unrelated requests from being recovered.
-                if (try? quarantine(claim)) != nil {
+                if (try? await quarantine(claim)) != nil {
                     summary.quarantined += 1
                 }
                 continue
@@ -787,7 +791,7 @@ public actor FinderCommandQueueCoordinator {
                 guard receipt.command == command,
                       receipt.owner == owner,
                       receipt.claimToken == components.token else {
-                    if (try? quarantine(claim)) != nil {
+                    if (try? await quarantine(claim)) != nil {
                         summary.quarantined += 1
                     }
                     continue
@@ -804,20 +808,20 @@ public actor FinderCommandQueueCoordinator {
             switch components.phase {
             case .claimed, .awaitingUser:
                 do {
-                    switch try releaseWithoutExecution(claim) {
+                    switch try await releaseWithoutExecution(claim) {
                     case .released, .collapsedIdenticalDuplicate:
                         summary.released += 1
                     case .quarantinedConflict:
                         summary.quarantined += 1
                     }
                 } catch {
-                    if (try? quarantine(claim)) != nil {
+                    if (try? await quarantine(claim)) != nil {
                         summary.quarantined += 1
                     }
                 }
             case .executing:
                 do {
-                    try quarantine(claim)
+                    try await quarantine(claim)
                     summary.quarantined += 1
                 } catch {
                     // Leave the owner-specific file in place rather than risk
@@ -938,7 +942,7 @@ public actor FinderCommandQueueCoordinator {
     private func transition(
         _ claim: FinderCommandClaim,
         to phase: FinderCommandClaimPhase
-    ) throws -> FinderCommandClaim {
+    ) async throws -> FinderCommandClaim {
         let valid: Bool = switch (claim.phase, phase) {
         case (.claimed, .awaitingUser), (.claimed, .executing), (.awaitingUser, .executing):
             true
@@ -949,7 +953,7 @@ public actor FinderCommandQueueCoordinator {
             throw FinderCommandQueueError.invalidPhaseTransition(from: claim.phase, to: phase)
         }
         try ensureDirectories()
-        return try withStateLock {
+        return try await withStateLock {
             try requireCurrent(claim)
             let destination = processingFileURL(
                 id: claim.command.id,
@@ -986,7 +990,7 @@ public actor FinderCommandQueueCoordinator {
         try validateRegularCommandFile(expected)
     }
 
-    private func withStateLock<Result>(_ operation: () throws -> Result) throws -> Result {
+    private func withStateLock<Result>(_ operation: () throws -> Result) async throws -> Result {
         let descriptor = open(
             stateLockURL.path,
             O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW,
@@ -1000,11 +1004,16 @@ public actor FinderCommandQueueCoordinator {
         guard isSafePrivateLockFile(descriptor), fchmod(descriptor, 0o600) == 0 else {
             throw FinderCommandQueueError.filesystemFailure("validate the queue state lock")
         }
-        while svnDockFlock(descriptor, LOCK_EX) != 0 {
-            if errno == EINTR { continue }
-            throw FinderCommandQueueError.filesystemFailure("acquire the queue state lock")
+        while svnDockFlock(descriptor, LOCK_EX | LOCK_NB) != 0 {
+            let code = errno
+            if code == EINTR { continue }
+            guard code == EWOULDBLOCK || code == EAGAIN else {
+                throw FinderCommandQueueError.filesystemFailure("acquire the queue state lock")
+            }
+            try await Task.sleep(for: .milliseconds(25))
         }
         defer { _ = svnDockFlock(descriptor, LOCK_UN) }
+        try Task.checkCancellation()
         return try operation()
     }
 
