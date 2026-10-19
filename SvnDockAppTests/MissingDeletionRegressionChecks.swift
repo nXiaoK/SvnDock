@@ -39,6 +39,9 @@ enum MissingDeletionRegressionChecks {
         store.confirmMissingDeletion()
         try check(!store.isPresentingMissingDeletionConfirmation && store.activeOperation?.kind == .deleting,
                   "confirmation synchronously blocks new operations before starting deletion")
+        try check(store.operationsByWorkingCopyID[service.primary.id]?.kind == .deleting
+                    && store.operationsByWorkingCopyID[service.secondary.id] == nil,
+                  "the busy state belongs to the captured copy even when selection changed before confirmation")
         try await waitUntil { await service.requests.count == 1 }
         let request = try unwrap(await service.requests.first)
         try check(request.workingCopyID == service.primary.id

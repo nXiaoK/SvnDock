@@ -167,13 +167,16 @@ final class SvnDockStore {
         get { operations.activeOperation(for: selectedWorkingCopyID) }
         set {
             let id = SvnDockOperationContext.workingCopyID ?? selectedWorkingCopyID
-            operations.setManualState(newValue, for: id)
-            if let operation = newValue, operation.kind.isMutation, id == selectedWorkingCopyID {
-                cancelDifferenceClassification(clearResults: true)
-                rebuildStatusPresentation(resetLimit: false, debounce: false)
-            } else if !isSelectedWorkingCopyMutating {
-                startDifferenceClassificationIfNeeded()
-            }
+            setManualOperation(newValue, for: id)
+        }
+    }
+    private func setManualOperation(_ state: SvnDockOperationState?, for id: UUID?) {
+        operations.setManualState(state, for: id)
+        if let state, state.kind.isMutation, id == selectedWorkingCopyID {
+            cancelDifferenceClassification(clearResults: true)
+            rebuildStatusPresentation(resetLimit: false, debounce: false)
+        } else if !isSelectedWorkingCopyMutating {
+            startDifferenceClassificationIfNeeded()
         }
     }
     var operationsByWorkingCopyID: [UUID: SvnDockOperationState] { operations.operationsByWorkingCopyID }
@@ -846,16 +849,16 @@ final class SvnDockStore {
     }
 
     func confirmRemoval() {
-        guard let workingCopy = pendingRemoval, !isSelectedWorkingCopyMutating else {
+        guard let workingCopy = pendingRemoval, !operations.isMutating(workingCopy.id) else {
             cancelRemoval()
             return
         }
 
         pendingRemoval = nil
-        activeOperation = SvnDockOperationState(
+        setManualOperation(SvnDockOperationState(
             kind: .loading,
             detail: "移除 \(workingCopy.name)"
-        )
+        ), for: workingCopy.id)
         isPresentingRemovalConfirmation = false
 
         Task { [weak self] in
@@ -1033,10 +1036,10 @@ final class SvnDockStore {
         pendingCommitClaim = nil
         invalidateRemoteStatus(for: workingCopy.id)
         invalidateHistory(for: workingCopy.id)
-        activeOperation = SvnDockOperationState(
+        setManualOperation(SvnDockOperationState(
             kind: .committing,
             detail: workingCopy.name
-        )
+        ), for: workingCopy.id)
         let progressID = beginTransferProgress(kind: .committing, workingCopy: workingCopy,
                                               selectedItemCount: selection.relativePaths.count)
 
@@ -1317,12 +1320,12 @@ final class SvnDockStore {
     }
 
     func confirmMissingDeletion() {
-        guard let request = pendingMissingDeletion, !isSelectedWorkingCopyMutating else {
+        guard let request = pendingMissingDeletion, !operations.isMutating(request.workingCopy.id) else {
             cancelMissingDeletionConfirmation()
             return
         }
         pendingMissingDeletion = nil
-        activeOperation = SvnDockOperationState(kind: .deleting, detail: "\(request.relativePaths.count) 个项目")
+        setManualOperation(SvnDockOperationState(kind: .deleting, detail: "\(request.relativePaths.count) 个项目"), for: request.workingCopy.id)
         isPresentingMissingDeletionConfirmation = false
         Task { [weak self] in
             await self?.executeConfirmedMissingDeletion(request)
@@ -1377,16 +1380,16 @@ final class SvnDockStore {
     /// Captures the confirmed paths before closing the alert so Finder cannot
     /// replace the selection while cancellation is being scheduled.
     func confirmUnscheduleAdd() {
-        guard let request = pendingUnscheduleAdd, !isSelectedWorkingCopyMutating else {
+        guard let request = pendingUnscheduleAdd, !operations.isMutating(request.workingCopy.id) else {
             cancelUnscheduleAddConfirmation()
             return
         }
 
         pendingUnscheduleAdd = nil
-        activeOperation = SvnDockOperationState(
+        setManualOperation(SvnDockOperationState(
             kind: .unschedulingAdd,
             detail: "\(request.relativePaths.count) 个项目"
-        )
+        ), for: request.workingCopy.id)
         isPresentingUnscheduleAddConfirmation = false
 
         Task { [weak self] in
@@ -1488,16 +1491,16 @@ final class SvnDockStore {
     /// then publishes the busy state synchronously. A waiting Finder request
     /// therefore cannot replace the selection before the revert starts.
     func confirmRevert() {
-        guard let request = pendingRevert, !isSelectedWorkingCopyMutating else {
+        guard let request = pendingRevert, !operations.isMutating(request.workingCopy.id) else {
             cancelRevertConfirmation()
             return
         }
 
         pendingRevert = nil
-        activeOperation = SvnDockOperationState(
+        setManualOperation(SvnDockOperationState(
             kind: .reverting,
             detail: "\(request.relativePaths.count) 个项目"
-        )
+        ), for: request.workingCopy.id)
         isPresentingRevertConfirmation = false
 
         Task { [weak self] in
@@ -1708,7 +1711,7 @@ final class SvnDockStore {
     ) {
         guard reviewed, let request = pendingResolve,
               reviewID == request.review.id,
-              !isSelectedWorkingCopyMutating else { return }
+              !operations.isMutating(request.workingCopy.id) else { return }
         let selectedIDs = selectedEntryIDs ?? Set(request.review.entries.map(\.id))
         let selectedEntries = request.review.entries.filter { selectedIDs.contains($0.id) }
         guard !selectedEntries.isEmpty, selectedEntries.count == selectedIDs.count,
@@ -1731,10 +1734,10 @@ final class SvnDockStore {
         pendingResolve = nil
         invalidateRemoteStatus(for: request.workingCopy.id)
         invalidateHistory(for: request.workingCopy.id)
-        activeOperation = SvnDockOperationState(
+        setManualOperation(SvnDockOperationState(
             kind: .resolving,
             detail: selectedRequest.displayName
-        )
+        ), for: selectedRequest.workingCopy.id)
         isPresentingResolveConfirmation = false
 
         Task { [weak self] in
@@ -1935,13 +1938,13 @@ final class SvnDockStore {
     }
 
     func confirmIgnoreRemoval() {
-        guard let request = pendingIgnoreRemoval, !isSelectedWorkingCopyMutating,
+        guard let request = pendingIgnoreRemoval, !operations.isMutating(request.workingCopy.id),
               selectedWorkingCopyID == request.workingCopy.id else {
             cancelIgnoreRemoval()
             return
         }
         pendingIgnoreRemoval = nil
-        activeOperation = SvnDockOperationState(kind: .unignoring, detail: request.plan.targetRelativePath)
+        setManualOperation(SvnDockOperationState(kind: .unignoring, detail: request.plan.targetRelativePath), for: request.workingCopy.id)
         isPresentingIgnoreRemovalConfirmation = false
         Task { [weak self] in
             await self?.executeIgnoreRemoval(request)
@@ -2006,7 +2009,7 @@ final class SvnDockStore {
         guard isPresentingIgnoreRecommendations, !isSelectedWorkingCopyMutating,
               plan.workingCopy.id == selectedWorkingCopyID,
               !selectedIDs.isEmpty, selectedIDs.isSubset(of: Set(plan.items.map(\.id))) else { return }
-        activeOperation = .init(kind: .ignoring, detail: "添加 \(selectedIDs.count) 项推荐忽略规则")
+        setManualOperation(.init(kind: .ignoring, detail: "添加 \(selectedIDs.count) 项推荐忽略规则"), for: plan.workingCopy.id)
         isPresentingIgnoreRecommendations = false
         Task { [weak self] in
             guard let self else { return }
@@ -2098,16 +2101,16 @@ final class SvnDockStore {
     }
 
     func confirmIgnore() {
-        guard let request = pendingIgnore, !isSelectedWorkingCopyMutating else {
+        guard let request = pendingIgnore, !operations.isMutating(request.workingCopy.id) else {
             cancelIgnoreConfirmation()
             return
         }
 
         pendingIgnore = nil
-        activeOperation = SvnDockOperationState(
+        setManualOperation(SvnDockOperationState(
             kind: .ignoring,
             detail: request.rules.first?.pattern
-        )
+        ), for: request.workingCopy.id)
         isPresentingIgnoreConfirmation = false
 
         Task { [weak self] in
@@ -3611,7 +3614,7 @@ extension SvnDockStore {
         guard let request = pendingFileRestore, request.id == requestID, isPresentingFileRestore,
               plan.workingCopy == request.workingCopy, plan.relativePath == request.entry.relativePath,
               !isSelectedWorkingCopyMutating else { return }
-        activeOperation = .init(kind: .reverting, detail: "\(plan.relativePath) → r\(plan.targetRevision)")
+        setManualOperation(.init(kind: .reverting, detail: "\(plan.relativePath) → r\(plan.targetRevision)"), for: plan.workingCopy.id)
         pendingFileRestore = nil
         isPresentingFileRestore = false
         Task { [weak self] in
