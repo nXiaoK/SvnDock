@@ -18,12 +18,22 @@ if [[ "$(uname -s)" != Darwin || "$EUID" -eq 0 ]]; then
     echo "error: run this builder on macOS as a regular user" >&2
     exit 1
 fi
-for tool in swift xcrun codesign plutil python3 ditto; do
+for tool in swift xcrun codesign plutil python3 ditto git; do
     command -v "$tool" >/dev/null || { echo "error: missing $tool" >&2; exit 1; }
 done
 
 script_directory="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 source_directory="$(cd "$script_directory/.." && pwd -P)"
+source "$script_directory/lib/common.sh"
+source_revision="$(svndock_source_revision)"
+if [[ "$source_revision" == *-dirty ]]; then
+    echo "error: portable builds require clean committed source; use an isolated checkout" >&2
+    exit 1
+fi
+build_number="$(svndock_build_number)"
+version="$(svndock_project_setting MARKETING_VERSION)"
+bundle_prefix="$(svndock_project_setting SVNDOCK_BUNDLE_ID_PREFIX)"
+app_group="$(svndock_project_setting SVNDOCK_APP_GROUP_IDENTIFIER)"
 mkdir -p "$2"
 output_directory="$(cd "$2" && pwd -P)"
 final_app="$output_directory/SvnDock.app"
@@ -69,33 +79,20 @@ xcrun swiftc -target "$target" -sdk "$sdk" -swift-version 6 \
     -strict-concurrency=complete -warnings-as-errors -O -whole-module-optimization \
     -D SVNDOCK_PORTABLE_SIGNED_BUILD -application-extension -parse-as-library \
     -module-name SvnDockFinderExtension -emit-executable \
-    "$source_directory/FinderExtension/FinderBadgeImages.swift" \
-    "$source_directory/FinderExtension/FinderCommandDispatcher.swift" \
-    "$source_directory/FinderExtension/FinderMenuSelectionResolver.swift" \
-    "$source_directory/FinderExtension/FinderSync.swift" \
-    "$source_directory/FinderExtension/SharedContainer.swift" \
-    "$source_directory/FinderExtension/SharedModels.swift" \
+    "${SVNDOCK_FINDER_SOURCES[@]}" \
     -framework AppKit -framework FinderSync \
     -Xlinker -e -Xlinker _NSExtensionMain -Xlinker -no_adhoc_codesign \
     -o "$extension/Contents/MacOS/SvnDock Finder"
 
-python3 - "$source_directory" "$app" <<'PY'
+python3 - "$source_directory" "$app" "$source_revision" "$build_number" "$version" "$bundle_prefix" "$app_group" <<'PY'
 import pathlib
 import plistlib
 import re
-import subprocess
 import sys
 
-source, app = map(pathlib.Path, sys.argv[1:])
-settings = (source / 'project.yml').read_text()
-def setting(name):
-    match = re.search(r'^\s*' + re.escape(name) + r':\s*"?([^"\s]+)"?\s*$', settings, re.M)
-    if not match:
-        raise SystemExit(f'Missing project setting: {name}')
-    return match[1]
-
-bundle_id = setting('SVNDOCK_BUNDLE_ID_PREFIX') + '.app'
-revision = subprocess.check_output(['git', '-C', str(source), 'rev-parse', 'HEAD'], text=True).strip()
+source, app = map(pathlib.Path, sys.argv[1:3])
+revision, build_number, version, bundle_prefix, app_group = sys.argv[3:]
+bundle_id = bundle_prefix + '.app'
 if not re.fullmatch(r'[0-9a-f]{40}', revision):
     raise SystemExit('Invalid source revision')
 for is_extension in (False, True):
@@ -107,9 +104,9 @@ for is_extension in (False, True):
         'CFBundleExecutable': 'SvnDock Finder' if is_extension else 'SvnDock',
         'CFBundleIdentifier': bundle_id + '.finder' if is_extension else bundle_id,
         'CFBundleName': 'SvnDock Finder' if is_extension else 'SvnDock',
-        'CFBundleShortVersionString': setting('MARKETING_VERSION'),
-        'CFBundleVersion': setting('CURRENT_PROJECT_VERSION'),
-        'SvnDockAppGroupIdentifier': setting('SVNDOCK_APP_GROUP_IDENTIFIER'),
+        'CFBundleShortVersionString': version,
+        'CFBundleVersion': build_number,
+        'SvnDockAppGroupIdentifier': app_group,
         'SvnDockDistributionMode': 'portable-ad-hoc',
         'SvnDockSourceRevision': revision,
     })
@@ -155,15 +152,18 @@ if executables != 2:
     raise SystemExit(f'Expected main App and Finder extension, found {executables} Mach-O files')
 PY
 
-codesign --force --sign - --timestamp=none --options runtime --generate-entitlement-der \
-    --entitlements "$source_directory/Packaging/LocalFinderExtension.entitlements" "$extension"
-codesign --force --sign - --timestamp=none --options runtime --generate-entitlement-der "$app"
+svndock_sign_bundle "$extension" "$source_directory/Packaging/LocalFinderExtension.entitlements"
+svndock_sign_bundle "$app"
 codesign --verify --strict --verbose=2 "$extension"
 codesign --verify --deep --strict --verbose=2 "$app"
 
 output_stage="$(mktemp -d "$output_directory/.svndock-release.XXXXXX")"
 ditto "$app" "$output_stage/SvnDock.app"
 codesign --verify --deep --strict --verbose=2 "$output_stage/SvnDock.app"
+if [[ "$(svndock_source_revision)" != "$source_revision" ]]; then
+    echo "error: source changed during the build; refusing to publish" >&2
+    exit 1
+fi
 mv -n "$output_stage/SvnDock.app" "$output_directory/"
 if [[ -e "$output_stage/SvnDock.app" ]]; then
     echo "error: output appeared during the build; it was preserved" >&2

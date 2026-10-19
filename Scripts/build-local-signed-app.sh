@@ -50,11 +50,12 @@ fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd -P)"
+source "$SCRIPT_DIR/lib/common.sh"
 OUTPUT_DIR="${OUTPUT_ARGUMENT:-$ROOT_DIR/dist}"
 mkdir -p "$OUTPUT_DIR"
 OUTPUT_DIR="$(cd "$OUTPUT_DIR" && pwd -P)"
 
-for tool in swift xcrun codesign plutil zip unzip shasum awk grep id shlock readlink ln df stat; do
+for tool in swift xcrun codesign plutil ditto unzip shasum awk grep id shlock readlink ln df stat python3 git; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         echo "error: required tool is missing: $tool" >&2
         exit 1
@@ -96,10 +97,11 @@ case "$ARCH" in
         ;;
 esac
 
-VERSION="$(awk -F '"' '/MARKETING_VERSION:/ { print $2; exit }' "$ROOT_DIR/project.yml")"
-BUILD_NUMBER="$(awk -F '"' '/CURRENT_PROJECT_VERSION:/ { print $2; exit }' "$ROOT_DIR/project.yml")"
-BUNDLE_PREFIX="$(awk '/SVNDOCK_BUNDLE_ID_PREFIX:/ { print $2; exit }' "$ROOT_DIR/project.yml")"
-APP_GROUP="$(awk '/SVNDOCK_APP_GROUP_IDENTIFIER:/ { print $2; exit }' "$ROOT_DIR/project.yml")"
+VERSION="$(svndock_project_setting MARKETING_VERSION)"
+BUILD_NUMBER="$(svndock_build_number)"
+SOURCE_REVISION="$(svndock_source_revision)"
+BUNDLE_PREFIX="$(svndock_project_setting SVNDOCK_BUNDLE_ID_PREFIX)"
+APP_GROUP="$(svndock_project_setting SVNDOCK_APP_GROUP_IDENTIFIER)"
 
 if [[ -z "$VERSION" || -z "$BUILD_NUMBER" || -z "$BUNDLE_PREFIX" || -z "$APP_GROUP" ]]; then
     echo "error: unable to read version or identifier settings from project.yml" >&2
@@ -502,12 +504,7 @@ xcrun swiftc \
     -parse-as-library \
     -module-name SvnDockFinderExtension \
     -emit-executable \
-    "$ROOT_DIR/FinderExtension/FinderBadgeImages.swift" \
-    "$ROOT_DIR/FinderExtension/FinderCommandDispatcher.swift" \
-    "$ROOT_DIR/FinderExtension/FinderMenuSelectionResolver.swift" \
-    "$ROOT_DIR/FinderExtension/FinderSync.swift" \
-    "$ROOT_DIR/FinderExtension/SharedContainer.swift" \
-    "$ROOT_DIR/FinderExtension/SharedModels.swift" \
+    "${SVNDOCK_FINDER_SOURCES[@]}" \
     -framework AppKit \
     -framework FinderSync \
     -Xlinker -e \
@@ -525,6 +522,8 @@ plutil -replace CFBundleVersion -string "$BUILD_NUMBER" "$APP_STAGE/Contents/Inf
 plutil -replace CFBundleURLTypes.0.CFBundleURLName -string "$APP_BUNDLE_ID.finder-command" "$APP_STAGE/Contents/Info.plist"
 plutil -replace SvnDockAppGroupIdentifier -string "$APP_GROUP" "$APP_STAGE/Contents/Info.plist"
 plutil -insert SvnDockLocalSharedDirectory -string "$LOCAL_SHARED_DIRECTORY" "$APP_STAGE/Contents/Info.plist"
+plutil -insert SvnDockSourceRevision -string "$SOURCE_REVISION" "$APP_STAGE/Contents/Info.plist"
+plutil -insert SvnDockDistributionMode -string "current-account-ad-hoc" "$APP_STAGE/Contents/Info.plist"
 
 cp "$ROOT_DIR/FinderExtension/Info.plist" "$APPEX_STAGE/Contents/Info.plist"
 plutil -replace CFBundleDevelopmentRegion -string "zh_CN" "$APPEX_STAGE/Contents/Info.plist"
@@ -536,6 +535,8 @@ plutil -replace CFBundleVersion -string "$BUILD_NUMBER" "$APPEX_STAGE/Contents/I
 plutil -replace NSExtension.NSExtensionPrincipalClass -string "SvnDockFinderExtension.FinderSync" "$APPEX_STAGE/Contents/Info.plist"
 plutil -replace SvnDockAppGroupIdentifier -string "$APP_GROUP" "$APPEX_STAGE/Contents/Info.plist"
 plutil -insert SvnDockLocalSharedDirectory -string "$LOCAL_SHARED_DIRECTORY" "$APPEX_STAGE/Contents/Info.plist"
+plutil -insert SvnDockSourceRevision -string "$SOURCE_REVISION" "$APPEX_STAGE/Contents/Info.plist"
+plutil -insert SvnDockDistributionMode -string "current-account-ad-hoc" "$APPEX_STAGE/Contents/Info.plist"
 
 plutil -lint "$APP_STAGE/Contents/Info.plist" "$APPEX_STAGE/Contents/Info.plist"
 if grep -R -F '$(' "$APP_STAGE/Contents/Info.plist" "$APPEX_STAGE/Contents/Info.plist" >/dev/null; then
@@ -544,21 +545,8 @@ if grep -R -F '$(' "$APP_STAGE/Contents/Info.plist" "$APPEX_STAGE/Contents/Info.
 fi
 
 echo "Applying local ad-hoc signatures..."
-codesign \
-    --force \
-    --sign - \
-    --timestamp=none \
-    --options runtime \
-    --generate-entitlement-der \
-    --entitlements "$ROOT_DIR/Packaging/LocalFinderExtension.entitlements" \
-    "$APPEX_STAGE"
-codesign \
-    --force \
-    --sign - \
-    --timestamp=none \
-    --options runtime \
-    --generate-entitlement-der \
-    "$APP_STAGE"
+svndock_sign_bundle "$APPEX_STAGE" "$ROOT_DIR/Packaging/LocalFinderExtension.entitlements"
+svndock_sign_bundle "$APP_STAGE"
 
 codesign --verify --strict --verbose=2 "$APPEX_STAGE"
 codesign --verify --deep --strict --verbose=2 "$APP_STAGE"
@@ -571,10 +559,7 @@ printf '%s\n' "$ARCH" > "$OUTPUT_STAGE/publish-architecture"
 /usr/bin/ditto "$APP_STAGE" "$STAGED_OUTPUT_APP"
 codesign --verify --deep --strict --verbose=2 "$STAGED_OUTPUT_APP"
 
-(
-    cd "$OUTPUT_STAGE"
-    COPYFILE_DISABLE=1 zip -X -q -r "$STAGED_OUTPUT_ZIP" "SvnDock.app"
-)
+ditto -c -k --sequesterRsrc --keepParent "$STAGED_OUTPUT_APP" "$STAGED_OUTPUT_ZIP"
 unzip -tq "$STAGED_OUTPUT_ZIP"
 ZIP_VERIFY_ROOT="$BUILD_ROOT/zip-verify"
 mkdir -p "$ZIP_VERIFY_ROOT"

@@ -15,6 +15,7 @@ EOF
 
 script_directory="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 source_directory="$(cd "$script_directory/.." && pwd -P)"
+source "$script_directory/lib/common.sh"
 architecture="$(uname -m)"
 output_root="$source_directory/dist"
 keep=""
@@ -74,14 +75,8 @@ if [[ "$prune_only" == false ]]; then
         exit 1
     fi
     revision="$(git -C "$source_directory" rev-parse HEAD)"
-    version="$(python3 - "$source_directory/project.yml" <<'PY'
-import pathlib, re, sys
-match = re.search(r'^\s*MARKETING_VERSION:\s*"?([0-9]+\.[0-9]+\.[0-9]+)"?\s*$', pathlib.Path(sys.argv[1]).read_text(), re.M)
-if not match:
-    raise SystemExit('Missing semantic MARKETING_VERSION')
-print(match[1])
-PY
-)"
+    version="$(svndock_project_setting MARKETING_VERSION)"
+    [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "error: invalid marketing version" >&2; exit 1; }
     package_name="SvnDock-$version-${revision:0:12}-$asset_architecture"
     destination="$output_root/$package_name"
     if [[ -e "$destination" || -L "$destination" ]]; then
