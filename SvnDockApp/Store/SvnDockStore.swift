@@ -16,18 +16,8 @@ final class SvnDockStore {
         "com.svndock.command-handoff"
     )
 
-    var workingCopies: [SvnDockWorkingCopy] = []
-    var selectedWorkingCopyID: UUID? {
-        didSet {
-            if oldValue != selectedWorkingCopyID {
-                cancelDifferenceClassification(clearResults: true)
-                clearDiff()
-                clearHistory()
-                finderSelectedTarget = nil
-                invalidateIgnoredEntries()
-            }
-        }
-    }
+    var workingCopies: [SvnDockWorkingCopy] { get { workspaceStore.workingCopies } set { workspaceStore.workingCopies = newValue } }
+    var selectedWorkingCopyID: UUID? { get { workspaceStore.selectedWorkingCopyID } set { workspaceStore.selectedWorkingCopyID = newValue } }
     var selectedEntryIDs: Set<SvnDockStatusEntry.ID> = [] {
         didSet {
             selection.reconcile(selectedEntryIDs, resolving: statusEntry(withID:))
@@ -76,8 +66,8 @@ final class SvnDockStore {
     }
     private(set) var hasLoadedStatus = false
     private(set) var statusRecoveryMessage: String?
-    private(set) var backgroundRefreshWarning: String?
-    @ObservationIgnored private var isRefreshingStatusInBackground = false
+    var backgroundRefreshWarning: String?
+    @ObservationIgnored var isRefreshingStatusInBackground = false
     private(set) var filteredEntryCount = 0
     private(set) var isFilteringStatusEntries = false
     private(set) var ignoredEntries: [SvnDockStatusEntry] = []
@@ -88,13 +78,13 @@ final class SvnDockStore {
     private(set) var commitInitialSelectedEntryIDs: Set<SvnDockStatusEntry.ID>?
     private(set) var commitInitiallyExcludedEntryIDs: Set<SvnDockStatusEntry.ID> = []
     private(set) var commitHistoryWarning: String?
-    private(set) var finderBadgeRefreshError: String?
+    var finderBadgeRefreshError: String? { get { workspaceStore.finderBadgeRefreshError } set { workspaceStore.finderBadgeRefreshError = newValue } }
     var finderIntegrationError: String? { get { finderRouter.finderIntegrationError } set { finderRouter.finderIntegrationError = newValue } }
-    private(set) var metadataWarningsByWorkingCopyID: [UUID: String] {
+    var metadataWarningsByWorkingCopyID: [UUID: String] {
         get { workspaceMetadata.warningsByWorkingCopyID }
         set { workspaceMetadata.warningsByWorkingCopyID = newValue }
     }
-    private(set) var finderBadgesLastRefreshedAt: Date?
+    var finderBadgesLastRefreshedAt: Date? { get { workspaceStore.finderBadgesLastRefreshedAt } set { workspaceStore.finderBadgesLastRefreshedAt = newValue } }
     private var expandedDirectoryIDs: Set<SvnDockStatusEntry.ID> = [] {
         didSet { rebuildStatusTree() }
     }
@@ -154,7 +144,7 @@ final class SvnDockStore {
     var diffEncoding: SVNTextEncoding? { inspector.diffEncoding }
     var diffEncodingOverride: SVNTextEncoding? { inspector.diffEncodingOverride }
     func setDiffEncoding(_ encoding: SVNTextEncoding?) throws { try inspector.setDiffEncoding(encoding) }
-    private(set) var historyTarget: SvnDockHistoryTarget? {
+    var historyTarget: SvnDockHistoryTarget? {
         get { inspector.historyTarget }
         set { inspector.historyTarget = newValue }
     }
@@ -163,14 +153,14 @@ final class SvnDockStore {
         set { inspector.historyErrorMessage = newValue }
     }
 
-    private(set) var activeOperation: SvnDockOperationState? {
+    var activeOperation: SvnDockOperationState? {
         get { operations.activeOperation(for: selectedWorkingCopyID) }
         set {
             let id = SvnDockOperationContext.workingCopyID ?? selectedWorkingCopyID
             setManualOperation(newValue, for: id)
         }
     }
-    private func setManualOperation(_ state: SvnDockOperationState?, for id: UUID?) {
+    func setManualOperation(_ state: SvnDockOperationState?, for id: UUID?) {
         operations.setManualState(state, for: id)
         if let state, state.kind.isMutation, id == selectedWorkingCopyID {
             cancelDifferenceClassification(clearResults: true)
@@ -187,8 +177,8 @@ final class SvnDockStore {
     func dismissFinderCommandDiagnostic(id: String) async throws { try await finderRouter.dismissFinderCommandDiagnostic(id: id) }
     func pruneFinderCommandReceipts(olderThan cutoff: Date) async throws -> Int { try await finderRouter.pruneFinderCommandReceipts(olderThan: cutoff) }
     private(set) var operationRecords: [SvnDockOperationRecord] = []
-    private var remoteStatusByWorkingCopyID: [UUID: SvnDockRemoteStatusState] = [:]
-    private var remoteStatusGeneration: [UUID: UUID] = [:]
+    var remoteStatusByWorkingCopyID: [UUID : SvnDockRemoteStatusState] { get { workspaceStore.remoteStatusByWorkingCopyID } set { workspaceStore.remoteStatusByWorkingCopyID = newValue } }
+    var remoteStatusGeneration: [UUID : UUID] { get { workspaceStore.remoteStatusGeneration } set { workspaceStore.remoteStatusGeneration = newValue } }
     var presentedError: SvnDockUserFacingError? { didSet { interactionGate.signal() } }
     var isPresentingCommit = false {
         didSet {
@@ -197,20 +187,20 @@ final class SvnDockStore {
             else { startDifferenceClassificationIfNeeded() }
         }
     }
-    var isPresentingCheckout = false { didSet { interactionGate.signal() } }
-    private(set) var checkoutPresentationID = UUID()
-    private(set) var checkoutError: String?
-    private(set) var isCancellingCheckout = false
-    private var checkoutTask: Task<Void, Never>?
-    var isPresentingFileImporter = false { didSet { interactionGate.signal() } }
-    private(set) var fileImportRequest: SvnDockFileImportRequest? { didSet { interactionGate.signal() } }
-    private var isCompletingFileImport = false
+    var isPresentingCheckout: Bool { get { workspaceStore.isPresentingCheckout } set { workspaceStore.isPresentingCheckout = newValue } }
+    var checkoutPresentationID: UUID { get { workspaceStore.checkoutPresentationID } set { workspaceStore.checkoutPresentationID = newValue } }
+    var checkoutError: String? { get { workspaceStore.checkoutError } set { workspaceStore.checkoutError = newValue } }
+    var isCancellingCheckout: Bool { get { workspaceStore.isCancellingCheckout } set { workspaceStore.isCancellingCheckout = newValue } }
+    var checkoutTask: Task<Void, Never>? { get { workspaceStore.checkoutTask } set { workspaceStore.checkoutTask = newValue } }
+    var isPresentingFileImporter: Bool { get { workspaceStore.isPresentingFileImporter } set { workspaceStore.isPresentingFileImporter = newValue } }
+    var fileImportRequest: SvnDockFileImportRequest? { get { workspaceStore.fileImportRequest } set { workspaceStore.fileImportRequest = newValue } }
+    var isCompletingFileImport: Bool { get { workspaceStore.isCompletingFileImport } set { workspaceStore.isCompletingFileImport = newValue } }
     var isPresentingUnscheduleAddConfirmation = false { didSet { interactionGate.signal() } }
     var isPresentingMissingDeletionConfirmation = false { didSet { interactionGate.signal() } }
     var isPresentingFileRestore = false { didSet { interactionGate.signal() } }
     private(set) var pendingFileRestore: SvnDockFileRestoreRequest?
     var isPresentingRevertConfirmation = false { didSet { interactionGate.signal() } }
-    var isPresentingRemovalConfirmation = false { didSet { interactionGate.signal() } }
+    var isPresentingRemovalConfirmation: Bool { get { workspaceStore.isPresentingRemovalConfirmation } set { workspaceStore.isPresentingRemovalConfirmation = newValue } }
     var isPresentingResolveConfirmation = false { didSet { interactionGate.signal() } }
     var isPresentingIgnoreRecommendations = false { didSet { interactionGate.signal() } }
     private(set) var ignoreRecommendationWorkingCopy: SvnDockWorkingCopy?
@@ -229,9 +219,9 @@ final class SvnDockStore {
     let finderSharedDirectoryURL: URL?
     var finderQueueCoordinator: FinderCommandQueueCoordinator? { get { finderRouter.finderQueueCoordinator } set { finderRouter.finderQueueCoordinator = newValue } }
     var finderBadgeRequestStore: FinderBadgeRefreshRequestStore? { get { finderRouter.finderBadgeRequestStore } set { finderRouter.finderBadgeRequestStore = newValue } }
-    @ObservationIgnored private var finderBadgeRefreshTask: Task<Void, Never>?
-    private var isRefreshingFinderBadges = false
-    private var nextFinderBadgeRefreshByID: [UUID: Date] = [:]
+    var finderBadgeRefreshTask: Task<Void, Never>? { get { workspaceStore.finderBadgeRefreshTask } set { workspaceStore.finderBadgeRefreshTask = newValue } }
+    var isRefreshingFinderBadges: Bool { get { workspaceStore.isRefreshingFinderBadges } set { workspaceStore.isRefreshingFinderBadges = newValue } }
+    var nextFinderBadgeRefreshByID: [UUID : Date] { get { workspaceStore.nextFinderBadgeRefreshByID } set { workspaceStore.nextFinderBadgeRefreshByID = newValue } }
     var finderConsumerLease: FinderCommandConsumerLease? { get { finderRouter.finderConsumerLease } set { finderRouter.finderConsumerLease = newValue } }
     @ObservationIgnored private nonisolated(unsafe) var finderHandoffObserver: NSObjectProtocol?
     var didRecoverFinderClaims: Bool { get { finderRouter.didRecoverFinderClaims } set { finderRouter.didRecoverFinderClaims = newValue } }
@@ -239,13 +229,13 @@ final class SvnDockStore {
     var processingFinderCommandIDs: Set<UUID> { get { finderRouter.processingFinderCommandIDs } set { finderRouter.processingFinderCommandIDs = newValue } }
     var finalizingFinderCommandIDs: Set<UUID> { get { finderRouter.finalizingFinderCommandIDs } set { finderRouter.finalizingFinderCommandIDs = newValue } }
     var rejectedFinderCommandIDs: Set<UUID> { get { finderRouter.rejectedFinderCommandIDs } set { finderRouter.rejectedFinderCommandIDs = newValue } }
-    var suppressedSelectionReloadID: UUID?
-    private var startupTask: Task<Void, Never>?
-    private var hasStarted = false
+    var suppressedSelectionReloadID: UUID? { get { workspaceStore.suppressedSelectionReloadID } set { workspaceStore.suppressedSelectionReloadID = newValue } }
+    var startupTask: Task<Void, Never>? { get { workspaceStore.startupTask } set { workspaceStore.startupTask = newValue } }
+    var hasStarted: Bool { get { workspaceStore.hasStarted } set { workspaceStore.hasStarted = newValue } }
     private var pendingUnscheduleAdd: PendingUnscheduleAdd?
     private var pendingMissingDeletion: PendingMissingDeletion?
     private var pendingRevert: PendingRevert?
-    private var pendingRemoval: SvnDockWorkingCopy?
+    var pendingRemoval: SvnDockWorkingCopy? { get { workspaceStore.pendingRemoval } set { workspaceStore.pendingRemoval = newValue } }
     private var pendingResolve: PendingResolve?
     private var pendingIgnore: PendingIgnore?
     private var pendingIgnoreRemoval: PendingIgnoreRemoval?
@@ -260,7 +250,7 @@ final class SvnDockStore {
     private var differenceClassificationGeneration = UUID()
     private var filteredStatusEntries: [SvnDockStatusEntry] = []
     private var visibleEntryLimit = SvnDockStore.initialVisibleEntryLimit
-    private var statusLoadGeneration = UUID()
+    var statusLoadGeneration = UUID()
     private var activeStatusLoadTask: Task<SvnDockStatusSnapshot, Error>?
     private var statusPresentationGeneration = UUID()
     private var statusPresentationTask: Task<Void, Never>?
@@ -275,6 +265,8 @@ final class SvnDockStore {
     var activeFinderCommandID: UUID? { get { finderRouter.activeFinderCommandID } set { finderRouter.activeFinderCommandID = newValue } }
 
     @ObservationIgnored private lazy var finderRouter = FinderCommandRouter(workspace: self)
+
+    @ObservationIgnored private lazy var workspaceStore = WorkspaceStore(workspace: self)
 
     init(
         service: any SvnDockServicing,
@@ -308,60 +300,20 @@ final class SvnDockStore {
 
     deinit {
         differenceClassificationTask?.cancel()
-        finderBadgeRefreshTask?.cancel()
         if let finderHandoffObserver {
             DistributedNotificationCenter.default().removeObserver(finderHandoffObserver)
         }
     }
 
-    var selectedWorkingCopy: SvnDockWorkingCopy? {
-        workingCopies.first { $0.id == selectedWorkingCopyID }
-    }
+    var selectedWorkingCopy: SvnDockWorkingCopy? { workspaceStore.selectedWorkingCopy }
 
-    var selectedRemoteStatus: SvnDockRemoteStatusState {
-        guard let id = selectedWorkingCopyID else { return SvnDockRemoteStatusState() }
-        return remoteStatusByWorkingCopyID[id] ?? SvnDockRemoteStatusState()
-    }
+    var selectedRemoteStatus: SvnDockRemoteStatusState { workspaceStore.selectedRemoteStatus }
 
-    func checkSelectedRemoteStatus() async {
-        guard !isInteractionBlocked, !selectedRemoteStatus.isChecking, let copy = selectedWorkingCopy else { return }
-        let generation = UUID()
-        remoteStatusGeneration[copy.id] = generation
-        var state = remoteStatusByWorkingCopyID[copy.id] ?? SvnDockRemoteStatusState()
-        state.isChecking = true
-        state.lastError = nil
-        remoteStatusByWorkingCopyID[copy.id] = state
-        let completed = await perform(kind: .checkingRemote, detail: copy.name, workingCopyIDs: [copy.id]) { [self] in
-            do {
-                let snapshot = try await service.checkRemoteStatus(for: copy)
-                try Task.checkCancellation()
-                guard remoteStatusGeneration[copy.id] == generation,
-                      workingCopies.contains(where: { $0.id == copy.id && $0.rootURL == copy.rootURL }) else { return }
-                state.snapshot = snapshot
-                state.isStale = false
-            } catch {
-                state.isStale = state.snapshot != nil
-                state.lastError = error is CancellationError ? "检查已取消。" : error.localizedDescription
-            }
-            state.isChecking = false
-            if remoteStatusGeneration[copy.id] == generation { remoteStatusByWorkingCopyID[copy.id] = state }
-        }
-        if !completed, remoteStatusGeneration[copy.id] == generation {
-            state.isChecking = false
-            state.isStale = state.snapshot != nil
-            state.lastError = "检查已取消。"
-            remoteStatusByWorkingCopyID[copy.id] = state
-        }
-        await processPendingFinderCommands()
-    }
+    func checkSelectedRemoteStatus() async { await workspaceStore.checkSelectedRemoteStatus() }
 
-    private func invalidateRemoteStatus(for id: UUID) {
-        guard var state = remoteStatusByWorkingCopyID[id] else { return }
-        state.isStale = state.snapshot != nil
-        remoteStatusByWorkingCopyID[id] = state
-    }
+    func invalidateRemoteStatus(for id: UUID) { workspaceStore.invalidateRemoteStatus(for: id) }
 
-    private func recordOperation(_ record: SvnDockOperationRecord) {
+    func recordOperation(_ record: SvnDockOperationRecord) {
         operationRecords = SvnDockOperationRecord.prepending(record, to: operationRecords)
     }
 
@@ -423,9 +375,7 @@ final class SvnDockStore {
 
     var finderQueueRecoveryNeedsRetry: Bool { finderRouter.finderQueueRecoveryNeedsRetry }
 
-    var pendingRemovalName: String {
-        pendingRemoval?.name ?? "所选目录"
-    }
+    var pendingRemovalName: String { workspaceStore.pendingRemovalName }
 
     var pendingConflictReview: SvnDockConflictReview? { pendingResolve?.review }
 
@@ -466,48 +416,13 @@ final class SvnDockStore {
             || presentedError != nil
     }
 
-    func selectedWorkingCopyDidChange(to expectedID: UUID?) async {
-        guard expectedID == selectedWorkingCopyID else {
-            if suppressedSelectionReloadID == expectedID {
-                suppressedSelectionReloadID = nil
-            }
-            return
-        }
-        if let suppressedID = suppressedSelectionReloadID {
-            suppressedSelectionReloadID = nil
-            if suppressedID == expectedID {
-                return
-            }
-        }
-        if historyTarget?.workingCopy.id != selectedWorkingCopyID {
-            clearHistory()
-        }
-        clearStatusEntries()
-        selectedEntryIDs = []
-        diffText = ""
-        await reloadSelectedWorkingCopy()
-    }
+    func selectedWorkingCopyDidChange(to expectedID: UUID?) async { await workspaceStore.selectedWorkingCopyDidChange(to: expectedID) }
 
     /// Menu actions also work when the main window and its selection observer
     /// are absent. Suppress that observer if a window opens during this scan.
-    func selectWorkingCopyFromMenu(_ id: UUID) async {
-        guard !isSidebarNavigationBlocked,
-              workingCopies.contains(where: { $0.id == id }),
-              selectedWorkingCopyID != id else { return }
+    func selectWorkingCopyFromMenu(_ id: UUID) async { await workspaceStore.selectWorkingCopyFromMenu(id) }
 
-        suppressedSelectionReloadID = id
-        selectedWorkingCopyID = id
-        clearHistory()
-        clearStatusEntries()
-        selectedEntryIDs = []
-        await reloadSelectedWorkingCopy()
-    }
-
-    func requestDirectoryImport() {
-        guard !isBusy, !hasBlockingPresentation else { return }
-        fileImportRequest = .init(purpose: .workingCopies)
-        isPresentingFileImporter = true
-    }
+    func requestDirectoryImport() { workspaceStore.requestDirectoryImport() }
 
     func retryFinderQueueRecovery() async { await finderRouter.retryFinderQueueRecovery() }
 
@@ -521,316 +436,37 @@ final class SvnDockStore {
     /// Loading belongs to the shared store rather than any one window. An
     /// unstructured task survives SwiftUI cancelling a disappearing view's
     /// task, and reopening a window preserves the current selection and draft.
-    func startIfNeeded() async {
-        if let startupTask {
-            await startupTask.value
-            return
-        }
-        guard !hasStarted else { return }
-
-        let task = Task { [self] in
-            defer { startupTask = nil }
-            guard await load() else { return }
-            hasStarted = true
-            workspaceMetadata.start(workingCopies, service: service,
-                apply: { [weak self] in self?.applyWorkingCopyMetadata($0) ?? false },
-                isRegistered: { [weak self] in self?.containsWorkingCopy($0) ?? false })
-            startFinderBadgeRefreshIfNeeded()
-            await processPendingFinderCommands()
-        }
-        startupTask = task
-        await task.value
-    }
+    func startIfNeeded() async { await workspaceStore.startIfNeeded() }
 
     @discardableResult
-    func load() async -> Bool {
-        guard await waitForFinderRoutingToFinish() else { return false }
-        _ = await prepareFinderQueueIfNeeded()
-        if presentedError?.id == finderQueueRecoveryErrorID {
-            // The persistent integration warning keeps this failure visible
-            // while ordinary working-copy loading remains available.
-            presentedError = nil
-        }
-        return await perform(kind: .loading) { [self] in
-            let loadedCopies = try await service.loadRegisteredWorkingCopies()
-            workingCopies = loadedCopies.sorted(by: Self.copySort)
-            metadataWarningsByWorkingCopyID = Dictionary(loadedCopies.compactMap { copy in
-                copy.metadataWarning.map { (copy.id, $0) }
-            }, uniquingKeysWith: { _, latest in latest })
+    func load() async -> Bool { await workspaceStore.load() }
 
-            if !workingCopies.contains(where: { $0.id == selectedWorkingCopyID }) {
-                let nextID = workingCopies.first?.id
-                if selectedWorkingCopyID != nextID {
-                    suppressedSelectionReloadID = nextID
-                    selectedWorkingCopyID = nextID
-                }
-            }
+    var finderBadgeStatusMessage: String { workspaceStore.finderBadgeStatusMessage }
 
-            guard let workingCopy = selectedWorkingCopy else {
-                clearStatusEntries()
-                return
-            }
-
-            let loadedEntries = try await loadStatusSnapshot(for: workingCopy)
-            guard selectedWorkingCopyID == workingCopy.id else { return }
-            apply(loadedEntries, to: workingCopy.id)
-        }
-    }
-
-    var finderBadgeStatusMessage: String {
-        if let error = finderIntegrationError { return "Finder 集成不可用：\(error)" }
-        if let error = finderBadgeRefreshError { return "Finder 状态更新失败：\(error)" }
-        if let refreshed = finderBadgesLastRefreshedAt {
-            return "最近刷新 Finder 状态：\(refreshed.formatted(date: .omitted, time: .standard))"
-        }
-        return "等待 Finder 打开已登记的工作副本。"
-    }
-
-    func startFinderBadgeRefreshIfNeeded() {
-        guard finderBadgeRequestStore != nil, finderBadgeRefreshTask == nil else { return }
-        finderBadgeRefreshTask = Task { [weak self] in
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(3)) } catch { return }
-                guard let self else { return }
-                await self.refreshFinderBadgesIfNeeded()
-            }
-        }
-    }
+    func startFinderBadgeRefreshIfNeeded() { workspaceStore.startFinderBadgeRefreshIfNeeded() }
 
     /// Finder only supplies bounded directory hints. The trusted service
     /// validates each target and reads SVN while retaining the WC lease.
     /// Background reads never change the user's selection or open error sheets.
-    func refreshFinderBadgesIfNeeded(now: Date = .now) async {
-        guard let requestStore = finderBadgeRequestStore, finderConsumerLease != nil, !isInteractionBlocked,
-              !isRefreshingFinderBadges else { return }
-        isRefreshingFinderBadges = true
-        defer { isRefreshingFinderBadges = false }
-        do {
-            let roots = workingCopies.map {
-                RegisteredRoot(id: $0.id, path: $0.rootURL.standardizedFileURL.path, displayName: $0.name)
-            }
-            let requests = try await requestStore.activeDirectories(registeredRoots: roots, now: now)
-            let grouped = Dictionary(grouping: requests, by: \.workingCopyID)
-            nextFinderBadgeRefreshByID = nextFinderBadgeRefreshByID.filter { grouped[$0.key] != nil }
-            for copy in workingCopies where grouped[copy.id] != nil {
-                guard !Task.isCancelled, !isInteractionBlocked else { return }
-                guard now >= nextFinderBadgeRefreshByID[copy.id, default: .distantPast] else { continue }
-                let directories = Array(Set(grouped[copy.id, default: []].map(\.directoryPath))).sorted()
-                let preferredPaths = Array(Set(grouped[copy.id, default: []].flatMap(\.itemPaths))).sorted()
-                do {
-                    try await service.refreshFinderBadges(for: copy, directoryPaths: Array(directories.prefix(32)),
-                                                         preferredPaths: Array(preferredPaths.prefix(2_048)))
-                    guard workingCopies.contains(where: { $0.id == copy.id && $0.rootURL == copy.rootURL }) else { continue }
-                    finderBadgesLastRefreshedAt = .now
-                    finderBadgeRefreshError = nil
-                    nextFinderBadgeRefreshByID[copy.id] = Date().addingTimeInterval(10)
-                } catch is CancellationError {
-                    return
-                } catch {
-                    guard workingCopies.contains(where: { $0.id == copy.id }) else { continue }
-                    finderBadgeRefreshError = "\(copy.name)：\(error.localizedDescription)"
-                    nextFinderBadgeRefreshByID[copy.id] = Date().addingTimeInterval(30)
-                }
-            }
-        } catch {
-            if !(error is CancellationError) { finderBadgeRefreshError = error.localizedDescription }
-        }
-    }
+    func refreshFinderBadgesIfNeeded(now: Date = .now) async { await workspaceStore.refreshFinderBadgesIfNeeded(now: now) }
 
-    func reloadSelectedWorkingCopy(
-        allowDuringFinderRouting: Bool = false
-    ) async {
-        if !allowDuringFinderRouting,
-           !(await waitForFinderRoutingToFinish()) {
-            return
-        }
+    func reloadSelectedWorkingCopy( allowDuringFinderRouting: Bool = false ) async { await workspaceStore.reloadSelectedWorkingCopy(allowDuringFinderRouting: allowDuringFinderRouting) }
 
-        guard let workingCopy = selectedWorkingCopy else {
-            clearStatusEntries()
-            selectedEntryIDs = []
-            diffText = ""
-            clearHistory()
-            return
-        }
+    func refreshSelectedWorkingCopyInBackground() async { await workspaceStore.refreshSelectedWorkingCopyInBackground() }
 
-        let expectedID = workingCopy.id
-        await perform(
-            kind: .refreshing,
-            detail: workingCopy.name,
-            allowDuringFinderRouting: allowDuringFinderRouting
-        ) { [self] in
-            guard selectedWorkingCopyID == expectedID else { return }
-            selectedEntryIDs = []
-            diffText = ""
-            let loadedEntries = try await loadStatusSnapshot(for: workingCopy)
-            guard selectedWorkingCopyID == expectedID else { return }
-            apply(loadedEntries, to: expectedID)
-            invalidateRemoteStatus(for: expectedID)
-            invalidateHistory(for: expectedID)
-            await refreshMetadata(for: workingCopy)
-        }
-    }
+    func registerImportedWorkingCopies(at urls: [URL]) async { await workspaceStore.registerImportedWorkingCopies(at: urls) }
 
-    func refreshSelectedWorkingCopyInBackground() async {
-        guard !isInteractionBlocked, !isRefreshingStatusInBackground,
-              let copy = selectedWorkingCopy else { return }
-        isRefreshingStatusInBackground = true
-        defer { isRefreshingStatusInBackground = false }
-        let generation = statusLoadGeneration
-        let previousSelected = selectedEntries
-        do {
-            let snapshot = try await service.status(for: copy)
-            try Task.checkCancellation()
-            guard selectedWorkingCopyID == copy.id, statusLoadGeneration == generation,
-                  !isInteractionBlocked else { return }
-            apply(snapshot, to: copy.id)
-            backgroundRefreshWarning = nil
-            if inspectorTab == .diff, selectedEntryIDs.count == 1,
-               previousSelected.first != primarySelectedEntry {
-                _ = await inspector.loadDiffForSelection(allowDuringFinderRouting: true, preservingContent: true)
-            }
-        } catch {
-            guard selectedWorkingCopyID == copy.id, statusLoadGeneration == generation else { return }
-            backgroundRefreshWarning = "后台刷新未完成，当前仍显示先前状态：\(error.localizedDescription)"
-        }
-    }
+    func registerDroppedWorkingCopies(at urls: [URL]) async { await workspaceStore.registerDroppedWorkingCopies(at: urls) }
 
-    private func registerImportedWorkingCopies(at urls: [URL]) async {
-        guard !urls.isEmpty else { return }
-        // The captured importer request owns the interaction gate until the
-        // registration and refresh finish, so no Finder request can interleave.
-        await perform(kind: .loading, detail: "登记工作副本", allowDuringFinderRouting: true) { [self] in
-            var newlyRegistered: [SvnDockWorkingCopy] = []
-            var registrationErrors: [String] = []
+    func requestRemoval(of workingCopy: SvnDockWorkingCopy? = nil) { workspaceStore.requestRemoval(of: workingCopy) }
 
-            for url in urls {
-                let hasScopedAccess = url.startAccessingSecurityScopedResource()
-                defer {
-                    if hasScopedAccess {
-                        url.stopAccessingSecurityScopedResource()
-                    }
-                }
+    func cancelRemoval() { workspaceStore.cancelRemoval() }
 
-                do {
-                    let copy = try await service.registerWorkingCopy(at: url)
-                    newlyRegistered.append(copy)
-                } catch {
-                    registrationErrors.append("\(url.lastPathComponent)：\(error.localizedDescription)")
-                }
-            }
+    func confirmRemoval() { workspaceStore.confirmRemoval() }
 
-            for copy in newlyRegistered {
-                if let index = workingCopies.firstIndex(where: { $0.id == copy.id || $0.rootURL == copy.rootURL }) {
-                    workingCopies[index] = copy
-                } else {
-                    workingCopies.append(copy)
-                }
-            }
-            workingCopies.sort(by: Self.copySort)
+    func executeConfirmedRemoval(_ workingCopy: SvnDockWorkingCopy) async { await workspaceStore.executeConfirmedRemoval(workingCopy) }
 
-            if let first = newlyRegistered.first {
-                if selectedWorkingCopyID != first.id {
-                    suppressedSelectionReloadID = first.id
-                    selectedWorkingCopyID = first.id
-                }
-            }
-
-            if !registrationErrors.isEmpty {
-                presentedError = SvnDockUserFacingError(
-                    title: "部分目录无法添加",
-                    message: registrationErrors.joined(separator: "\n")
-                )
-            }
-        }
-
-        await reloadSelectedWorkingCopy(allowDuringFinderRouting: true)
-    }
-
-    func registerDroppedWorkingCopies(at urls: [URL]) async {
-        guard !isInteractionBlocked, !urls.isEmpty else { return }
-        let directories = urls.filter { url in
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            return url.isFileURL && (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-        }
-        guard directories.count == urls.count else {
-            present(SvnDockServiceError.unavailable("请拖入本地 SVN 工作副本文件夹。"), title: "无法登记工作副本")
-            return
-        }
-        await registerImportedWorkingCopies(at: directories)
-    }
-
-    func requestRemoval(of workingCopy: SvnDockWorkingCopy? = nil) {
-        guard !isInteractionBlocked,
-              let requestedCopy = workingCopy ?? selectedWorkingCopy else { return }
-        pendingRemoval = requestedCopy
-        isPresentingRemovalConfirmation = true
-    }
-
-    func cancelRemoval() {
-        pendingRemoval = nil
-        isPresentingRemovalConfirmation = false
-    }
-
-    func confirmRemoval() {
-        guard let workingCopy = pendingRemoval, !operations.isMutating(workingCopy.id) else {
-            cancelRemoval()
-            return
-        }
-
-        pendingRemoval = nil
-        setManualOperation(SvnDockOperationState(
-            kind: .loading,
-            detail: "移除 \(workingCopy.name)"
-        ), for: workingCopy.id)
-        isPresentingRemovalConfirmation = false
-
-        Task { [weak self] in
-            await self?.executeConfirmedRemoval(workingCopy)
-        }
-    }
-
-    private func executeConfirmedRemoval(_ workingCopy: SvnDockWorkingCopy) async {
-        await operations.runCancellable(for: [workingCopy.id]) { [self] in
-            await SvnDockOperationContext.$workingCopyID.withValue(workingCopy.id) {
-                await executeConfirmedRemovalBody(workingCopy)
-            }
-        }
-    }
-
-    private func executeConfirmedRemovalBody(_ workingCopy: SvnDockWorkingCopy) async {
-        var succeeded = false
-        do {
-            try await service.unregisterWorkingCopy(id: workingCopy.id)
-            commitDraftStore.remove(for: workingCopy, includingMessageHistory: true)
-            metadataWarningsByWorkingCopyID[workingCopy.id] = nil
-            workingCopies.removeAll { $0.id == workingCopy.id }
-            if historyTarget?.workingCopy.id == workingCopy.id {
-                clearHistory()
-            }
-            if selectedWorkingCopyID == workingCopy.id {
-                let nextID = workingCopies.first?.id
-                if let nextID {
-                    suppressedSelectionReloadID = nextID
-                }
-                selectedWorkingCopyID = nextID
-                clearStatusEntries()
-                selectedEntryIDs = []
-                diffText = ""
-            }
-            succeeded = true
-        } catch is CancellationError {
-            // A cancelled removal leaves the registry unchanged.
-        } catch {
-            present(error, title: operationFailureTitle(for: .loading))
-        }
-
-        activeOperation = nil
-        if succeeded, selectedWorkingCopyID != nil {
-            await reloadSelectedWorkingCopy()
-        }
-        await processPendingFinderCommands()
-    }
+    func executeConfirmedRemovalBody(_ workingCopy: SvnDockWorkingCopy) async { await workspaceStore.executeConfirmedRemovalBody(workingCopy) }
 
     func updateSelectedWorkingCopy(
         allowDuringFinderRouting: Bool = false
@@ -1498,7 +1134,7 @@ final class SvnDockStore {
         await processPendingFinderCommands()
     }
 
-    private func refreshAfterMutation(in workingCopy: SvnDockWorkingCopy, operationTitle: String,
+    func refreshAfterMutation(in workingCopy: SvnDockWorkingCopy, operationTitle: String,
                                       refreshMetadata: Bool = false) async -> String? {
         invalidateRemoteStatus(for: workingCopy.id)
         invalidateHistory(for: workingCopy.id)
@@ -1548,27 +1184,11 @@ final class SvnDockStore {
         }
     }
 
-    private func refreshMetadata(for workingCopy: SvnDockWorkingCopy) async {
-        await workspaceMetadata.refresh(workingCopy, service: service,
-            apply: { [weak self] in self?.applyWorkingCopyMetadata($0) ?? false },
-            isRegistered: { [weak self] in self?.containsWorkingCopy($0) ?? false })
-    }
+    func refreshMetadata(for workingCopy: SvnDockWorkingCopy) async { await workspaceStore.refreshMetadata(for: workingCopy) }
 
-    private func containsWorkingCopy(_ copy: SvnDockWorkingCopy) -> Bool {
-        workingCopies.contains { $0.id == copy.id && $0.rootURL == copy.rootURL }
-    }
+    func containsWorkingCopy(_ copy: SvnDockWorkingCopy) -> Bool { workspaceStore.containsWorkingCopy(copy) }
 
-    private func applyWorkingCopyMetadata(_ metadata: SvnDockWorkingCopy) -> Bool {
-        guard let index = workingCopies.firstIndex(where: {
-            $0.id == metadata.id && $0.rootURL == metadata.rootURL
-        }) else { return false }
-        workingCopies[index].repositoryURL = metadata.repositoryURL
-        workingCopies[index].repositoryRootURL = metadata.repositoryRootURL
-        workingCopies[index].repositoryUUID = metadata.repositoryUUID
-        workingCopies[index].revision = metadata.revision
-        workingCopies[index].metadataWarning = metadata.metadataWarning
-        return true
-    }
+    func applyWorkingCopyMetadata(_ metadata: SvnDockWorkingCopy) -> Bool { workspaceStore.applyWorkingCopyMetadata(metadata) }
 
     func showConflicts() {
         guard !isInteractionBlocked else { return }
@@ -1824,7 +1444,7 @@ final class SvnDockStore {
         loadIgnoredEntriesIfNeeded()
     }
 
-    private func invalidateIgnoredEntries() {
+    func invalidateIgnoredEntries() {
         ignoredLoadTask?.cancel()
         ignoredLoadTask = nil
         ignoredLoadGeneration = UUID()
@@ -2198,7 +1818,7 @@ final class SvnDockStore {
     func loadDiffForSelection(allowDuringFinderRouting: Bool = false) async -> Bool {
         await inspector.loadDiffForSelection(allowDuringFinderRouting: allowDuringFinderRouting)
     }
-    private func clearDiff() { inspector.clearDiff() }
+    func clearDiff() { inspector.clearDiff() }
     func diffText(for request: SvnDockDiffRequest) async throws -> String { try await inspector.diffText(for: request) }
     func revisionDetails(for request: SvnDockRevisionRequest) async throws -> SVNRevisionDetails { try await inspector.revisionDetails(for: request) }
     func revisionDiff(for request: SvnDockRevisionRequest, change: SVNChangedPath, repositoryRoot: URL) async throws -> String {
@@ -2224,10 +1844,10 @@ final class SvnDockStore {
                                     allowDuringFinderRouting: allowDuringFinderRouting)
     }
     func clearHistory() { inspector.clearHistory() }
-    private func invalidateHistory(for workingCopyID: UUID) { inspector.invalidateHistory(for: workingCopyID) }
+    func invalidateHistory(for workingCopyID: UUID) { inspector.invalidateHistory(for: workingCopyID) }
 
     @discardableResult
-    private func perform(
+    func perform(
         kind: SvnDockOperationKind,
         detail: String? = nil,
         workingCopyIDs: Set<UUID>? = nil,
@@ -2574,7 +2194,7 @@ final class SvnDockStore {
 
     /// Classification belongs to a single authoritative status snapshot. Only
     /// confirmed text-only results can hide rows; errors remain reviewable.
-    private func cancelDifferenceClassification(clearResults: Bool) {
+    func cancelDifferenceClassification(clearResults: Bool) {
         differenceClassificationTask?.cancel()
         differenceClassificationTask = nil
         differenceClassificationGeneration = UUID()
@@ -2751,7 +2371,7 @@ final class SvnDockStore {
         presentedError = SvnDockUserFacingError(title: title, message: error.localizedDescription)
     }
 
-    private func operationFailureTitle(for kind: SvnDockOperationKind) -> String {
+    func operationFailureTitle(for kind: SvnDockOperationKind) -> String {
         switch kind {
         case .loading: "载入失败"
         case .refreshing: "刷新失败"
@@ -2770,9 +2390,7 @@ final class SvnDockStore {
         }
     }
 
-    static func copySort(_ lhs: SvnDockWorkingCopy, _ rhs: SvnDockWorkingCopy) -> Bool {
-        lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
-    }
+    static func copySort(_ lhs: SvnDockWorkingCopy, _ rhs: SvnDockWorkingCopy) -> Bool { WorkspaceStore.copySort(lhs, rhs) }
 
     func claimFinderCommand( id: UUID, waitForAgentHandoff: Bool ) async throws -> FinderCommandClaim? { try await finderRouter.claimFinderCommand(id: id, waitForAgentHandoff: waitForAgentHandoff) }
 
@@ -2864,54 +2482,14 @@ enum FinderCommandRouteError: Error, Sendable {
 }
 
 extension SvnDockStore {
-    func requestFileRestoreImporter(for copy: SvnDockWorkingCopy) {
-        guard !isInteractionBlocked, workingCopies.contains(where: { $0.id == copy.id }) else { return }
-        fileImportRequest = .init(purpose: .historicalFile(copy))
-        isPresentingFileImporter = true
-    }
+    func requestFileRestoreImporter(for copy: SvnDockWorkingCopy) { workspaceStore.requestFileRestoreImporter(for: copy) }
 
     /// SwiftUI dismisses its binding before delivering the result. Retain the
     /// purpose and interaction gate independently, and reject duplicate/stale
     /// callbacks from a previous presentation by their captured request ID.
-    func completeFileImport(_ result: Result<[URL], Error>, requestID: UUID) async {
-        guard let request = fileImportRequest, request.id == requestID, !isCompletingFileImport else { return }
-        isCompletingFileImport = true
-        isPresentingFileImporter = false
-        do {
-            let urls = try result.get()
-            try Task.checkCancellation()
-            switch request.purpose {
-            case .workingCopies:
-                await registerImportedWorkingCopies(at: urls)
-            case .historicalFile(let copy):
-                try await selectImportedRestoreFile(urls, in: copy)
-            }
-        } catch {
-            if (error as NSError).code != NSUserCancelledError, !(error is CancellationError) {
-                present(error, title: request.selectsDirectories ? "无法选择目录" : "无法选择历史还原文件")
-            }
-        }
-        fileImportRequest = nil
-        isCompletingFileImport = false
-        await processPendingFinderCommands()
-    }
+    func completeFileImport(_ result: Result<[URL], Error>, requestID: UUID) async { await workspaceStore.completeFileImport(result, requestID: requestID) }
 
-    private func selectImportedRestoreFile(_ urls: [URL], in copy: SvnDockWorkingCopy) async throws {
-        guard let url = urls.first else { return }
-        guard urls.count == 1, url.isFileURL,
-              let relative = Self.relativePath(for: url, under: copy.rootURL), relative != "." else {
-            throw SvnDockServiceError.unavailable("请选择该工作副本内的一个已纳管文件。")
-        }
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let workingCopy = try await selectWorkingCopy(forRootPath: copy.rootURL.path)
-        let target = try await service.finderTarget(relativePath: relative, in: workingCopy)
-        searchQuery = ""
-        statusFilter = .all
-        finderSelectedTarget = target
-        selectedEntryIDs = [target.entry.id]
-        requestFileRestore(for: target.entry, allowDuringFinderRouting: true)
-    }
+    func selectImportedRestoreFile(_ urls: [URL], in copy: SvnDockWorkingCopy) async throws { try await workspaceStore.selectImportedRestoreFile(urls, in: copy) }
 
     func requestFileRestore(for entry: SvnDockStatusEntry, allowDuringFinderRouting: Bool = false,
                             finderClaim: FinderCommandClaim? = nil) {
@@ -3001,78 +2579,15 @@ extension SvnDockStore {
 
 
 extension SvnDockStore {
-    var isCheckingOut: Bool { operations.globalOperation?.kind == .checkingOut }
+    var isCheckingOut: Bool { workspaceStore.isCheckingOut }
 
-    func requestCheckout() {
-        guard !isInteractionBlocked else { return }
-        checkoutPresentationID = UUID()
-        checkoutError = nil
-        isCancellingCheckout = false
-        isPresentingCheckout = true
-    }
+    func requestCheckout() { workspaceStore.requestCheckout() }
 
-    func dismissCheckout() {
-        guard !isCheckingOut else { return }
-        isPresentingCheckout = false
-        checkoutError = nil
-        Task { await processPendingFinderCommands() }
-    }
+    func dismissCheckout() { workspaceStore.dismissCheckout() }
 
-    func cancelCheckout() {
-        guard isCheckingOut, !isCancellingCheckout else { return }
-        isCancellingCheckout = true
-        checkoutTask?.cancel()
-    }
+    func cancelCheckout() { workspaceStore.cancelCheckout() }
 
-    func beginCheckout(repositoryAddress: String, localPath: String) {
-        guard isPresentingCheckout, !isSelectedWorkingCopyMutating, checkoutTask == nil else { return }
-        let request: SvnDockCheckoutRequest
-        do { request = try .init(repositoryAddress: repositoryAddress, localPath: localPath) }
-        catch { checkoutError = error.localizedDescription; return }
-        checkoutError = nil
-        isCancellingCheckout = false
-        operations.setManualState(.init(kind: .checkingOut, detail: request.destinationURL.lastPathComponent), for: nil)
-        checkoutTask = Task { [weak self] in await self?.executeCheckout(request) }
-    }
+    func beginCheckout(repositoryAddress: String, localPath: String) { workspaceStore.beginCheckout(repositoryAddress: repositoryAddress, localPath: localPath) }
 
-    private func executeCheckout(_ request: SvnDockCheckoutRequest) async {
-        let started = Date()
-        let placeholder = SvnDockWorkingCopy(name: request.destinationURL.lastPathComponent, rootURL: request.destinationURL)
-        let progressID = beginTransferProgress(kind: .checkingOut, workingCopy: placeholder)
-        var registered: SvnDockWorkingCopy?
-        var failure: Error?
-        do {
-            try await withReportedTransferProgress(id: progressID) { progress in
-                registered = try await service.checkout(request, progress: progress)
-            }
-        } catch { failure = error }
-        if let copy = registered {
-            if let index = workingCopies.firstIndex(where: { $0.id == copy.id || $0.rootURL == copy.rootURL }) {
-                workingCopies[index] = copy
-            } else { workingCopies.append(copy) }
-            workingCopies.sort(by: Self.copySort)
-            suppressedSelectionReloadID = copy.id
-            selectedWorkingCopyID = copy.id
-            searchQuery = ""
-            statusFilter = .all
-            setTransferProgressPhase("正在读取检出后的本地状态…", id: progressID)
-            let verification = await refreshAfterMutation(in: copy, operationTitle: "检出")
-            recordOperation(.init(workingCopy: copy, actionTitle: "检出", startedAt: started,
-                outcome: verification == nil ? .success : .uncertain,
-                summary: "检出完成，已加入工作副本列表", detail: verification))
-            isPresentingCheckout = false
-            if let verification { presentedError = .init(title: "检出完成，状态需要刷新", message: verification) }
-        } else {
-            let cancelled = failure is CancellationError
-            checkoutError = cancelled ? "检出已取消，未自动添加工作副本。可调整信息后重试。" : failure?.localizedDescription ?? "检出未完成。"
-            recordOperation(.init(workingCopy: placeholder, actionTitle: "检出", startedAt: started,
-                outcome: cancelled ? .uncertain : .failure,
-                summary: cancelled ? "检出已取消" : "检出失败，未自动重试", detail: checkoutError))
-        }
-        endTransferProgress(id: progressID)
-        operations.setManualState(nil, for: nil)
-        checkoutTask = nil
-        isCancellingCheckout = false
-        await processPendingFinderCommands()
-    }
+    func executeCheckout(_ request: SvnDockCheckoutRequest) async { await workspaceStore.executeCheckout(request) }
 }
