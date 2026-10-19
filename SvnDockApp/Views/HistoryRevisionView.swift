@@ -14,6 +14,9 @@ struct HistoryRevisionView: View {
     @State private var reloadID = UUID()
     @State private var showsMessage = false
     @State private var showsChangedFiles = false
+    @State private var decodingError: String?
+    @AppStorage("history.groupPaths") private var groupsPaths = true
+    @State private var expandedDirectories = Set<String>()
     @Environment(\.openWindow) private var openWindow
 
     init(store: SvnDockStore, request: SvnDockRevisionRequest, expanded: Bool = false) {
@@ -27,7 +30,7 @@ struct HistoryRevisionView: View {
             // The embedded inspector can have less than 400 pt of vertical
             // space. Keep its diff in the split view and move path browsing
             // into a popover before the list squeezes out the diff body.
-            let compact = !expanded && geometry.size.height < 560
+            let compact = !expanded && geometry.size.height < 320
             VStack(spacing: 0) {
                 revisionHeader(compact: compact)
                 Divider()
@@ -45,6 +48,11 @@ struct HistoryRevisionView: View {
                             changedFiles.frame(minWidth: 240, idealWidth: 310, maxWidth: 480)
                             filePreview(compact: false).frame(minWidth: 480)
                         }
+                    } else if geometry.size.width >= 520 {
+                        HSplitView {
+                            changedFiles.frame(minWidth: 170, idealWidth: 190, maxWidth: 240)
+                            filePreview(compact: false).frame(minWidth: 300)
+                        }
                     } else {
                         VSplitView {
                             if !compact {
@@ -61,64 +69,49 @@ struct HistoryRevisionView: View {
         }
         .task(id: LoadID(request: request, reloadID: reloadID)) { await model.load(request) }
         .onDisappear { model.cancel() }
+        .onChange(of: model.selectedPath) { revealSelectedPath() }
+        .onChange(of: groupsPaths) { revealSelectedPath() }
+        .focusedValue(\.svnDockFileNavigation, SvnDockFileNavigationActions(
+            previous: { model.moveSelection(by: -1) }, next: { model.moveSelection(by: 1) },
+            canPrevious: (model.selectionIndex ?? 0) > 0,
+            canNext: model.selectionIndex.map { $0 + 1 < model.filteredChanges.count } ?? false))
+        .alert("无法切换文本编码", isPresented: Binding(get: { decodingError != nil }, set: { if !$0 { decodingError = nil } })) {
+            Button("好", role: .cancel) { decodingError = nil }
+        } message: { Text(decodingError ?? "") }
     }
 
     private func revisionHeader(compact: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Text(verbatim: "r\(request.revision)")
-                    .font(.system(.headline, design: .monospaced))
-                if let entry = model.details?.entry {
-                    Text(entry.author ?? "未知作者")
-                        .font(.caption)
-                        .lineLimit(1)
+        HStack(spacing: 8) {
+            Text(verbatim: "r\(request.revision)").font(.system(size: 13, weight: .semibold, design: .monospaced))
+            if let entry = model.details?.entry {
+                Text(entry.author ?? "未知作者").font(.system(size: 11)).lineLimit(1)
+                if !compact {
                     Text(entry.date?.formatted(date: .abbreviated, time: .shortened) ?? "")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                 }
-                Spacer(minLength: 0)
-                if compact, let entry = model.details?.entry {
-                    messageButton(entry.message)
-                }
-                if !expanded {
-                    Button {
-                        openExpanded(path: model.selectedPath)
-                    } label: {
-                        Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .frame(width: 32, height: 32)
-                    }
-                    .help("在独立窗口中查看提交详情")
-                    .accessibilityLabel("放大提交详情")
-                }
-                Button { reloadID = UUID() } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .frame(width: 32, height: 32)
-                }
-                    .disabled(model.isLoading)
-                    .help("重新读取本次提交")
-                    .accessibilityLabel("刷新提交详情")
+                Text(entry.message.split(separator: "\n").first.map(String.init) ?? "（无提交说明）")
+                    .font(.system(size: 12)).lineLimit(1).help(entry.message)
             }
-            .buttonStyle(SvnDockPlainButtonStyle())
-            if !compact, let entry = model.details?.entry {
-                HStack(alignment: .top, spacing: 6) {
-                    Text(entry.message.isEmpty ? "（无提交说明）" : entry.message)
-                        .font(.callout)
-                        .lineLimit(expanded ? 2 : 1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .help(entry.message)
-                    messageButton(entry.message)
-                }
+            Spacer(minLength: 0)
+            if let entry = model.details?.entry { messageButton(entry.message) }
+            if !expanded {
+                SvnDockToolbarIconButton(title: "在独立窗口中查看提交", symbol: "arrow.up.left.and.arrow.down.right") { openExpanded(path: model.selectedPath) }
             }
+            SvnDockToolbarIconButton(title: "重新读取本次提交", symbol: "arrow.clockwise") { reloadID = UUID() }
+                .disabled(model.isLoading)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, compact ? 4 : 8)
-        .background(.bar)
+        .padding(.horizontal, 10).frame(height: 36).background(.bar)
         .contextMenu {
             Button("复制版本号") { copy("r\(request.revision)") }
-            if let message = model.details?.entry.message {
-                Button("复制提交说明") { copy(message) }
-            }
+            if let message = model.details?.entry.message { Button("复制提交说明") { copy(message) } }
+        }
+    }
+
+    private func revealSelectedPath() {
+        guard let path = model.selectedPath else { return }
+        let parts = path.split(separator: "/")
+        if parts.count > 1 {
+            for count in 1..<parts.count { expandedDirectories.insert("/" + parts.prefix(count).joined(separator: "/")) }
         }
     }
 
@@ -180,6 +173,9 @@ struct HistoryRevisionView: View {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField("筛选本次提交的路径", text: $model.pathQuery)
                     .textFieldStyle(.plain)
+                Toggle(isOn: $groupsPaths) { Image(systemName: "list.bullet.indent") }
+                    .toggleStyle(.button).help("按目录分组")
+                    .accessibilityLabel("按目录分组")
                 if !model.pathQuery.isEmpty {
                     Button { model.pathQuery = "" } label: {
                         Image(systemName: "xmark.circle.fill")
@@ -191,6 +187,12 @@ struct HistoryRevisionView: View {
             }
             .font(.caption)
             .padding(8)
+            if model.paths.commonDirectory != "/" {
+                Text(model.paths.commonDirectory + "/").font(.system(size: 11))
+                    .foregroundStyle(SvnDockTheme.secondaryText).lineLimit(1).truncationMode(.head)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).frame(height: 24)
+                    .help(model.paths.commonDirectory)
+            }
             Divider()
             if model.isFiltering {
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -201,22 +203,12 @@ struct HistoryRevisionView: View {
             } else {
                 ScrollViewReader { proxy in
                     List(selection: Binding(get: { model.selectedPath }, set: { model.select($0) })) {
-                        ForEach(model.displayedChanges) { change in
-                            HistoryChangedPathRow(change: change, isSelected: model.selectedPath == change.path)
-                                .tag(change.path)
-                                .id(change.path)
-                                .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
-                                .listRowSeparator(.hidden)
-                                .listRowBackground(Color.clear)
-                                .contextMenu {
-                                    Button("复制仓库路径") { copy(change.path) }
-                                    if let source = change.copyFromPath {
-                                        Button("复制来源路径") { copy(source) }
-                                    }
-                                    if !expanded {
-                                        Button("在独立窗口中查看本次提交") { openExpanded(path: change.path) }
-                                    }
-                                }
+                        if groupsPaths {
+                            ForEach(model.paths.roots) { node in
+                                HistoryPathBranch(node: node, expanded: $expandedDirectories, row: changedPathRow)
+                            }
+                        } else {
+                            ForEach(model.displayedChanges) { changedPathRow($0) }
                         }
                     }
                     .listStyle(.plain)
@@ -254,6 +246,17 @@ struct HistoryRevisionView: View {
         }
     }
 
+    private func changedPathRow(_ change: SVNChangedPath) -> some View {
+        HistoryChangedPathRow(change: change, isSelected: model.selectedPath == change.path)
+            .tag(change.path).id(change.path)
+            .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
+            .contextMenu {
+                Button("复制仓库路径") { copy(change.path) }
+                if let source = change.copyFromPath { Button("复制来源路径") { copy(source) } }
+                if !expanded { Button("在独立窗口中查看本次提交") { openExpanded(path: change.path) } }
+            }
+    }
+
     private func filePreview(compact: Bool) -> some View {
         VStack(spacing: 0) {
             // Keep the path popover's host independent of selectedChange:
@@ -269,7 +272,7 @@ struct HistoryRevisionView: View {
                             .help(change.path)
                         if let source = change.copyFromPath, let revision = change.copyFromRevision {
                             Text("来源 r\(String(revision)) · \(source)")
-                                .font(.caption2)
+                                .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
@@ -284,19 +287,29 @@ struct HistoryRevisionView: View {
                 }
                 Spacer(minLength: 0)
                 Button { model.moveSelection(by: -1) } label: {
-                    Image(systemName: "chevron.up")
-                        .frame(width: 32, height: 32)
+                    Image(systemName: "chevron.left")
+                        .frame(width: 28, height: 28)
                 }
                     .disabled(model.selectedChange == nil || (model.selectionIndex ?? 0) == 0)
-                    .help("上一项")
+                    .help("上一个文件（⌃⌘↑）")
                     .accessibilityLabel("上一个变更文件")
                 Button { model.moveSelection(by: 1) } label: {
-                    Image(systemName: "chevron.down")
-                        .frame(width: 32, height: 32)
+                    Image(systemName: "chevron.right")
+                        .frame(width: 28, height: 28)
                 }
                     .disabled(model.selectedChange == nil || (model.selectionIndex ?? 0) + 1 >= model.filteredChanges.count)
-                    .help("下一项")
+                    .help("下一个文件（⌃⌘↓）")
                     .accessibilityLabel("下一个变更文件")
+                Menu {
+                    Picker("文本编码：" + (model.diffEncoding?.displayName ?? "自动"), selection: Binding(
+                        get: { model.diffEncodingOverride }, set: { encoding in
+                            do { try model.setDiffEncoding(encoding) } catch { decodingError = error.localizedDescription }
+                        })) {
+                        Text("自动").tag(nil as SVNTextEncoding?)
+                        ForEach(SVNTextEncoding.allCases, id: \.self) { Text($0.displayName).tag(Optional($0)) }
+                    }
+                } label: { Image(systemName: "character.textbox").frame(width: 28, height: 28) }
+                .menuStyle(.borderlessButton).fixedSize().help("历史差异文本编码")
                 Button {
                     if let change = model.selectedChange { model.select(change.path, force: true) }
                 } label: {
@@ -307,7 +320,7 @@ struct HistoryRevisionView: View {
                     .help("重新读取该文件的历史差异")
             }
             .buttonStyle(SvnDockPlainButtonStyle())
-            .padding(8)
+            .padding(.horizontal, 8).frame(height: 32)
             Divider()
             if let change = model.selectedChange {
                 if model.isLoadingDiff {
@@ -352,8 +365,7 @@ struct HistoryRevisionView: View {
     }
 
     private func copy(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        SvnDockFileActions.copy(text)
     }
 
     private func openExpanded(path: String?) {
@@ -369,30 +381,30 @@ private struct HistoryChangedPathRow: View {
     var body: some View {
         HStack(spacing: 8) {
             Text(actionLabel)
-                .font(.system(size: 10, weight: .medium))
+                .font(.system(size: 11, weight: .bold))
                 .foregroundStyle(isSelected ? SvnDockTheme.text : tint)
                 .padding(.horizontal, 4)
                 .padding(.vertical, 3)
                 .background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 4))
             Image(systemName: change.kind == .directory ? "folder" : "doc.text")
                 .foregroundStyle(isSelected ? SvnDockTheme.text.opacity(0.8) : SvnDockTheme.secondaryText)
-            Text(change.path)
-                .font(.system(size: 12))
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .help(change.path)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(String(change.path.split(separator: "/").last ?? ""))
+                    .font(.system(size: 12, weight: .medium)).lineLimit(1)
+                Text(change.path.split(separator: "/").dropLast().suffix(2).joined(separator: "/"))
+                    .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
+            }.help(change.path)
         }
         .foregroundStyle(SvnDockTheme.text)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .svnDockCardSelection(isSelected: isSelected)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(actionLabel)，\(change.path)")
+        .accessibilityLabel("\(actionName)，\(change.path)")
     }
 
-    private var actionLabel: String {
+    private var actionName: String {
         if change.isMove { return "移动" }
         if change.comparesCopySource { return "复制" }
         return switch change.action {
@@ -403,13 +415,45 @@ private struct HistoryChangedPathRow: View {
         case .unknown: "变更"
         }
     }
+    private var actionLabel: String {
+        if change.isMove { return "↪" }
+        if change.comparesCopySource { return "+↪" }
+        return switch change.action {
+        case .added: "A"
+        case .modified: "M"
+        case .deleted: "D"
+        case .replaced: "R"
+        case .unknown: "?"
+        }
+    }
     private var tint: Color {
         if change.isMove || change.comparesCopySource { return .purple }
         return switch change.action {
         case .added: SvnDockTheme.green
         case .deleted: SvnDockTheme.red
-        case .replaced: .orange
-        default: SvnDockTheme.accent
+        case .replaced: SvnDockTheme.replaced
+        default: SvnDockTheme.modified
+        }
+    }
+}
+
+private struct HistoryPathBranch<Row: View>: View {
+    let node: RevisionPathPresentation.Node
+    @Binding var expanded: Set<String>
+    let row: (SVNChangedPath) -> Row
+
+    var body: some View {
+        if let children = node.children {
+            DisclosureGroup(isExpanded: Binding(get: { expanded.contains(node.path) }, set: { value in
+                if value { expanded.insert(node.path) } else { expanded.remove(node.path) }
+            })) {
+                ForEach(children) { HistoryPathBranch(node: $0, expanded: $expanded, row: row) }
+            } label: {
+                if let change = node.change { row(change) }
+                else { Label(node.name, systemImage: "folder").font(.system(size: 12)) }
+            }
+        } else if let change = node.change {
+            row(change)
         }
     }
 }

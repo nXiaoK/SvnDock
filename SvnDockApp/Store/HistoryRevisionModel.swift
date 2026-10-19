@@ -5,6 +5,7 @@ import SvnDockCore
 @MainActor
 final class HistoryRevisionModel: ObservableObject {
     typealias DetailsLoader = @Sendable (SvnDockRevisionRequest) async throws -> SVNRevisionDetails
+    typealias DecodedDiffLoader = @Sendable (SvnDockRevisionRequest, SVNChangedPath, URL) async throws -> SVNDecodedText
     typealias DiffLoader = @Sendable (SvnDockRevisionRequest, SVNChangedPath, URL) async throws -> String
 
     @Published private(set) var details: SVNRevisionDetails?
@@ -12,9 +13,13 @@ final class HistoryRevisionModel: ObservableObject {
     @Published private(set) var errorMessage: String?
     @Published private(set) var selectedPath: String?
     @Published private(set) var diffText = ""
+    @Published private(set) var diffEncoding: SVNTextEncoding?
+    @Published private(set) var diffEncodingOverride: SVNTextEncoding?
+    private var decodedDiff: SVNDecodedText?
     @Published private(set) var isLoadingDiff = false
     @Published private(set) var diffErrorMessage: String?
     @Published private(set) var filteredChanges: [SVNChangedPath] = []
+    @Published private(set) var paths = RevisionPathPresentation(changes: [])
     @Published private(set) var visibleLimit = 300
     @Published private(set) var isFiltering = false
     @Published var pathQuery = "" {
@@ -22,20 +27,22 @@ final class HistoryRevisionModel: ObservableObject {
     }
 
     private let detailsLoader: DetailsLoader
-    private let diffLoader: DiffLoader
+    private let diffLoader: DecodedDiffLoader
     private var request: SvnDockRevisionRequest?
     private var loadGeneration = UUID()
     private var diffGeneration = UUID()
     private var filterGeneration = UUID()
     private var diffTask: Task<Void, Never>?
     private var filterTask: Task<Void, Never>?
-    private var cache: [String: String] = [:]
+    private var cache: [String: SVNDecodedText] = [:]
     private var cacheOrder: [String] = []
     private var cacheBytes = 0
 
-    init(detailsLoader: @escaping DetailsLoader, diffLoader: @escaping DiffLoader) {
+    init(detailsLoader: @escaping DetailsLoader, diffLoader: @escaping DiffLoader, decodedDiffLoader: DecodedDiffLoader? = nil) {
         self.detailsLoader = detailsLoader
-        self.diffLoader = diffLoader
+        self.diffLoader = decodedDiffLoader ?? { request, change, root in
+            SVNDecodedText(text: try await diffLoader(request, change, root))
+        }
     }
 
     deinit {
@@ -46,6 +53,8 @@ final class HistoryRevisionModel: ObservableObject {
     convenience init(store: SvnDockStore) {
         self.init(detailsLoader: { try await store.revisionDetails(for: $0) }, diffLoader: {
             try await store.revisionDiff(for: $0, change: $1, repositoryRoot: $2)
+        }, decodedDiffLoader: {
+            try await store.decodedRevisionDiff(for: $0, change: $1, repositoryRoot: $2)
         })
     }
 
@@ -103,6 +112,9 @@ final class HistoryRevisionModel: ObservableObject {
         diffGeneration = generation
         selectedPath = path
         diffText = ""
+        decodedDiff = nil
+        diffEncoding = nil
+        diffEncodingOverride = nil
         diffErrorMessage = nil
         isLoadingDiff = false
         guard let request, let details, let change = selectedChange else { return }
@@ -110,7 +122,7 @@ final class HistoryRevisionModel: ObservableObject {
         if !force, let cached = cache[change.path] {
             cacheOrder.removeAll { $0 == change.path }
             cacheOrder.append(change.path)
-            diffText = cached
+            applyDecodedDiff(cached)
             return
         }
         isLoadingDiff = true
@@ -120,7 +132,7 @@ final class HistoryRevisionModel: ObservableObject {
             do {
                 let text = try await loader(request, change, repositoryRoot)
                 guard let self, !Task.isCancelled, self.diffGeneration == generation else { return }
-                self.diffText = text
+                self.applyDecodedDiff(text)
                 self.isLoadingDiff = false
                 self.remember(text, for: change.path)
             } catch {
@@ -166,19 +178,22 @@ final class HistoryRevisionModel: ObservableObject {
             }
             guard !Task.isCancelled else { return }
             let worker = Task.detached(priority: .userInitiated) {
-                try Self.matching(changes, query: query)
+                let matches = try Self.matching(changes, query: query)
+                return (matches, RevisionPathPresentation(changes: matches))
             }
-            let matches: [SVNChangedPath]
+            let result: ([SVNChangedPath], RevisionPathPresentation)
             do {
-                matches = try await withTaskCancellationHandler {
+                result = try await withTaskCancellationHandler {
                     try await worker.value
                 } onCancel: {
                     worker.cancel()
                 }
             } catch { return }
             guard let self, !Task.isCancelled, self.filterGeneration == generation else { return }
+            let matches = result.0
             self.filteredChanges = matches
-            self.visibleLimit = 300
+            self.paths = result.1
+            self.visibleLimit = Int.max
             self.isFiltering = false
             if !matches.contains(where: { $0.path == self.selectedPath }) {
                 let selection: SVNChangedPath?
@@ -216,13 +231,29 @@ final class HistoryRevisionModel: ObservableObject {
         return matches
     }
 
-    private func remember(_ text: String, for path: String) {
-        if let previous = cache.removeValue(forKey: path) { cacheBytes -= previous.utf8.count }
+    func setDiffEncoding(_ encoding: SVNTextEncoding?) throws {
+        guard let decodedDiff else { return }
+        let decoded = try SVNTextDecoder.decodeDiff(decodedDiff.originalData, encoding: encoding)
+        self.decodedDiff = decoded
+        diffEncoding = decoded.encoding
+        diffEncodingOverride = encoding
+        diffText = decoded.text
+    }
+
+    private func applyDecodedDiff(_ decoded: SVNDecodedText) {
+        decodedDiff = decoded
+        diffText = decoded.text
+        diffEncoding = decoded.encoding
+        diffEncodingOverride = nil
+    }
+
+    private func remember(_ text: SVNDecodedText, for path: String) {
+        if let previous = cache.removeValue(forKey: path) { cacheBytes -= previous.originalData.count + previous.text.utf8.count }
         cacheOrder.removeAll { $0 == path }
-        let bytes = text.utf8.count
+        let bytes = text.originalData.count + text.text.utf8.count
         guard bytes <= 8_000_000 else { return }
         while !cacheOrder.isEmpty && (cacheBytes + bytes > 8_000_000 || cache.count >= 12) {
-            if let removed = cache.removeValue(forKey: cacheOrder.removeFirst()) { cacheBytes -= removed.utf8.count }
+            if let removed = cache.removeValue(forKey: cacheOrder.removeFirst()) { cacheBytes -= removed.originalData.count + removed.text.utf8.count }
         }
         cache[path] = text
         cacheOrder.append(path)

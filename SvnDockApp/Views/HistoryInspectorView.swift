@@ -12,7 +12,7 @@ struct HistoryInspectorView: View {
     @State private var selectedTargetID: String?
     @State private var showsCompactDetail = false
     @State private var isRevisionJumpExpanded = false
-    @State private var compactSelectionTask: Task<Void, Never>?
+    @AppStorage("history.listHeight") private var historyListHeight = 180.0
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -38,14 +38,12 @@ struct HistoryInspectorView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onChange(of: compact) { _, isCompact in
-                cancelCompactSelection()
-                if isCompact, revisionRequest(entries: entries) != nil {
+                    if isCompact, revisionRequest(entries: entries) != nil {
                     showsCompactDetail = true
                 }
             }
         }
         .onChange(of: store.historyTarget?.id) { _, _ in
-            cancelCompactSelection()
             showsCompactDetail = false
             selectedRevision = nil
             selectedTargetID = nil
@@ -54,13 +52,12 @@ struct HistoryInspectorView: View {
         }
         .onChange(of: query) { _, _ in clearFilteredSelection() }
         .onChange(of: store.historyEntries) { _, _ in clearFilteredSelection() }
-        .onDisappear { cancelCompactSelection() }
     }
 
     /// Reserve the detail's own header and split panes before offering the
     /// stacked layout. Search expansion and banners need additional room.
     private var minimumSplitHeight: CGFloat {
-        700 + (isRevisionJumpExpanded ? 90 : 0)
+        440 + (isRevisionJumpExpanded ? 90 : 0)
             + (store.historyErrorMessage != nil || store.historyIsStale ? 52 : 0)
     }
 
@@ -69,8 +66,7 @@ struct HistoryInspectorView: View {
         return VStack(spacing: 0) {
             HStack(spacing: 4) {
                 Button {
-                    cancelCompactSelection()
-                    showsCompactDetail = false
+                            showsCompactDetail = false
                 } label: {
                     Label("返回历史", systemImage: "chevron.left")
                         .padding(.horizontal, 6)
@@ -224,6 +220,11 @@ struct HistoryInspectorView: View {
 
     private func historyContent(entries: [SvnDockLogEntry], compact: Bool) -> some View {
         VStack(spacing: 0) {
+            if let notice = store.historyEntries.first?.historyNotice {
+                Label(notice, systemImage: "info.circle").font(.system(size: 11))
+                    .foregroundStyle(SvnDockTheme.secondaryText).lineLimit(1).help(notice)
+                    .padding(.horizontal, 10).frame(height: 28)
+            }
             if let error = store.historyErrorMessage {
                 historyErrorBanner(error)
                 Divider()
@@ -250,8 +251,7 @@ struct HistoryInspectorView: View {
             }
             if compact, let request = revisionRequest(entries: entries) {
                 Button {
-                    cancelCompactSelection()
-                    showsCompactDetail = true
+                            showsCompactDetail = true
                 } label: {
                     Label("查看所选提交 r\(String(request.revision))", systemImage: "doc.text.magnifyingglass")
                         .font(.system(size: 11))
@@ -313,7 +313,12 @@ struct HistoryInspectorView: View {
                     if let selectedRevision { proxy.scrollTo(selectedRevision, anchor: .center) }
                 }
             }
-            .frame(minHeight: compact ? 80 : 120, idealHeight: 180, maxHeight: request == nil ? .infinity : 240)
+            .frame(minHeight: compact ? 80 : 120, idealHeight: min(200, max(120, historyListHeight)), maxHeight: 200)
+            .background { GeometryReader { geometry in
+                Color.clear.onChange(of: geometry.size.height) { _, height in
+                    if !compact && height >= 120 && height <= 200 { historyListHeight = height }
+                }
+            } }
 
             if let request {
                 HistoryRevisionView(store: store, request: request)
@@ -325,37 +330,16 @@ struct HistoryInspectorView: View {
 
     private func revisionSelection(compact: Bool) -> Binding<Int?> {
         Binding(get: { selectedRevision }, set: { revision in
-            let changed = selectedRevision != revision || selectedTargetID != store.historyTarget?.id
             selectedRevision = revision
             selectedTargetID = store.historyTarget?.id
-            cancelCompactSelection()
-            guard compact, changed, revision != nil else { return }
-            let targetID = selectedTargetID
-            // Keep the native row alive long enough to receive a double-click.
-            // A primary action cancels this transition and opens its window.
-            compactSelectionTask = Task { @MainActor in
-                do {
-                    try await Task.sleep(for: .seconds(NSEvent.doubleClickInterval))
-                } catch { return }
-                guard selectedRevision == revision, selectedTargetID == targetID,
-                      store.historyTarget?.id == targetID,
-                      revisionRequest(entries: query.filter(store.historyEntries)) != nil else { return }
-                showsCompactDetail = true
-                compactSelectionTask = nil
-            }
+            if compact && revision != nil { showsCompactDetail = true }
         })
-    }
-
-    private func cancelCompactSelection() {
-        compactSelectionTask?.cancel()
-        compactSelectionTask = nil
     }
 
     private func moveCompactSelection(by offset: Int, entries: [SvnDockLogEntry]) {
         guard let revision = selectedRevision,
               let index = entries.firstIndex(where: { $0.revision == revision }),
               entries.indices.contains(index + offset) else { return }
-        cancelCompactSelection()
         selectedRevision = entries[index + offset].revision
         selectedTargetID = store.historyTarget?.id
     }
@@ -373,9 +357,9 @@ struct HistoryInspectorView: View {
         selectedRevision = SvnDockHistoryQuery.visibleSelection(
             revision: selectedRevision, selectedTargetID: selectedTargetID,
             currentTargetID: store.historyTarget?.id, entries: visible
-        )
+        ) ?? visible.first?.revision
+        if selectedRevision != nil { selectedTargetID = store.historyTarget?.id }
         if selectedRevision == nil {
-            cancelCompactSelection()
             selectedTargetID = nil
             showsCompactDetail = false
         }
@@ -383,7 +367,6 @@ struct HistoryInspectorView: View {
 
     private func openEntry(_ revision: Int) {
         guard let target = store.historyTarget else { return }
-        cancelCompactSelection()
         selectedRevision = revision
         selectedTargetID = target.id
         openWindow(value: target.revisionRequest(for: revision))
@@ -401,8 +384,7 @@ struct HistoryInspectorView: View {
     }
 
     private func copy(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        SvnDockFileActions.copy(text)
     }
 
     private func historyErrorBanner(_ message: String) -> some View {
@@ -525,10 +507,9 @@ private struct HistoryEntryRow: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .svnDockCardSelection(isSelected: isSelected)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("版本 \(entry.revision)，\(author)，\(date)，\(message)")
+        .accessibilityLabel("版本 \(String(entry.revision))，\(author)，\(date)，\(message)")
     }
 
     private var author: String {
