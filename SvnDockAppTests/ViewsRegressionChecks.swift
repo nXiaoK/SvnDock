@@ -169,12 +169,8 @@ enum ViewsRegressionChecks {
 
     @MainActor
     private static func waitUntil(_ condition: () -> Bool) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(5))
-        while !condition() {
-            guard clock.now < deadline else { throw Failure(message: "timed out waiting for history model") }
-            try await Task.sleep(for: .milliseconds(1))
-        }
+        try await RegressionWait.until(timeout: .seconds(5), interval: .milliseconds(1),
+                                       timeoutError: Failure(message: "timed out waiting for history model"), { condition() })
     }
 
     private struct Failure: Error { let message: String }

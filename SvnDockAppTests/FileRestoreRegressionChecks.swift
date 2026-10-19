@@ -162,11 +162,8 @@ enum FileRestoreRegressionChecks {
 
     @MainActor
     private static func waitUntil(_ condition: @MainActor () async throws -> Bool) async throws {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(15))
-        while try await !condition() {
-            guard ContinuousClock.now < deadline else { throw Failure(description: "restore operation timed out") }
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        try await RegressionWait.until(timeout: .seconds(15), interval: .milliseconds(5),
+                                       timeoutError: Failure(description: "restore operation timed out"), condition)
     }
 }
 

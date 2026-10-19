@@ -166,12 +166,8 @@ enum ConflictReviewRegressionChecks {
         if !condition { throw Failure(message) }
     }
     private static func waitUntil(_ condition: @MainActor () async -> Bool) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(5))
-        while !(await condition()) {
-            guard clock.now < deadline else { throw Failure("conflict review fixture timed out") }
-            try await Task.sleep(for: .milliseconds(1))
-        }
+        try await RegressionWait.until(timeout: .seconds(5), interval: .milliseconds(1),
+                                       timeoutError: Failure("conflict review fixture timed out"), condition)
     }
     private struct Failure: Error { let message: String; init(_ message: String) { self.message = message } }
 }

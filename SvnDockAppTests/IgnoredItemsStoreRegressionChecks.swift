@@ -214,12 +214,8 @@ enum IgnoredItemsStoreRegressionChecks {
 
     @MainActor
     private static func waitUntil(_ condition: @MainActor () async -> Bool) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(5))
-        while !(await condition()) {
-            guard clock.now < deadline else { throw IgnoredItemsStoreFailure(message: "ignored store operation timed out") }
-            try await Task.sleep(for: .milliseconds(1))
-        }
+        try await RegressionWait.until(timeout: .seconds(5), interval: .milliseconds(1),
+                                       timeoutError: IgnoredItemsStoreFailure(message: "ignored store operation timed out"), condition)
     }
 }
 

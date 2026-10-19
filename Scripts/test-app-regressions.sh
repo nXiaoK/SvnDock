@@ -11,7 +11,7 @@ swift build --disable-sandbox -c release --product SvnDock \
     -Xswiftc -swift-version -Xswiftc 6 \
     -Xswiftc -strict-concurrency=complete -Xswiftc -warnings-as-errors
 svndock_bin="$(swift build --disable-sandbox -c release --show-bin-path)"
-svndock_checks=(SvnDockAppTests/*Checks.swift)
+svndock_checks=(SvnDockAppTests/RegressionWait.swift SvnDockAppTests/*Checks.swift)
 svndock_test_flags=(-D SVNDOCK_APP_SMOKE)
 if [[ "${1:-}" == "--svn-safety" ]]; then
     svndock_checks=(SvnDockAppTests/SVNSafetyRegressionChecks.swift)

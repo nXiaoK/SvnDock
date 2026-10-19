@@ -164,12 +164,8 @@ enum StoreProgressRegressionChecks {
     }
 
     private static func waitUntil(_ condition: @MainActor () async -> Bool) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(5))
-        while !(await condition()) {
-            guard clock.now < deadline else { throw failure("progress fixture timed out") }
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        try await RegressionWait.until(timeout: .seconds(5), interval: .milliseconds(5),
+                                       timeoutError: failure("progress fixture timed out"), condition)
     }
 
     private static func check(_ condition: Bool, _ message: String) throws {

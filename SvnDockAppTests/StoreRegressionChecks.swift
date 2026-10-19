@@ -176,12 +176,8 @@ enum StoreRegressionChecks {
 
     @MainActor
     private static func waitUntil(_ condition: @MainActor () async -> Bool) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(5))
-        while !(await condition()) {
-            guard clock.now < deadline else { throw RegressionFailure(message: "timed out waiting for test operation") }
-            try await Task.sleep(for: .milliseconds(1))
-        }
+        try await RegressionWait.until(timeout: .seconds(5), interval: .milliseconds(1),
+                                       timeoutError: RegressionFailure(message: "timed out waiting for test operation"), condition)
     }
 }
 

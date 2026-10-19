@@ -132,11 +132,8 @@ enum CheckoutRegressionChecks {
 
     @MainActor
     private static func waitUntil(_ condition: @MainActor () async -> Bool) async throws {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(15))
-        while !(await condition()) {
-            guard ContinuousClock.now < deadline else { throw Failure(description: "checkout operation timed out") }
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        try await RegressionWait.until(timeout: .seconds(15), interval: .milliseconds(5),
+                                       timeoutError: Failure(description: "checkout operation timed out"), condition)
     }
 }
 

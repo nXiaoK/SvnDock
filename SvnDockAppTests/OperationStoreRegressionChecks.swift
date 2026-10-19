@@ -180,12 +180,8 @@ enum OperationStoreRegressionChecks {
     }
 
     private static func waitUntil(_ condition: @MainActor () async -> Bool) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(5))
-        while !(await condition()) {
-            guard clock.now < deadline else { throw OperationStoreCheckFailure(message: "operation fixture timed out") }
-            try await Task.sleep(for: .milliseconds(1))
-        }
+        try await RegressionWait.until(timeout: .seconds(5), interval: .milliseconds(1),
+                                       timeoutError: OperationStoreCheckFailure(message: "operation fixture timed out"), condition)
     }
 
     private static func check(_ value: Bool, _ message: String) throws {
