@@ -7,11 +7,27 @@ import SvnDockCore
 enum MenuBarStoreRegressionChecks {
     @MainActor
     static func run() async throws {
+        try await removalFailurePreservesWorkspaceAndNamesItsAction()
         try await automaticSelectionLoadsWithoutAnObserver()
         try await startupSurvivesWindowCancellation()
         try await failedStartupCanRetry()
         try await menuSelectionLoadsWithoutAnObserver()
         try await menuSelectionRejectsStaleResults()
+    }
+
+    @MainActor
+    private static func removalFailurePreservesWorkspaceAndNamesItsAction() async throws {
+        let service = MenuBarStoreService()
+        let store = SvnDockStore(service: service)
+        await store.load()
+        let original = try unwrap(store.selectedWorkingCopy)
+        store.requestRemoval(of: original)
+        store.confirmRemoval()
+        try await waitUntil { !store.isBusy && store.presentedError != nil }
+        try check(store.presentedError?.title == "无法停止管理工作副本"
+                    && store.workingCopies.contains { $0.id == original.id }
+                    && store.selectedWorkingCopyID == original.id,
+                  "an unregister failure identifies removal and preserves the registered workspace")
     }
 
     @MainActor

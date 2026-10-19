@@ -510,7 +510,7 @@ final class WorkspaceStore {
         } catch is CancellationError {
             // A cancelled removal leaves the registry unchanged.
         } catch {
-            workspace.present(error, title: workspace.operationFailureTitle(for: .loading))
+            workspace.present(error, title: "无法停止管理工作副本")
         }
 
         workspace.activeOperation = nil
