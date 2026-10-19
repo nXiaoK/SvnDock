@@ -6,6 +6,15 @@ final class SVNCommandBuilderTests: XCTestCase {
     private let executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/svn")
     private let rootURL = URL(fileURLWithPath: "/tmp/SvnDockTests/WorkingCopy", isDirectory: true)
 
+    func testOutputSettingsSurviveOperationWrapper() throws {
+        let copy = WorkingCopy(localPath: rootURL)
+        let operation = SVNOperation(workingCopyID: copy.id, kind: .status(.init()))
+        let invocation = try SVNCommandBuilder(executableURL: executableURL).makeInvocation(
+            for: operation, in: copy, outputByteLimit: 4096, outputRetention: .standardError)
+        XCTAssertEqual(invocation.outputByteLimit, 4096)
+        XCTAssertEqual(invocation.outputRetention, .standardError)
+    }
+
     func testStatusBuildsXMLCommandWithoutShell() throws {
         let builder = try SVNCommandBuilder(executableURL: executableURL)
         let workingCopy = WorkingCopy(localPath: rootURL)

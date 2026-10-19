@@ -521,13 +521,8 @@ actor CoreSvnDockService: SvnDockServicing {
 
         func execute(_ operation: SVNOperationKind) async throws -> ProcessResult {
             try Task.checkCancellation()
-            let invocation = try builder.makeInvocation(for: operation, in: copy)
-            let result = try await runner.run(ProcessInvocation(
-                executableURL: invocation.executableURL, arguments: invocation.arguments,
-                currentDirectoryURL: invocation.currentDirectoryURL, environment: invocation.environment,
-                standardInput: invocation.standardInput, argumentFiles: invocation.argumentFiles,
-                outputByteLimit: 8 * 1_024 * 1_024
-            ))
+            let invocation = try builder.makeInvocation(for: operation, in: copy, outputByteLimit: 8 * 1_024 * 1_024)
+            let result = try await runner.run(invocation)
             guard result.succeeded else { throw SVNProcessFailure(result: result) }
             return result
         }
@@ -1326,12 +1321,8 @@ actor CoreSvnDockService: SvnDockServicing {
                 // Reuse the validated propset target/argv, supplying the exact
                 // remaining property bytes (including blank lines and CRLF).
                 // An empty svn:ignore value is valid and affects no other property.
-                let template = try builder.makeInvocation(for: .setIgnore(path: current.parentRelativePath, patterns: ["placeholder"]), in: coreCopy)
-                let invocation = ProcessInvocation(
-                    executableURL: template.executableURL, arguments: template.arguments,
-                    currentDirectoryURL: template.currentDirectoryURL, environment: template.environment,
-                    standardInput: Data(current.updatedPropertyValue.utf8), argumentFiles: template.argumentFiles
-                )
+                var invocation = try builder.makeInvocation(for: .setIgnore(path: current.parentRelativePath, patterns: ["placeholder"]), in: coreCopy)
+                invocation.standardInput = Data(current.updatedPropertyValue.utf8)
                 try Task.checkCancellation()
                 let written = try await runner.run(invocation)
                 guard written.succeeded else { throw SVNProcessFailure(result: written) }
@@ -1355,12 +1346,9 @@ actor CoreSvnDockService: SvnDockServicing {
 
     private static func ignoredStatus(paths: [String], depth: SVNDepth?, in copy: SvnDockCore.WorkingCopy,
                                       builder: SVNCommandBuilder, runner: any ProcessRunning) async throws -> [SvnDockCore.StatusEntry] {
-        let template = try builder.makeInvocation(for: .status(SVNStatusOptions(includeIgnored: true, depth: depth, paths: paths)), in: copy)
-        var arguments = template.arguments
-        arguments.insert("--ignore-externals", at: 1)
-        let result = try await runner.run(ProcessInvocation(executableURL: template.executableURL, arguments: arguments,
-            currentDirectoryURL: template.currentDirectoryURL, environment: template.environment,
-            standardInput: template.standardInput, argumentFiles: template.argumentFiles))
+        let invocation = try builder.makeInvocation(for: .status(SVNStatusOptions(
+            includeIgnored: true, ignoreExternals: true, depth: depth, paths: paths)), in: copy)
+        let result = try await runner.run(invocation)
         guard result.succeeded else { throw SVNProcessFailure(result: result) }
         return try SVNXMLParser.parseStatus(result.standardOutput, workingCopyURL: copy.localPath, resolveNodeKinds: false)
     }
@@ -1422,11 +1410,8 @@ actor CoreSvnDockService: SvnDockServicing {
     ) async throws -> ProcessResult {
         let executableURL = try executableLocator.locate()
         let builder = try SVNCommandBuilder(executableURL: executableURL)
-        let template = try builder.makeInvocation(for: operation, in: workingCopy)
-        let invocation = ProcessInvocation(executableURL: template.executableURL, arguments: template.arguments,
-            currentDirectoryURL: template.currentDirectoryURL, environment: template.environment,
-            standardInput: template.standardInput, argumentFiles: template.argumentFiles,
-            outputByteLimit: outputByteLimit)
+        let invocation = try builder.makeInvocation(for: operation, in: workingCopy,
+            outputByteLimit: outputByteLimit, outputRetention: progress == nil ? .all : .standardError)
         let runner: any ProcessRunning
         if let progress {
             runner = SVNProgressReportingRunner(base: processRunner, progress: progress)

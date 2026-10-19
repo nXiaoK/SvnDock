@@ -58,19 +58,25 @@ public struct SVNCommandBuilder: Sendable {
 
     public func makeInvocation(
         for operation: SVNOperation,
-        in workingCopy: WorkingCopy
+        in workingCopy: WorkingCopy,
+        outputByteLimit: Int? = nil,
+        outputRetention: ProcessOutputRetention = .all
     ) throws -> ProcessInvocation {
         guard operation.workingCopyID == workingCopy.id else {
             throw SVNCommandBuilderError.operationWorkingCopyMismatch
         }
-        return try makeInvocation(for: operation.kind, in: workingCopy)
+        return try makeInvocation(for: operation.kind, in: workingCopy,
+                                  outputByteLimit: outputByteLimit, outputRetention: outputRetention)
     }
 
     public func makeInvocation(
         for operation: SVNOperationKind,
-        in workingCopy: WorkingCopy
+        in workingCopy: WorkingCopy,
+        outputByteLimit: Int? = nil,
+        outputRetention: ProcessOutputRetention = .all
     ) throws -> ProcessInvocation {
-        try makeInvocation(for: operation, in: workingCopy, allowEmptyCommitMessage: false)
+        try makeInvocation(for: operation, in: workingCopy, allowEmptyCommitMessage: false,
+                           outputByteLimit: outputByteLimit, outputRetention: outputRetention)
     }
 
     /// Build the same invocation without running SVN or materializing input
@@ -83,7 +89,9 @@ public struct SVNCommandBuilder: Sendable {
     private func makeInvocation(
         for operation: SVNOperationKind,
         in workingCopy: WorkingCopy,
-        allowEmptyCommitMessage: Bool
+        allowEmptyCommitMessage: Bool,
+        outputByteLimit: Int? = nil,
+        outputRetention: ProcessOutputRetention = .all
     ) throws -> ProcessInvocation {
         let root = workingCopy.localPath.standardizedFileURL
         guard root.isFileURL, root.path.hasPrefix("/") else {
@@ -444,7 +452,9 @@ public struct SVNCommandBuilder: Sendable {
             // commit messages. macOS ships the en_US.UTF-8 locale.
             environment: ["LC_ALL": "en_US.UTF-8", "LANG": "en_US.UTF-8"],
             standardInput: standardInput,
-            argumentFiles: argumentFiles
+            argumentFiles: argumentFiles,
+            outputByteLimit: outputByteLimit,
+            outputRetention: outputRetention
         )
     }
 

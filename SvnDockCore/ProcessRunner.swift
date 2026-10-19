@@ -13,17 +13,30 @@ public struct ProcessArgumentFile: Hashable, Sendable {
     }
 }
 
+public enum ProcessOutputRetention: Hashable, Sendable {
+    case all
+    case standardError
+    case none
+
+    fileprivate func retains(_ stream: ProcessOutputStream) -> Bool {
+        self == .all || (self == .standardError && stream == .standardError)
+    }
+}
+
 public struct ProcessInvocation: Hashable, Sendable {
     public let executableURL: URL
     public let arguments: [String]
     public let currentDirectoryURL: URL?
     /// Values are merged over the app's inherited environment.
     public let environment: [String: String]
-    public let standardInput: Data?
+    public var standardInput: Data?
     public let argumentFiles: [ProcessArgumentFile]
-    /// Optional per-stream memory bound. Excess output is drained and discarded,
+    /// Optional per-stream output bound. Excess output is drained and discarded,
     /// then the invocation throws instead of returning a partial success.
     public let outputByteLimit: Int?
+    /// Streaming consumers may retain only errors or no output. Callbacks still
+    /// receive the allowed bytes and finish before run returns.
+    public let outputRetention: ProcessOutputRetention
 
     public init(
         executableURL: URL,
@@ -32,7 +45,8 @@ public struct ProcessInvocation: Hashable, Sendable {
         environment: [String: String] = [:],
         standardInput: Data? = nil,
         argumentFiles: [ProcessArgumentFile] = [],
-        outputByteLimit: Int? = nil
+        outputByteLimit: Int? = nil,
+        outputRetention: ProcessOutputRetention = .all
     ) {
         self.executableURL = executableURL
         self.arguments = arguments
@@ -41,6 +55,7 @@ public struct ProcessInvocation: Hashable, Sendable {
         self.standardInput = standardInput
         self.argumentFiles = argumentFiles
         self.outputByteLimit = outputByteLimit
+        self.outputRetention = outputRetention
     }
 }
 
@@ -308,14 +323,14 @@ public struct ProcessRunner: ProcessRunning, Sendable {
         drains.enter()
         DispatchQueue.global(qos: .utility).async {
             readOutput(from: outputPipe.fileHandleForReading, stream: .standardOutput,
-                       limit: invocation.outputByteLimit, into: output, delivery: delivery)
+                       limit: invocation.outputByteLimit, retain: invocation.outputRetention.retains(.standardOutput), into: output, delivery: delivery)
             drains.leave()
         }
 
         drains.enter()
         DispatchQueue.global(qos: .utility).async {
             readOutput(from: errorPipe.fileHandleForReading, stream: .standardError,
-                       limit: invocation.outputByteLimit, into: errors, delivery: delivery)
+                       limit: invocation.outputByteLimit, retain: invocation.outputRetention.retains(.standardError), into: errors, delivery: delivery)
             drains.leave()
         }
 
@@ -426,11 +441,13 @@ public struct ProcessRunner: ProcessRunning, Sendable {
         from handle: FileHandle,
         stream: ProcessOutputStream,
         limit: Int?,
+        retain: Bool,
         into output: LockedData,
         delivery: ProcessOutputDelivery
     ) {
         var data = Data()
         var exceededLimit = false
+        var allowedByteCount = 0
         var readError: Int32?
         var buffer = [UInt8](repeating: 0, count: 64 * 1_024)
         while true {
@@ -445,12 +462,13 @@ public struct ProcessRunner: ProcessRunning, Sendable {
                 break
             }
             let chunk = Data(buffer.prefix(count))
-            let remaining = limit.map { $0 - data.count } ?? count
+            let remaining = limit.map { $0 - allowedByteCount } ?? count
             if count > remaining { exceededLimit = true }
-            let retained = chunk.prefix(remaining)
-            data.append(retained)
-            if !retained.isEmpty {
-                delivery.deliver(ProcessOutputChunk(stream: stream, data: Data(retained)))
+            let allowed = chunk.prefix(remaining)
+            if limit != nil { allowedByteCount += allowed.count }
+            if retain { data.append(allowed) }
+            if !allowed.isEmpty {
+                delivery.deliver(ProcessOutputChunk(stream: stream, data: Data(allowed)))
             }
             // Continue draining both pipes even after exceeding the bound, so
             // a child writing stdout and stderr cannot block waiting for us.

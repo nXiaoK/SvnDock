@@ -51,7 +51,7 @@ public struct SVNSelectedCommit: Sendable {
         // Construct before reading so malformed messages and paths fail early.
         let invocation = try builder.makeInvocation(
             for: .commit(paths: targets, message: message, keepLocks: false, depth: .empty),
-            in: workingCopy
+            in: workingCopy, outputRetention: .standardError
         )
         let result = try await checkedRun(.status(SVNStatusOptions()), in: workingCopy)
         let entries = try SVNXMLParser.parseStatus(

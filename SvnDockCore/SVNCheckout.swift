@@ -69,7 +69,8 @@ public struct SVNCheckout: Sendable {
         let result = try await runner.run(ProcessInvocation(executableURL: executableURL,
             arguments: ["checkout", "--non-interactive", "--ignore-externals", "--", source.absoluteString + "@HEAD", stage.path],
             currentDirectoryURL: destination.parent,
-            environment: ["LC_ALL": "en_US.UTF-8", "LANG": "en_US.UTF-8"]), onOutput: { observer.consume($0) })
+            environment: ["LC_ALL": "en_US.UTF-8", "LANG": "en_US.UTF-8"],
+            outputRetention: .standardError), onOutput: { observer.consume($0) })
         observer.finish()
         guard result.succeeded else { throw SVNCheckoutError.commandFailed(result.standardErrorString) }
         try Task.checkCancellation()
