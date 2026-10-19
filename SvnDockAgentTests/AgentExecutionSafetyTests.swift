@@ -1,5 +1,5 @@
 import Foundation
-import SvnDockCore
+@_spi(Testing) import SvnDockCore
 import XCTest
 @testable import SvnDockAgent
 

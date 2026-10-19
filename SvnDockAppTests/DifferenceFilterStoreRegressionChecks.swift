@@ -1,5 +1,5 @@
 import Foundation
-import SvnDockCore
+@_spi(Testing) import SvnDockCore
 #if !SVNDOCK_APP_SMOKE
 @testable import SvnDockApp
 #endif

@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import SvnDockCore
+@_spi(Testing) @testable import SvnDockCore
 
 final class FinderCommandDiagnosticsTests: XCTestCase {
     func testDismissedUncertainRequestRetainsReplayBarrier() async throws {

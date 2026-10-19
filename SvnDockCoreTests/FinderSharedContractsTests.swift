@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import SvnDockCore
+@_spi(Testing) @testable import SvnDockCore
 
 final class FinderSharedContractsTests: XCTestCase {
     func testSharedRegistryWireKeepsRequiredAndOptionalFields() throws {

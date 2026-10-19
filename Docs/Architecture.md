@@ -78,6 +78,10 @@ ownership changes use same-volume renames. Snapshots, receipts, diagnostics,
 and dirty markers contain no credentials, authorization headers, raw SVN
 output, or command environment.
 
+Legacy raw queue and whole-snapshot fixture helpers require the `Testing` SPI
+import. Production consumers use the coordinator's claim state machine and
+registered-owner badge APIs.
+
 ## Finder command ownership
 
 `FinderCommandQueueCoordinator` is the single state machine shared by App and

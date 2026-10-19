@@ -11,16 +11,7 @@ public protocol FinderCommandExecuting: Sendable {
     func execute(_ command: ValidatedFinderCommand) async throws
 }
 
-public struct UnconfiguredFinderCommandExecutor: FinderCommandExecuting {
-    public init() {}
-
-    public func execute(_ command: ValidatedFinderCommand) async throws {
-        throw AgentExecutionError.coreAdapterUnavailable
-    }
-}
-
 public enum AgentExecutionError: AgentSafeDiagnosticError {
-    case coreAdapterUnavailable
     case requiresMainApplication(FinderCommandKind)
     case svnFailed(exitStatus: Int32)
     /// The trusted executor raises this only before invoking a mutation.
@@ -30,8 +21,6 @@ public enum AgentExecutionError: AgentSafeDiagnosticError {
         switch self {
         case .requiresMainApplication:
             return .requiresMainApplication
-        case .coreAdapterUnavailable:
-            return .internalFailure
         case .svnFailed, .preExecutionRejected:
             return .executionFailed
         }
@@ -39,8 +28,6 @@ public enum AgentExecutionError: AgentSafeDiagnosticError {
 
     public var agentSafeSummary: String {
         switch self {
-        case .coreAdapterUnavailable:
-            return "The SvnDockCore executor is not linked into this Agent build."
         case .requiresMainApplication:
             return "This command requires confirmation or presentation by the main application."
         case .svnFailed(let exitStatus):

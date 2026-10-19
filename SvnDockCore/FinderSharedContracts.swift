@@ -348,6 +348,7 @@ public actor FinderSharedStore {
         return document
     }
 
+    @_spi(Testing)
     public func writeBadgeSnapshot(_ snapshot: BadgeSnapshot) async throws {
         try validateSchema(snapshot.schemaVersion)
         for path in snapshot.entries.keys {
@@ -634,6 +635,7 @@ public actor FinderSharedStore {
         let schemaVersion: Int
     }
 
+    @_spi(Testing)
     public func loadBadgeSnapshot() throws -> BadgeSnapshot {
         guard FileManager.default.fileExists(atPath: badgeSnapshotURL.path) else {
             return BadgeSnapshot(entries: [:])
@@ -705,9 +707,10 @@ public actor FinderSharedStore {
         try data.write(to: badgeSnapshotURL, options: .atomic)
     }
 
-    /// Adds one immutable command file. A UUID filename avoids cross-process
-    /// last-writer-wins races that a single queue JSON document would have.
+    /// Fixture writer for legacy wire-format and queue-state tests. Production
+    /// consumers must use FinderCommandQueueCoordinator to retain claim authority.
     @discardableResult
+    @_spi(Testing)
     public func enqueue(_ command: FinderCommand) throws -> URL {
         try validateSchema(command.schemaVersion)
         try validateAbsolute(command.workingCopyRoot)
@@ -723,6 +726,7 @@ public actor FinderSharedStore {
         return destination
     }
 
+    @_spi(Testing)
     public func loadCommands() throws -> [FinderCommand] {
         guard FileManager.default.fileExists(atPath: commandQueueURL.path) else {
             return []
@@ -765,6 +769,7 @@ public actor FinderSharedStore {
     /// URL activation carries this opaque identifier, so decoding a single
     /// file prevents an unrelated malformed queue item from blocking the
     /// requested Finder action.
+    @_spi(Testing)
     public func loadCommand(id: UUID) throws -> FinderCommand? {
         let lowercasedURL = commandQueueURL
             .appendingPathComponent(id.uuidString.lowercased(), isDirectory: false)
@@ -798,6 +803,7 @@ public actor FinderSharedStore {
         return command
     }
 
+    @_spi(Testing)
     public func removeCommand(id: UUID) throws {
         let lowercasedURL = commandQueueURL
             .appendingPathComponent(id.uuidString.lowercased(), isDirectory: false)

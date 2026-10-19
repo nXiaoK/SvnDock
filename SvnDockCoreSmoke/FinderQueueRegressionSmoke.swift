@@ -1,6 +1,6 @@
 #if SVNDOCK_SMOKE_TESTS
 import Foundation
-import SvnDockCore
+@_spi(Testing) import SvnDockCore
 
 enum FinderQueueRegressionSmoke {
     static func run() async throws {

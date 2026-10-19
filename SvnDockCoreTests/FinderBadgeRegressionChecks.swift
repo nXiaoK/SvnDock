@@ -1,6 +1,6 @@
 import Foundation
 import Darwin
-import SvnDockCore
+@_spi(Testing) import SvnDockCore
 
 @_silgen_name("flock")
 private func requestTestFlock(_ descriptor: Int32, _ operation: Int32) -> Int32
