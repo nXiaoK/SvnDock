@@ -5,7 +5,7 @@
 未创建版本标签或宣称 GitHub 发行已发布。
 
 状态含义：**完成**表示已实现所述行为；**部分完成**会列出仍未实施的子项；
-**待集成**表示实现或最终验证仍在收尾；**用户延期**仅用于用户明确指定的后续工作。
+**用户延期**仅用于用户明确指定的后续工作。
 实现完成与验收完成分别记录，不以编译成功替代 GUI、性能或发行验收。
 
 ## 用户明确延期与验证边界
@@ -107,10 +107,10 @@
 | ENG-04 | 部分完成，UI runner 受限 | 主窗口/提交/修订详情浅深色快照和 Mock UI 流程已加入；人工确认 M 选中对比、⌘K、⌘Y、⌘↵、历史自动详情及草稿关闭/重开；XCUITest 实际 0 用例，且 NSHosting 快照有原生列表黑区，不能宣称完整视觉/自动端到端通过。 |
 | ENG-05 | 完成 | SwiftPM、XcodeGen 和脚本统一 Swift 6 语言模式及严格并发检查。 |
 | ENG-06 | 完成 | 构建版本、源清单、契约构建和签名原语集中于 Scripts/lib，保留本地安装事务/回滚边界。 |
-| ENG-07 | 完成脚本，最终包待生成 | package-dist 统一目录/ZIP/checksum/manifest，校验架构、签名、revision、解压后的内容；仅显式 `--keep` 清理可识别旧包。 |
+| ENG-07 | 完成脚本与源码验收 | package-dist 统一目录/ZIP/checksum/manifest，校验架构、签名、revision、解压后的内容；仅显式 `--keep` 清理可识别旧包。 |
 | ENG-08 | 完成来源标识，逐字节复现未验证 | 两条构建路径嵌入 revision/dirty 标记；正式打包拒绝脏源码并在发布前复核 HEAD。设置 SOURCE_DATE_EPOCH，不声称签名 Mach-O 逐字节一致。 |
 | ENG-09 | 环境限制 | 仅 ad-hoc；正式 Developer ID、provisioning、公证和 stapling 没有完成。 |
-| ENG-10 | 完成同步；最终结果待追加 | 中英文入口、Roadmap、构建/架构说明和 0.5.0 版本同步；本实施结果保留已知限制。 |
+| ENG-10 | 完成同步 | 中英文入口、Roadmap、构建/架构说明和 0.5.0 版本同步；本实施结果保留已知限制。 |
 | ENG-11 | 部分完成 | Actions 固定 SHA、CI Xcode 明确、SVN 1.14 检查、缓存及任务收敛已做；Homebrew 精确补丁固定和更多 macOS 版本矩阵尚未实施。 |
 | ENG-12 | 完成 | 贡献者 PR 流程和项目自动化提交/打包/推送授权分工已说明，两条 ZIP 路径使用 ditto。 |
 | ENG-13 | 完成所述维护项 | Core benchmark 纳入 SwiftPM 构建，未提交 dist 产物；图标源保留现有格式，不做无关删除。 |
@@ -122,9 +122,29 @@
 - 原生 Diff 定向回归、Finder 回归及严格 Xcode 测试构建已运行；外部合并临时 SVN 测试覆盖
   review receipt、并发改写、symlink、退役副本、MIME、大小、编码 hint、ACL/xattr；
   `db697b7` 另验证同大小/mtime 改写及无关二进制自定义属性不会被误当 MIME。
-- 最终完整源码回归、整包签名/架构/revision/ZIP 验收及推送结果由主流程在源码收敛后补入。
-  当前不把进行中的检查、旧提交检查或未执行 GUI 流程写成最终通过。
+
+最终源码为 `2b16eb8`，后续提交仅补充说明文档。该源码的完整验收结果如下：
+
+| 检查 | 实际结果 |
+| --- | --- |
+| `swift build`（Swift 6，warnings-as-errors） | 通过，无源码警告 |
+| 完整 `swift test --disable-sandbox`（完整 Xcode，warnings-as-errors） | 320 项 XCTest，0 失败；其中 1 项可选快照默认跳过。Core 159、App 125、Finder 32、Agent 4 |
+| `Scripts/test-app-regressions.sh` | 44 组、59 个入口全部通过 |
+| `Scripts/test-finder-regressions.sh` | 37 项通过，包含签名构建专属分支 |
+| `SVNDOCK_TARGETS_INTEGRATION=1` Core smoke | 15 组通过；真实 1,002 目标还原保留未选兄弟文件，精确 info 与单文件提交通过 |
+| `Scripts/test-portable-shared-directory.sh` | App/Core 与 Finder 账户目录、构建模式隔离通过 |
+| 注册一致性、包保留策略、`git diff --check origin/main` | 全部通过 |
+| `xcodegen generate` + 严格 `xcodebuild build-for-testing` | 通过；这只证明 UI 测试目标可构建，不代表 XCUITest 已执行 |
+
+带输出目录的定向快照运行另有 10 项回归通过，生成六份浅色/深色图像；
+原生 SwiftUI List 的合成黑区仍在前述限制中，不能视为完整截图验收。
+本轮最终检查的原始日志保留于本机 `/private/tmp/svndock-final-*.log`，不纳入源代码。
+
+分发使用 `Scripts/package-dist.sh`，仅打包已提交的干净源码。
+最终 App、ZIP、架构、源码修订号及校验和由产物目录的 `package.json`、
+`SHA256SUMS` 和本轮交付消息共同记录；不将二进制产物提交到仓库。
 
 首份 Instruments 尝试错误解析到了已安装 App，不能当作隔离基准。
-其进程及影响核对由本轮交付另行说明；后续仅使用唯一名称/独立 bundle 的 Mock 数据，
-本报告不收录真实工作副本内容或系统原始日志。
+真实服务曾执行状态读取和 Finder 队列检查，该进程在录制结束后被停止；
+采样无法证明是否消费过具体命令。残留暂停进程已清理。后续使用唯一名称/独立 bundle 的
+Mock 数据；本报告不收录真实工作副本内容或系统原始日志。
