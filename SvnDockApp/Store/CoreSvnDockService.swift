@@ -314,30 +314,10 @@ actor CoreSvnDockService: SvnDockServicing {
             }
         }
 
-        let switchedPaths = Set(listing.entries.filter(\.isSwitched).map {
-            relativePath(forSVNPath: $0.path, in: coreCopy)
-        })
-        let uiEntries = listing.entries.compactMap { entry -> SvnDockStatusEntry? in
-            guard var value = makeUIStatusEntry(
-                entry, in: coreCopy,
-                missingInfo: entry.status == .missing || entry.status == .deleted
-                    ? listing.missingInfoByPath[entry.fileURL(relativeTo: coreCopy).path]
-                    : nil
-            ) else { return nil }
-            var ancestor = value.relativePath
-            while true {
-                if switchedPaths.contains(ancestor) {
-                    value.switchedAncestorPath = ancestor
-                    break
-                }
-                if ancestor == "." { break }
-                let parent = (ancestor as NSString).deletingLastPathComponent
-                ancestor = parent.isEmpty ? "." : parent
-            }
-            return value
-        }
-        postSharedStateChanged()
-        return SvnDockStatusSnapshot(entries: uiEntries, finderBadgeWarning: listing.finderBadgeWarning)
+        defer { postSharedStateChanged() }
+        let snapshot = try await SvnDockStatusMapper.status(listing, in: coreCopy)
+        _ = try coreWorkingCopy(for: workingCopy)
+        return snapshot
     }
 
     func refreshFinderBadges(for workingCopy: SvnDockWorkingCopy, directoryPaths: [String], preferredPaths: [String] = []) async throws {
@@ -439,11 +419,12 @@ actor CoreSvnDockService: SvnDockServicing {
         let entry = pair.0
         let info = pair.1
         let effectiveStatus: SvnDockStatusKind = entry.isTreeConflicted || entry.status == .conflicted || entry.propertyStatus == .conflicted
-            ? .conflicted : (entry.status == .normal && entry.propertyStatus.isLocalChange ? .modified : mapStatus(entry.status))
+            ? .conflicted : (entry.status == .normal && entry.propertyStatus.isLocalChange ? .modified : SvnDockStatusMapper.statusKind(entry.status))
         let value = SvnDockStatusEntry(workingCopyID: copy.id, relativePath: target,
             nodeKind: info.kind == .directory ? .directory : .file, status: effectiveStatus,
-            conflictKinds: conflictKinds(for: entry), changelist: entry.changelist,
-            workingCopySchedule: info.schedule, workingCopyRevision: entry.revision)
+            conflictKinds: SvnDockStatusMapper.conflictKinds(for: entry), changelist: entry.changelist,
+            workingCopySchedule: info.schedule, workingCopyRevision: entry.revision,
+            hasPropertyChanges: entry.propertyStatus != .none && entry.propertyStatus != .normal)
         var repositoryPath: String?
         if let url = info.url, let root = info.repositoryRootURL,
            url.scheme == root.scheme, url.host == root.host, url.port == root.port,
@@ -502,18 +483,9 @@ actor CoreSvnDockService: SvnDockServicing {
         let entries = try SVNXMLParser.parseStatus(
             result.standardOutput, workingCopyURL: coreCopy.localPath, resolveNodeKinds: false
         )
-        let changes = entries.compactMap { entry -> SvnDockRemoteStatusEntry? in
-            let status = entry.repositoryStatus ?? .none
-            let property = entry.repositoryPropertyStatus ?? .none
-            let contentChanged = status != .normal && status != .none
-            let propertiesChanged = property != .normal && property != .none
-            guard contentChanged || propertiesChanged else { return nil }
-            return SvnDockRemoteStatusEntry(
-                relativePath: relativePath(forSVNPath: entry.path, in: coreCopy),
-                status: mapStatus(status), propertiesChanged: propertiesChanged
-            )
-        }
-        return SvnDockRemoteStatusSnapshot(entries: changes)
+        let snapshot = try await SvnDockStatusMapper.remoteStatus(entries, in: coreCopy)
+        _ = try coreWorkingCopy(for: workingCopy)
+        return snapshot
     }
 
     func directoryChildren(
@@ -597,7 +569,9 @@ actor CoreSvnDockService: SvnDockServicing {
             }
         }
 
-        return makeUIDirectoryChildren(listing, in: coreCopy)
+        let entries = try await SvnDockStatusMapper.directory(listing, in: coreCopy)
+        _ = try coreWorkingCopy(for: workingCopy)
+        return entries
     }
 
     func diff(relativePath: String, in workingCopy: SvnDockWorkingCopy) async throws -> String {
@@ -1604,129 +1578,6 @@ actor CoreSvnDockService: SvnDockServicing {
         )
     }
 
-    private func makeUIStatusEntry(
-        _ entry: SvnDockCore.StatusEntry,
-        in workingCopy: SvnDockCore.WorkingCopy,
-        missingInfo: MissingStatusInfo?
-    ) -> SvnDockStatusEntry? {
-        let effectiveStatus: SvnDockStatusKind
-        if entry.isTreeConflicted
-            || entry.status == .conflicted
-            || entry.propertyStatus == .conflicted {
-            effectiveStatus = .conflicted
-        } else if entry.status == .normal || entry.status == .none {
-            if entry.propertyStatus.isLocalChange {
-                effectiveStatus = .modified
-            } else if let repositoryStatus = entry.repositoryStatus, repositoryStatus.isLocalChange {
-                effectiveStatus = .clean
-            } else {
-                return nil
-            }
-        } else {
-            effectiveStatus = mapStatus(entry.status)
-        }
-
-        if effectiveStatus == .ignored || effectiveStatus == .clean {
-            return nil
-        }
-
-        let fileURL = entry.fileURL(relativeTo: workingCopy)
-        let values = entry.status == .missing ? nil : try? fileURL.resourceValues(forKeys: [
-            .isDirectoryKey,
-            .isSymbolicLinkKey,
-            .fileSizeKey,
-            .contentModificationDateKey
-        ])
-        let isSymbolicLink = values?.isSymbolicLink == true
-
-        return SvnDockStatusEntry(
-            workingCopyID: workingCopy.id,
-            relativePath: relativePath(forSVNPath: entry.path, in: workingCopy),
-            nodeKind: nodeKind(
-                missingInfo?.kind ?? entry.kind,
-                resourceValues: values,
-                isSymbolicLink: isSymbolicLink
-            ),
-            isSymbolicLink: isSymbolicLink,
-            status: effectiveStatus,
-            repositoryStatus: entry.repositoryStatus.map(mapStatus),
-            conflictKinds: conflictKinds(for: entry),
-            changelist: entry.changelist,
-            fileSize: values?.fileSize.map { Int64($0) },
-            modifiedAt: values?.contentModificationDate,
-            workingCopySchedule: missingInfo?.schedule,
-            workingCopyRevision: entry.revision
-        )
-    }
-
-    private func makeUIDirectoryChildren(
-        _ listing: DirectoryListingSnapshot,
-        in workingCopy: SvnDockCore.WorkingCopy
-    ) -> [SvnDockStatusEntry] {
-        var statusByPath: [String: SvnDockCore.StatusEntry] = [:]
-        for entry in listing.statusEntries {
-            let fileURL = entry.fileURL(relativeTo: workingCopy).standardizedFileURL
-            guard fileURL.lastPathComponent != ".svn",
-                  fileURL.deletingLastPathComponent().standardizedFileURL
-                    == listing.directoryURL else {
-                continue
-            }
-            statusByPath[fileURL.path] = entry
-        }
-
-        var result: [SvnDockStatusEntry] = []
-        result.reserveCapacity(listing.diskChildren.count + statusByPath.count)
-
-        for child in listing.diskChildren {
-            let statusEntry = statusByPath.removeValue(forKey: child.fileURL.path)
-            result.append(SvnDockStatusEntry(
-                workingCopyID: workingCopy.id,
-                relativePath: statusEntry.map { relativePath(forSVNPath: $0.path, in: workingCopy) }
-                    ?? relativePath(for: child.fileURL, root: workingCopy.localPath),
-                nodeKind: child.isDirectory && !child.isSymbolicLink
-                    ? .directory
-                    : .file,
-                isSymbolicLink: child.isSymbolicLink,
-                status: statusEntry.map(directoryStatusKind) ?? .unversioned,
-                repositoryStatus: statusEntry?.repositoryStatus.map(mapStatus),
-                conflictKinds: statusEntry.map(conflictKinds(for:)) ?? [],
-                changelist: statusEntry?.changelist,
-                fileSize: child.fileSize,
-                modifiedAt: child.modifiedAt,
-                workingCopySchedule: listing.missingInfoByPath[child.fileURL.path]?.schedule,
-                workingCopyRevision: statusEntry?.revision
-            ))
-        }
-
-        // Preserve scheduled deletions and missing nodes even though they no
-        // longer have a corresponding item in the directory enumeration.
-        for (path, statusEntry) in statusByPath {
-            let missingInfo = listing.missingInfoByPath[path]
-            result.append(SvnDockStatusEntry(
-                workingCopyID: workingCopy.id,
-                relativePath: relativePath(forSVNPath: statusEntry.path, in: workingCopy),
-                nodeKind: nodeKind(missingInfo?.kind ?? statusEntry.kind, resourceValues: nil),
-                status: directoryStatusKind(statusEntry),
-                repositoryStatus: statusEntry.repositoryStatus.map(mapStatus),
-                conflictKinds: conflictKinds(for: statusEntry),
-                changelist: statusEntry.changelist,
-                workingCopySchedule: missingInfo?.schedule,
-                workingCopyRevision: statusEntry.revision
-            ))
-        }
-
-        return result.sorted { lhs, rhs in
-            if lhs.nodeKind != rhs.nodeKind {
-                return lhs.nodeKind == .directory
-            }
-            let nameOrder = lhs.fileName.localizedStandardCompare(rhs.fileName)
-            if nameOrder != .orderedSame {
-                return nameOrder == .orderedAscending
-            }
-            return lhs.relativePath < rhs.relativePath
-        }
-    }
-
     private static func missingStatusInfo(
         for entries: [SvnDockCore.StatusEntry],
         in workingCopy: SvnDockCore.WorkingCopy,
@@ -1767,81 +1618,6 @@ actor CoreSvnDockService: SvnDockServicing {
             // A transient info failure must not hide an otherwise valid status
             // snapshot. Unknown schedules disable the schedule-specific actions.
             return [:]
-        }
-    }
-
-    private func directoryStatusKind(
-        _ entry: SvnDockCore.StatusEntry
-    ) -> SvnDockStatusKind {
-        if entry.isTreeConflicted
-            || entry.status == .conflicted
-            || entry.propertyStatus == .conflicted {
-            return .conflicted
-        }
-        if entry.status == .normal || entry.status == .none {
-            return entry.propertyStatus.isLocalChange ? .modified : .clean
-        }
-        return mapStatus(entry.status)
-    }
-
-    private func conflictKinds(
-        for entry: SvnDockCore.StatusEntry
-    ) -> Set<SvnDockConflictKind> {
-        var kinds: Set<SvnDockConflictKind> = []
-        if entry.status == .conflicted {
-            kinds.insert(.text)
-        }
-        if entry.propertyStatus == .conflicted {
-            kinds.insert(.property)
-        }
-        if entry.isTreeConflicted {
-            kinds.insert(.tree)
-        }
-        return kinds
-    }
-
-    private func nodeKind(
-        _ kind: SVNNodeKind,
-        resourceValues: URLResourceValues?,
-        isSymbolicLink: Bool = false
-    ) -> SvnDockNodeKind {
-        if isSymbolicLink {
-            return .file
-        }
-        switch kind {
-        case .file:
-            return .file
-        case .directory:
-            return .directory
-        case .unknown:
-            return resourceValues?.isDirectory == true ? .directory : .file
-        }
-    }
-
-    private func mapStatus(_ status: SVNStatus) -> SvnDockStatusKind {
-        switch status {
-        case .modified, .merged, .incomplete:
-            return .modified
-        case .added:
-            return .added
-        case .deleted:
-            return .deleted
-        case .replaced:
-            return .replaced
-        case .conflicted:
-            return .conflicted
-        case .unversioned:
-            return .unversioned
-        case .missing:
-            return .missing
-        case .ignored:
-            return .ignored
-        case .external:
-            return .external
-        case .obstructed, .unknown:
-            return .obstructed
-        case .none, .normal:
-            return .clean
         }
     }
 
@@ -2097,25 +1873,6 @@ actor CoreSvnDockService: SvnDockServicing {
             .standardizedFileURL
     }
 
-    private func relativePath(forSVNPath path: String, in copy: SvnDockCore.WorkingCopy) -> String {
-        // XML path text is execution identity. File URLs are only for metadata;
-        // constructing one can decompose an existing NFC filename on macOS.
-        guard path.hasPrefix("/") else { return path }
-        return (try? SVNLocalPathResolver(rootURL: copy.localPath).relativePath(path)) ?? path
-    }
-
-    private func relativePath(for fileURL: URL, root: URL) -> String {
-        let rootComponents = root.standardizedFileURL.pathComponents
-        let fileComponents = fileURL.standardizedFileURL.pathComponents
-        guard fileComponents.starts(with: rootComponents) else {
-            return fileURL.lastPathComponent
-        }
-        let relativePath = fileComponents
-            .dropFirst(rootComponents.count)
-            .joined(separator: "/")
-        return relativePath.isEmpty ? "." : relativePath
-    }
-
     private func removeBadges(
         for removedWorkingCopyID: UUID,
         under root: URL
@@ -2139,32 +1896,6 @@ actor CoreSvnDockService: SvnDockServicing {
         candidate == root || candidate.hasPrefix(root.hasSuffix("/") ? root : root + "/")
     }
 
-}
-
-private struct DirectoryDiskChild: Sendable {
-    let fileURL: URL
-    let isDirectory: Bool
-    let isSymbolicLink: Bool
-    let fileSize: Int64?
-    let modifiedAt: Date?
-}
-
-private struct MissingStatusInfo: Sendable {
-    let schedule: String?
-    let kind: SVNNodeKind
-}
-
-private struct StatusListingSnapshot: Sendable {
-    let entries: [SvnDockCore.StatusEntry]
-    let missingInfoByPath: [String: MissingStatusInfo]
-    let finderBadgeWarning: String?
-}
-
-private struct DirectoryListingSnapshot: Sendable {
-    let directoryURL: URL
-    let diskChildren: [DirectoryDiskChild]
-    let statusEntries: [SvnDockCore.StatusEntry]
-    let missingInfoByPath: [String: MissingStatusInfo]
 }
 
 private struct SVNProcessFailure: LocalizedError, Sendable {

@@ -241,6 +241,16 @@ automatic repair pass remains future work.
 - Treat remote status as an explicit network check. A clean local badge does
   not claim the working copy is current with the server.
 
+## App snapshot mapping
+
+The service captures SVN status and directory snapshots under their existing
+working-copy leases; parsing and badge publication remain inside that boundary.
+`SvnDockStatusMapper` transforms immutable snapshots, reads display metadata,
+sorts rows and builds indexes in detached tasks that propagate cancellation.
+Each transformation reuses one root path resolver, preserving raw SVN spelling.
+File size and timestamp values are display data; mutations independently
+revalidate SVN and filesystem state under their working-copy leases.
+
 ## External text merge
 
 Beyond Compare receives four private files in its documented left/right/center/
