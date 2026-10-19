@@ -183,6 +183,15 @@ final class SvnDockStore {
     var isSelectedWorkingCopyMutating: Bool { operations.isMutating(selectedWorkingCopyID) }
     func cancelActiveOperation(for workingCopyID: UUID) { operations.cancelActiveOperation(for: workingCopyID) }
     func canCancelActiveOperation(for workingCopyID: UUID) -> Bool { operations.canCancelOperation(for: workingCopyID) }
+    func finderCommandDiagnostics() async throws -> [FinderCommandDiagnostic] {
+        try await service.finderCommandDiagnostics()
+    }
+    func dismissFinderCommandDiagnostic(id: String) async throws {
+        try await service.dismissFinderCommandDiagnostic(id: id)
+    }
+    func pruneFinderCommandReceipts(olderThan cutoff: Date) async throws -> Int {
+        try await service.pruneFinderCommandReceipts(olderThan: cutoff)
+    }
     private(set) var operationRecords: [SvnDockOperationRecord] = []
     private var remoteStatusByWorkingCopyID: [UUID: SvnDockRemoteStatusState] = [:]
     private var remoteStatusGeneration: [UUID: UUID] = [:]
