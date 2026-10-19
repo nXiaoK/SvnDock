@@ -160,7 +160,7 @@ enum StoreProgressRegressionChecks {
     }
 
     private static func makeStore(service: ProgressFixtureService) -> SvnDockStore {
-        SvnDockStore(service: service, commitDraftStore: SvnDockCommitDraftStore(defaults: ProgressMemoryDefaults()))
+        SvnDockStore(service: service, commitDraftStore: SvnDockCommitDraftStore(defaults: ProgressMemoryDefaults(), directoryURL: FileManager.default.temporaryDirectory.appendingPathComponent("svndock-draft-checks-\(UUID())")))
     }
 
     private static func waitUntil(_ condition: @MainActor () async -> Bool) async throws {

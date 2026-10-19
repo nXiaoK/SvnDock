@@ -67,7 +67,7 @@ enum LargeDirectoryDeletionRegressionChecks {
             throw Failure(description: "create isolated large deletion draft storage")
         }
         defer { defaults.removePersistentDomain(forName: suiteName) }
-        let store = SvnDockStore(service: service, commitDraftStore: SvnDockCommitDraftStore(defaults: defaults))
+        let store = SvnDockStore(service: service, commitDraftStore: SvnDockCommitDraftStore(defaults: defaults, directoryURL: temporary.appendingPathComponent("drafts")))
         try check(await store.load(), "load real large deletion working copy")
         guard let directory = store.entries.first(where: { $0.relativePath == removedPath }) else {
             throw Failure(description: "deleted directory is represented in the status snapshot")

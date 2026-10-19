@@ -395,7 +395,7 @@ private struct FinderRoutingFixture {
         let suite = "svndock-finder-routing-\(UUID())"
         guard let defaults = UserDefaults(suiteName: suite) else { throw FinderRoutingFailure(message: "cannot create isolated drafts") }
         let store = SvnDockStore(service: service, finderSharedStore: shared,
-                                 commitDraftStore: SvnDockCommitDraftStore(defaults: defaults))
+                                 commitDraftStore: SvnDockCommitDraftStore(defaults: defaults, directoryURL: temporary.appendingPathComponent("drafts")))
         guard await store.load() else { throw FinderRoutingFailure(message: "cannot load Finder fixture") }
         return FinderRoutingFixture(temporary: temporary, copy: copy, shared: shared, coordinator: coordinator,
                                      service: service, store: store, defaults: defaults, suite: suite)

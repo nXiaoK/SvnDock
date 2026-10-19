@@ -176,7 +176,7 @@ enum OperationStoreRegressionChecks {
         // This fake only replaces the storage backend. All scheduling, record
         // creation and outcome classification exercise the production store.
         let defaults = OperationResultMemoryDefaults()
-        return SvnDockStore(service: service, commitDraftStore: SvnDockCommitDraftStore(defaults: defaults))
+        return SvnDockStore(service: service, commitDraftStore: SvnDockCommitDraftStore(defaults: defaults, directoryURL: FileManager.default.temporaryDirectory.appendingPathComponent("svndock-draft-checks-\(UUID())")))
     }
 
     private static func waitUntil(_ condition: @MainActor () async -> Bool) async throws {
