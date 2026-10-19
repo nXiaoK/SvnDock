@@ -43,14 +43,17 @@ SvnDock does not invoke Git or intentionally modify `.git`.
 - Context-menu Add and Revert preserve selections and show the affected count;
   the multi-selection inspector summarizes statuses and available actions.
 - Switch between unified, side-by-side and raw diffs with actual file line
-  numbers, hunk navigation, automatic wrapping, full-patch copying and 10–20 pt
-  text sizing. The inspector and standalone window share the same viewer.
+  numbers and native multiline selection. Side-by-side Copy includes only the
+  selected version's source, excluding gutters and alignment gaps. Paired edits
+  receive bounded word highlights. The display menu controls wrapping, 10–20 pt
+  text sizing and full-patch copying; wrapped code keeps its indentation.
+  The inspector and standalone window share the same viewer.
 - Expand commit diffs with **放大查看** (Shift-Command-F) to read changes and
   navigate files. **返回提交** or Escape returns to the draft with its message
   and file selection preserved.
 - Deleted directories show their deletion scope immediately instead of loading
   every descendant's removed content. Large diffs use a clearly marked bounded
-  excerpt; the copy button retains the full retrieved output. These preview
+  excerpt; the copy action retains the full retrieved output. These preview
   limits do not reduce the directory tree committed to SVN.
 - Commit drafts retain their message, included paths and preview per working
   copy across closing and restarting. Filter the checklist by path or show only

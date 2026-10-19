@@ -25,7 +25,7 @@ swiftc -parse-as-library -O -swift-version 6 \
     "${svndock_test_flags[@]}" -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
     -I "$svndock_bin/Modules" \
     SvnDockApp/Models/*.swift SvnDockApp/Store/*.swift \
-    SvnDockApp/Views/DiffContentView.swift SvnDockApp/Views/StatusVisuals.swift \
+    SvnDockApp/Views/Diff*.swift SvnDockApp/Views/StatusVisuals.swift \
     "${svndock_checks[@]}" SvnDockAppTests/SmokeMain.swift \
     "$svndock_bin"/SvnDockCore.build/*.o \
     -o "$svndock_bin/SvnDockAppRegressionSmoke"

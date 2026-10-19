@@ -17,6 +17,14 @@ final class LargeDiffPresentationRegressionTests: XCTestCase {
         try LargeDiffPresentationRegressionChecks.ordinaryDiffRetainsFullPresentation()
     }
 
+    func testInlineHighlightsAndCopyScope() throws {
+        try LargeDiffPresentationRegressionChecks.inlineHighlightsAndCopyScope()
+    }
+
+    func testNativeColumnsAlignAndPreserveSelection() async throws {
+        try await LargeDiffPresentationRegressionChecks.nativeColumnsAlignAndPreserveSelection()
+    }
+
     func testModelRemainsResponsiveAndDiscardsObsoleteLoads() async throws {
         try await LargeDiffPresentationRegressionChecks.modelRemainsResponsiveAndDiscardsObsoleteLoads()
     }

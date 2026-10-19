@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 import SvnDockCore
 #if !SVNDOCK_APP_SMOKE
 @testable import SvnDockApp
@@ -11,6 +12,8 @@ enum LargeDiffPresentationRegressionChecks {
         try longLinesAndManyLinesUseBoundedPreview()
         try unicodeExcerptPreservesValidCharacters()
         try ordinaryDiffRetainsFullPresentation()
+        try inlineHighlightsAndCopyScope()
+        try nativeColumnsAlignAndPreserveSelection()
         try await modelRemainsResponsiveAndDiscardsObsoleteLoads()
         print("Large diff presentation regression checks passed")
     }
@@ -86,6 +89,57 @@ enum LargeDiffPresentationRegressionChecks {
                   && !presentation.sideBySideItems.isEmpty, "ordinary files retain both rendered layouts")
         try check(presentation.additions == 3 && presentation.deletions == 2,
                   "ordinary files retain exact addition and deletion counts")
+    }
+
+    @MainActor
+    static func nativeColumnsAlignAndPreserveSelection() throws {
+        let patch = "--- old\n+++ new\n@@ -1,2 +1,3 @@\n-    let value = \"" + String(repeating: "long source ", count: 24)
+            + "\"\n+    let value = \"short\"\n+inserted\n context\n"
+        let presentation = DiffPresentation(text: patch)
+        let canvas = DiffTextCanvas(frame: NSRect(x: 0, y: 0, width: 620, height: 300))
+        canvas.update(presentation: presentation, sideBySide: true, fontSize: 12, wraps: true, selectedHunk: 0)
+        canvas.layoutSubtreeIfNeeded()
+        let scrolls = canvas.subviews.compactMap { $0 as? NSScrollView }
+        guard scrolls.count == 2, let old = scrolls[0].documentView as? DiffSelectableTextView,
+              let new = scrolls[1].documentView as? DiffSelectableTextView else { throw Failure(message: "native columns are missing") }
+        for index in presentation.oldText.lines.indices {
+            try check(abs(old.rowFrame(at: index).minY - new.rowFrame(at: index).minY) < 1,
+                      "wrapped replacement and insertion rows stay vertically aligned")
+        }
+        let sourceLine = presentation.oldText.lines[1]
+        let paragraph = old.textStorage?.attribute(.paragraphStyle, at: sourceLine.range.location, effectiveRange: nil) as? NSParagraphStyle
+        try check((paragraph?.headIndent ?? 0) > 0, "wrapped continuation lines retain leading indentation")
+        let selection = NSRange(location: sourceLine.sourceRange.location + 4, length: 9)
+        old.setSelectedRange(selection)
+        canvas.update(presentation: presentation, sideBySide: true, fontSize: 16, wraps: false, selectedHunk: 0)
+        canvas.layoutSubtreeIfNeeded()
+        try check(old.selectedRange() == selection, "zoom and wrapping changes preserve native selection")
+        try check(scrolls[0].hasHorizontalScroller && old.bounds.width > scrolls[0].contentSize.width,
+                  "disabling wrapping exposes the complete long source line through horizontal scrolling")
+    }
+
+    static func inlineHighlightsAndCopyScope() throws {
+        let patch = "--- old\n+++ new\n@@ -1,2 +1,3 @@\n-let Year = \"same\";\n+let Code = \"same\";\n+inserted\n context\n@@ -20 +21 @@\n-old last\n\\ No newline at end of file\n+new last\n\\ No newline at end of file\n"
+        let presentation = DiffPresentation(text: patch)
+        let old = presentation.oldText
+        let new = presentation.newText
+        let oldChanges = old.lines.flatMap { line in line.highlights.map { (old.text as NSString).substring(with: NSRange(location: line.range.location + $0.location, length: $0.length)) } }
+        let newChanges = new.lines.flatMap { line in line.highlights.map { (new.text as NSString).substring(with: NSRange(location: line.range.location + $0.location, length: $0.length)) } }
+        try check(oldChanges.contains("Year") && newChanges.contains("Code"), "paired replacements highlight changed tokens")
+        let oldSelection = old.selectedSourceText(in: [NSRange(location: 0, length: old.text.utf16.count)])
+        let newSelection = new.selectedSourceText(in: [NSRange(location: 0, length: new.text.utf16.count)])
+        try check(oldSelection == "let Year = \"same\";\ncontext\nold last", "old-side copy excludes headers, insertions and presentation notices")
+        try check(newSelection == "let Code = \"same\";\ninserted\ncontext\nnew last", "new-side copy preserves source order and absent final newline")
+        var budget = 1_000
+        let unicode = DiffInlineChanges.compare(old: "let 🍎 = Year", new: "let 🍎 = Code", budget: &budget)
+        try check(unicode.old.map { ("let 🍎 = Year" as NSString).substring(with: $0) } == ["Year"],
+                  "inline ranges use UTF-16 offsets after emoji")
+        budget = 0
+        try check(DiffInlineChanges.compare(old: "Year", new: "Code", budget: &budget).old.isEmpty,
+                  "exhausted work budgets retain whole-line highlighting")
+        budget = 2_000_000
+        try check(DiffInlineChanges.compare(old: String(repeating: "x", count: 1_001), new: "new", budget: &budget).old.isEmpty,
+                  "long lines skip word-level comparison")
     }
 
     @MainActor
