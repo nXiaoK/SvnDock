@@ -3,23 +3,18 @@
 set -euo pipefail
 
 repository_root="$(cd "$(dirname "$0")/.." && pwd)"
+source "$repository_root/Scripts/lib/common.sh"
 test_directory="$(mktemp -d "${TMPDIR:-/tmp}/svndock-finder-tests.XXXXXX")"
 trap 'rm -rf "$test_directory"' EXIT
 
 # Reuse the XCTest cases unchanged; these small assertion adapters allow the
 # same cases to run on machines with Command Line Tools and no Xcode/XCTest.
-sed '/^import XCTest$/d; /^@testable import SvnDockFinderExtension$/d' \
-    "$repository_root/FinderExtensionTests/SharedStateStoreTests.swift" \
-    > "$test_directory/SharedStateStoreTests.swift"
-sed '/^import XCTest$/d; /^@testable import SvnDockFinderExtension$/d' \
-    "$repository_root/FinderExtensionTests/FinderMenuSelectionResolverTests.swift" \
-    > "$test_directory/FinderMenuSelectionResolverTests.swift"
-sed '/^import XCTest$/d; /^@testable import SvnDockFinderExtension$/d' \
-    "$repository_root/FinderExtensionTests/FinderBadgePresentationTests.swift" \
-    > "$test_directory/FinderBadgePresentationTests.swift"
-sed '/^import XCTest$/d; /^@testable import SvnDockFinderExtension$/d' \
-    "$repository_root/FinderExtensionTests/FinderBadgeImageTests.swift" \
-    > "$test_directory/FinderBadgeImageTests.swift"
+for source in "$repository_root"/FinderExtensionTests/*Tests.swift; do
+    # The portable configuration has its own compile-and-run entry point.
+    [[ "$(basename "$source")" != PortableDirectoryTests.swift ]] || continue
+    sed '/^import XCTest$/d; /^@testable import SvnDockFinderExtension$/d' \
+        "$source" > "$test_directory/$(basename "$source")"
+done
 
 cat > "$test_directory/Assertions.swift" <<'SWIFT'
 import Foundation
@@ -80,15 +75,9 @@ xcrun swiftc -swift-version 6 -strict-concurrency=complete -warnings-as-errors \
     -D SVNDOCK_LOCAL_SIGNED_BUILD \
     -target "$(uname -m)-apple-macosx14.0" \
     -module-cache-path "$test_directory/ModuleCache" \
-    -framework AppKit \
-    "$repository_root/FinderExtension/SharedModels.swift" \
-    "$repository_root/FinderExtension/SharedContainer.swift" \
-    "$repository_root/FinderExtension/FinderMenuSelectionResolver.swift" \
-    "$repository_root/FinderExtension/FinderBadgeImages.swift" \
-    "$test_directory/SharedStateStoreTests.swift" \
-    "$test_directory/FinderMenuSelectionResolverTests.swift" \
-    "$test_directory/FinderBadgePresentationTests.swift" \
-    "$test_directory/FinderBadgeImageTests.swift" \
+    -framework AppKit -framework FinderSync \
+    "${SVNDOCK_FINDER_SOURCES[@]}" \
+    "$test_directory"/*Tests.swift \
     "$test_directory/Assertions.swift" \
     -o "$test_directory/FinderRegressionTests"
 "$test_directory/FinderRegressionTests"
