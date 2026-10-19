@@ -116,11 +116,15 @@ enum MenuBarStoreRegressionChecks {
         try await waitUntil { await service.statusRequests.count == 2 }
         let latestSelection = Task { await store.selectWorkingCopyFromMenu(latestCopy.id) }
         try await waitUntil { store.selectedWorkingCopyID == latestCopy.id }
+        await latestSelection.value
+        try check(!store.entries.isEmpty && store.entries.allSatisfy { $0.workingCopyID == latestCopy.id },
+                  "the latest copy finishes loading without waiting for the older held scan")
+        let latestEntries = store.entries
         await store.selectedWorkingCopyDidChange(to: slowCopy.id)
-        try check(store.entries.isEmpty, "an obsolete window callback cannot restore stale status")
+        try check(store.selectedWorkingCopyID == latestCopy.id && store.entries == latestEntries,
+                  "an obsolete window callback preserves the completed latest snapshot")
         await service.finishStatus()
         await firstSelection.value
-        await latestSelection.value
         await store.selectedWorkingCopyDidChange(to: latestCopy.id)
         try check(await service.statusRequests.count == 3, "rapid navigation scans each target at most once")
         try check(await service.heldStatusWasCancelled, "leaving a copy cancels its pending status scan")
