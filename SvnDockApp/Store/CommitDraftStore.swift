@@ -42,6 +42,11 @@ final class SvnDockCommitDraftStore {
         let draft: SvnDockCommitDraft
     }
 
+    private struct MessageHistory: Codable {
+        var schemaVersion = 1
+        let messages: [String]
+    }
+
     private struct PendingSave {
         let workingCopy: SvnDockWorkingCopy
         let makeDraft: @MainActor () -> SvnDockCommitDraft
@@ -105,23 +110,47 @@ final class SvnDockCommitDraftStore {
 
     func save(_ draft: SvnDockCommitDraft, for workingCopy: SvnDockWorkingCopy) throws {
         let data = try JSONEncoder().encode(Document(draft: draft))
-        try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
-        let url = fileURL(for: workingCopy)
-        try data.write(to: url, options: [.atomic])
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        try write(data, to: fileURL(for: workingCopy))
         let key = storageKey(for: workingCopy)
         pendingSaves.removeValue(forKey: key)?.task.cancel()
         defaults.removeObject(forKey: key)
     }
 
+    func recentMessages(for workingCopy: SvnDockWorkingCopy) throws -> [String] {
+        let url = messageHistoryURL(for: workingCopy)
+        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+        let history = try JSONDecoder().decode(MessageHistory.self, from: Data(contentsOf: url))
+        guard history.schemaVersion == 1 else { throw CocoaError(.fileReadCorruptFile) }
+        return Array(history.messages.prefix(20))
+    }
+
+    func recordCommittedMessage(_ message: String, for workingCopy: SvnDockWorkingCopy) throws {
+        let message = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !message.isEmpty else { return }
+        let previous = try recentMessages(for: workingCopy)
+        let history = MessageHistory(messages: [message] + previous.filter { $0 != message }.prefix(19))
+        try write(JSONEncoder().encode(history), to: messageHistoryURL(for: workingCopy))
+    }
+
+    private func write(_ data: Data, to url: URL) throws {
+        try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        try data.write(to: url, options: [.atomic])
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
+
     /// Call only after a confirmed commit success, an explicit discard, or
     /// unregistering this working copy. Uncertain results retain the draft.
-    func remove(for workingCopy: SvnDockWorkingCopy) {
+    func remove(for workingCopy: SvnDockWorkingCopy, includingMessageHistory: Bool = false) {
         let key = storageKey(for: workingCopy)
         pendingSaves.removeValue(forKey: key)?.task.cancel()
         defaults.removeObject(forKey: key)
         try? FileManager.default.removeItem(at: fileURL(for: workingCopy))
+        if includingMessageHistory { try? FileManager.default.removeItem(at: messageHistoryURL(for: workingCopy)) }
+    }
+
+    private func messageHistoryURL(for workingCopy: SvnDockWorkingCopy) -> URL {
+        fileURL(for: workingCopy).deletingPathExtension().appendingPathExtension("messages.json")
     }
 
     private func fileURL(for workingCopy: SvnDockWorkingCopy) -> URL {

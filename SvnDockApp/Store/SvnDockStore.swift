@@ -87,6 +87,7 @@ final class SvnDockStore {
     private(set) var finderSelectedTarget: SvnDockFinderTarget?
     private(set) var commitInitialSelectedEntryIDs: Set<SvnDockStatusEntry.ID>?
     private(set) var commitInitiallyExcludedEntryIDs: Set<SvnDockStatusEntry.ID> = []
+    private(set) var commitHistoryWarning: String?
     private(set) var finderBadgeRefreshError: String?
     private(set) var finderIntegrationError: String?
     private(set) var metadataWarningsByWorkingCopyID: [UUID: String] = [:]
@@ -858,7 +859,7 @@ final class SvnDockStore {
         var succeeded = false
         do {
             try await service.unregisterWorkingCopy(id: workingCopy.id)
-            commitDraftStore.remove(for: workingCopy)
+            commitDraftStore.remove(for: workingCopy, includingMessageHistory: true)
             metadataWarningsByWorkingCopyID[workingCopy.id] = nil
             workingCopies.removeAll { $0.id == workingCopy.id }
             if historyTarget?.workingCopy.id == workingCopy.id {
@@ -1112,6 +1113,12 @@ final class SvnDockStore {
 
         if succeeded, !Task.isCancelled {
             commitDraftStore.remove(for: request.workingCopy)
+            do {
+                try commitDraftStore.recordCommittedMessage(request.message, for: request.workingCopy)
+                commitHistoryWarning = nil
+            } catch {
+                commitHistoryWarning = "提交已完成，但最近提交说明未保存：\(error.localizedDescription)"
+            }
         }
         let outcome: SvnDockOperationRecord.Outcome
         if succeeded, !Task.isCancelled {

@@ -84,6 +84,20 @@ enum CommitDraftRegressionChecks {
         drafts.remove(for: copy)
         try await Task.sleep(for: .milliseconds(450))
         try check(try drafts.draft(for: copy) == nil, "confirmed removal cancels delayed writes instead of resurrecting a draft")
+        for index in 0..<25 { try drafts.recordCommittedMessage("message \(index)", for: copy) }
+        try drafts.recordCommittedMessage("message 23", for: copy)
+        let messages = try drafts.recentMessages(for: copy)
+        try check(messages.count == 20 && messages.first == "message 23"
+                    && messages.filter { $0 == "message 23" }.count == 1,
+                  "successful-message history is bounded, newest-first and deduplicated")
+        drafts.remove(for: copy)
+        try check(try drafts.recentMessages(for: copy) == messages,
+                  "clearing a completed draft preserves reusable commit descriptions")
+        try check(try drafts.recentMessages(for: otherRoot).isEmpty,
+                  "recent descriptions are isolated by registration and root")
+        drafts.remove(for: copy, includingMessageHistory: true)
+        try check(try drafts.recentMessages(for: copy).isEmpty,
+                  "unregister cleanup can explicitly remove message history")
     }
 
     private static func checkCommitLifecycle(
@@ -116,9 +130,13 @@ enum CommitDraftRegressionChecks {
         switch result {
         case .success, .successWithFailedRefresh:
             try check(retained == nil, "confirmed success clears draft even if the following refresh fails")
+            try check(try drafts.recentMessages(for: copy) == [draft.message],
+                      "only confirmed commit success records a reusable description")
             try check(!store.isPresentingCommit, "confirmed success closes the commit sheet")
         case .failure, .cancelled, .successThenCancelled:
             try check(retained == draft, "failed and uncertain commit results preserve the complete draft")
+            try check(try drafts.recentMessages(for: copy).isEmpty,
+                      "failed and uncertain commits cannot appear in successful-message history")
         }
     }
 
