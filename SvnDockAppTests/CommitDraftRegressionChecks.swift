@@ -12,7 +12,9 @@ enum CommitDraftRegressionChecks {
             throw DraftCheckFailure(message: "could not create isolated draft storage")
         }
         defer { defaults.removePersistentDomain(forName: suiteName) }
-        let drafts = SvnDockCommitDraftStore(defaults: defaults)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suiteName)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let drafts = SvnDockCommitDraftStore(defaults: defaults, directoryURL: directory)
         let copy = SvnDockWorkingCopy(name: "fixture", rootURL: URL(fileURLWithPath: "/tmp/draft-fixture"))
         let first = SvnDockStatusEntry(workingCopyID: copy.id, relativePath: "src/登录.swift",
                                       nodeKind: .file, status: .modified)
@@ -23,7 +25,7 @@ enum CommitDraftRegressionChecks {
                                       previewRelativePath: first.relativePath)
         try check(try drafts.draft(for: copy) == nil, "new copies have no saved draft")
         try drafts.save(draft, for: copy)
-        let restoredStore = SvnDockCommitDraftStore(defaults: defaults)
+        let restoredStore = SvnDockCommitDraftStore(defaults: defaults, directoryURL: directory)
         let restoredDraft = try restoredStore.draft(for: copy)
         try check(restoredDraft == draft, "message, inclusion and preview survive storage recreation")
         try check(SvnDockCommitDraft.initialIncludedEntryIDs(
@@ -58,6 +60,30 @@ enum CommitDraftRegressionChecks {
         for result in DraftCommitService.Result.allCases {
             try await checkCommitLifecycle(result: result, drafts: drafts)
         }
+
+        let legacyRoot = Data(copy.rootURL.standardizedFileURL.path.utf8).base64EncodedString()
+        let legacyKey = "SvnDock.commitDraft.v1.\(copy.id.uuidString).\(legacyRoot)"
+        drafts.remove(for: copy)
+        defaults.set(try JSONEncoder().encode(draft), forKey: legacyKey)
+        try check(try drafts.draft(for: copy) == draft && defaults.data(forKey: legacyKey) == nil,
+                  "reading a legacy draft migrates it to the versioned file before removing defaults")
+
+        var constructedDraftCount = 0
+        for index in 0..<20 {
+            drafts.scheduleSave(for: copy) {
+                constructedDraftCount += 1
+                return SvnDockCommitDraft(message: "message \(index)", includedRelativePaths: [first.relativePath],
+                                         previewRelativePath: first.relativePath)
+            }
+        }
+        try check(constructedDraftCount == 0, "typing does not encode or construct the selected-path draft")
+        try drafts.flush(for: copy)
+        try check(constructedDraftCount == 1 && (try drafts.draft(for: copy))?.message == "message 19",
+                  "closing flushes only the latest pending edit")
+        drafts.scheduleSave(for: copy) { draft }
+        drafts.remove(for: copy)
+        try await Task.sleep(for: .milliseconds(450))
+        try check(try drafts.draft(for: copy) == nil, "confirmed removal cancels delayed writes instead of resurrecting a draft")
     }
 
     private static func checkCommitLifecycle(

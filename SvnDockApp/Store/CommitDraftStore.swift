@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Application-private editing state. These paths describe inclusion choices;
@@ -36,26 +37,97 @@ struct SvnDockCommitDraft: Codable, Equatable, Sendable {
 
 @MainActor
 final class SvnDockCommitDraftStore {
-    private let defaults: UserDefaults
+    private struct Document: Codable {
+        var schemaVersion = 1
+        let draft: SvnDockCommitDraft
+    }
 
-    init(defaults: UserDefaults = .standard) {
+    private struct PendingSave {
+        let workingCopy: SvnDockWorkingCopy
+        let makeDraft: @MainActor () -> SvnDockCommitDraft
+        let task: Task<Void, Never>
+    }
+
+    private let defaults: UserDefaults
+    private let directoryURL: URL
+    private var pendingSaves: [String: PendingSave] = [:]
+
+    init(defaults: UserDefaults = .standard, directoryURL: URL? = nil) {
         self.defaults = defaults
+        self.directoryURL = directoryURL ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("SvnDock/CommitDrafts", isDirectory: true)
     }
 
     func draft(for workingCopy: SvnDockWorkingCopy) throws -> SvnDockCommitDraft? {
+        if let pending = pendingSaves[storageKey(for: workingCopy)] { return pending.makeDraft() }
+        let url = fileURL(for: workingCopy)
+        if FileManager.default.fileExists(atPath: url.path) {
+            let document = try JSONDecoder().decode(Document.self, from: Data(contentsOf: url))
+            guard document.schemaVersion == 1 else {
+                throw CocoaError(.fileReadUnknownStringEncoding)
+            }
+            return document.draft
+        }
         guard let data = defaults.data(forKey: storageKey(for: workingCopy)) else { return nil }
-        return try JSONDecoder().decode(SvnDockCommitDraft.self, from: data)
+        let legacy = try JSONDecoder().decode(SvnDockCommitDraft.self, from: data)
+        // Remove the legacy value only after the replacement is durable.
+        try save(legacy, for: workingCopy)
+        return legacy
+    }
+
+    func scheduleSave(
+        for workingCopy: SvnDockWorkingCopy,
+        makeDraft: @escaping @MainActor () -> SvnDockCommitDraft,
+        onError: @escaping @MainActor (Error) -> Void = { _ in }
+    ) {
+        let key = storageKey(for: workingCopy)
+        pendingSaves[key]?.task.cancel()
+        let task = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(400))
+                try self?.flush(for: workingCopy)
+            } catch is CancellationError {
+                return
+            } catch {
+                onError(error)
+            }
+        }
+        pendingSaves[key] = PendingSave(workingCopy: workingCopy, makeDraft: makeDraft,
+                                        task: task)
+    }
+
+    func flush(for workingCopy: SvnDockWorkingCopy) throws {
+        let key = storageKey(for: workingCopy)
+        guard let pending = pendingSaves[key] else { return }
+        let draft = pending.makeDraft()
+        try save(draft, for: pending.workingCopy)
     }
 
     func save(_ draft: SvnDockCommitDraft, for workingCopy: SvnDockWorkingCopy) throws {
-        let data = try JSONEncoder().encode(draft)
-        defaults.set(data, forKey: storageKey(for: workingCopy))
+        let data = try JSONEncoder().encode(Document(draft: draft))
+        try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let url = fileURL(for: workingCopy)
+        try data.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        let key = storageKey(for: workingCopy)
+        pendingSaves.removeValue(forKey: key)?.task.cancel()
+        defaults.removeObject(forKey: key)
     }
 
-    /// Call only after a confirmed commit success, or an explicit discard.
-    /// Failure and an uncertain server result must leave the draft intact.
+    /// Call only after a confirmed commit success, an explicit discard, or
+    /// unregistering this working copy. Uncertain results retain the draft.
     func remove(for workingCopy: SvnDockWorkingCopy) {
-        defaults.removeObject(forKey: storageKey(for: workingCopy))
+        let key = storageKey(for: workingCopy)
+        pendingSaves.removeValue(forKey: key)?.task.cancel()
+        defaults.removeObject(forKey: key)
+        try? FileManager.default.removeItem(at: fileURL(for: workingCopy))
+    }
+
+    private func fileURL(for workingCopy: SvnDockWorkingCopy) -> URL {
+        let digest = SHA256.hash(data: Data(workingCopy.rootURL.standardizedFileURL.path.utf8))
+            .map { String(format: "%02x", $0) }.joined()
+        return directoryURL.appendingPathComponent("\(workingCopy.id.uuidString)-\(digest).json")
     }
 
     private func storageKey(for workingCopy: SvnDockWorkingCopy) -> String {

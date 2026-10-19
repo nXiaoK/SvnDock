@@ -787,6 +787,8 @@ final class SvnDockStore: ObservableObject {
         var succeeded = false
         do {
             try await service.unregisterWorkingCopy(id: workingCopy.id)
+            commitDraftStore.remove(for: workingCopy)
+            metadataWarningsByWorkingCopyID[workingCopy.id] = nil
             workingCopies.removeAll { $0.id == workingCopy.id }
             if historyTarget?.workingCopy.id == workingCopy.id {
                 clearHistory()
