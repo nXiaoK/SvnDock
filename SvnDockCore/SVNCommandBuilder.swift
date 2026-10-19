@@ -224,12 +224,7 @@ public struct SVNCommandBuilder: Sendable {
             )
             // Keep small additions directly readable in argv while avoiding
             // process argument limits for large selections or long UTF-8 paths.
-            if targets.count > 1_000 || targets.reduce(0, { $0 + $1.utf8.count + 1 }) > 64_000 {
-                appendFileTargets(targets, to: &arguments, files: &argumentFiles)
-            } else {
-                arguments.append("--")
-                arguments.append(contentsOf: targets)
-            }
+            appendTargets(targets, to: &arguments, files: &argumentFiles)
 
         case let .delete(paths):
             // Only schedule local working-copy deletion. Keeping disk content
@@ -251,12 +246,7 @@ public struct SVNCommandBuilder: Sendable {
                 command: "revert",
                 escapePegRevision: true
             )
-            if targets.count > 1_000 || targets.reduce(0, { $0 + $1.utf8.count + 1 }) > 64_000 {
-                appendFileTargets(targets, to: &arguments, files: &argumentFiles)
-            } else {
-                arguments.append("--")
-                arguments.append(contentsOf: targets)
-            }
+            appendTargets(targets, to: &arguments, files: &argumentFiles)
 
         case .cleanup:
             arguments = ["cleanup"]
@@ -400,13 +390,9 @@ public struct SVNCommandBuilder: Sendable {
         case let .resolve(paths, accept):
             arguments = ["resolve", "--accept", accept.rawValue, "--depth", "empty"]
             appendCommonOptions(to: &arguments)
-            arguments.append("--")
-            arguments.append(contentsOf: try requiredSafePaths(
-                paths,
-                root: root,
-                command: "resolve",
-                escapePegRevision: true
-            ))
+            appendTargets(try requiredSafePaths(
+                paths, root: root, command: "resolve", escapePegRevision: true
+            ), to: &arguments, files: &argumentFiles)
 
         case let .properties(paths):
             arguments = ["proplist", "--xml", "--verbose"]
@@ -474,6 +460,15 @@ public struct SVNCommandBuilder: Sendable {
             throw SVNCommandBuilderError.invalidArgument("Invalid SVN repository URL")
         }
         return url.absoluteString + "@" + String(revision)
+    }
+
+    private func appendTargets(_ targets: [String], to arguments: inout [String], files: inout [ProcessArgumentFile]) {
+        if targets.count > 1_000 || targets.reduce(0, { $0 + $1.utf8.count + 1 }) > 64_000 {
+            appendFileTargets(targets, to: &arguments, files: &files)
+        } else {
+            arguments.append("--")
+            arguments.append(contentsOf: targets)
+        }
     }
 
     private func appendFileTargets(

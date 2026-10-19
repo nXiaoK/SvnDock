@@ -183,6 +183,30 @@ final class SVNCommandBuilderTests: XCTestCase {
         XCTAssertEqual(try invocation(unicode).argumentFiles.count, 1)
     }
 
+    func testResolveUsesNativeTargetsFallbackWithoutChangingTheChoiceOrDepth() throws {
+        let paths = (0..<4_100).map { "conflict-\($0).txt" } + ["trailing ", "line\nbreak"]
+        let invocation = try SVNCommandBuilder(executableURL: executableURL).makeInvocation(
+            for: .resolve(paths: paths, accept: .working), in: WorkingCopy(localPath: rootURL))
+        XCTAssertEqual(Array(invocation.arguments.prefix(5)), ["resolve", "--accept", "working", "--depth", "empty"])
+        XCTAssertEqual(invocation.argumentFiles.first?.contents,
+                       Data((paths.dropLast(2).map { "./" + $0 }.joined(separator: "\n") + "\n").utf8))
+        XCTAssertEqual(Array(invocation.arguments.suffix(3)), ["--", "trailing ", "line\nbreak"])
+    }
+
+    func testCommandsWithoutBulkTargetsSupportKeepTheirBoundedArgumentFailure() async throws {
+        let paths = (0..<4_100).map { "file-\($0).txt" }
+        let builder = try SVNCommandBuilder(executableURL: executableURL)
+        for operation in [SVNOperationKind.status(.init(paths: paths)), .diff(paths: paths),
+                          .properties(paths: paths), .log(paths: paths, limit: 10)] {
+            let invocation = try builder.makeInvocation(for: operation, in: WorkingCopy(localPath: rootURL))
+            XCTAssertTrue(invocation.argumentFiles.isEmpty)
+            do {
+                _ = try await ProcessRunner().run(invocation)
+                XCTFail("Unsupported bulk targets must fail explicitly before launching")
+            } catch ProcessRunnerError.invalidInvocation { }
+        }
+    }
+
     func testLargeAddRejectsEntireSelectionContainingOutsidePath() throws {
         let paths = (0..<4_100).map { "file-\($0).txt" } + ["../outside.txt"]
         XCTAssertThrowsError(try SVNCommandBuilder(executableURL: executableURL).makeInvocation(
@@ -286,7 +310,8 @@ final class SVNCommandBuilderTests: XCTestCase {
             .infoTargets(paths: paths),
             .add(paths: paths, parents: false, force: false, depth: nil),
             .delete(paths: paths),
-            .revert(paths: paths, depth: .empty)
+            .revert(paths: paths, depth: .empty),
+            .resolve(paths: paths, accept: .working)
         ]
         let expectedFile = Data(((ordinary + [" leading space", "tab\tinside", "peg@ @"])
             .map { "./" + $0 }.joined(separator: "\n") + "\n").utf8)

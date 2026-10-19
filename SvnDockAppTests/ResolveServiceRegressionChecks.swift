@@ -7,6 +7,7 @@ import SvnDockCore
 enum ResolveServiceRegressionChecks {
     @discardableResult
     static func run() async throws -> Bool {
+        try await largeSelectionPreflightsEveryTargetBeforeOneMutation()
         try await verificationResultsAndBoundaries()
         guard let executable = SVNExecutableLocator.defaultCandidatePaths.map({ URL(fileURLWithPath: $0) })
             .first(where: {
@@ -19,6 +20,37 @@ enum ResolveServiceRegressionChecks {
         try await realConflictChecks(executable: executable)
         print("Resolve service checks passed: post-command verification, text/property conflicts, selected scope and WC boundaries")
         return true
+    }
+
+    private static func largeSelectionPreflightsEveryTargetBeforeOneMutation() async throws {
+        let temporary = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        let root = temporary.appendingPathComponent("wc", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        let paths = (0..<4_100).map { String(repeating: "长", count: 40) + String($0) + ".txt" }.sorted()
+        let copy = SvnDockWorkingCopy(name: "bulk resolve fixture", rootURL: root)
+        for rejectLast in [false, true] {
+            let runner = BulkResolveFixtureRunner(root: root, paths: paths, rejectedPath: rejectLast ? paths.last : nil)
+            let service = try service(root: temporary.appendingPathComponent(UUID().uuidString),
+                                      executable: URL(fileURLWithPath: "/usr/bin/true"), runner: runner)
+            do {
+                try await service.resolve(relativePaths: paths, using: .working, in: copy)
+                try check(!rejectLast, "a non-conflicted target in the last read batch must reject the entire selection")
+            } catch SvnDockServiceError.noConflictedFiles {
+                try check(rejectLast, "valid conflicts must survive all read batches")
+            }
+            let commands = await runner.invocations
+            let mutation = commands.firstIndex { $0.arguments.first == "resolve" }
+            try check(commands.filter { $0.arguments.first == "resolve" }.count == (rejectLast ? 0 : 1),
+                      "large resolve executes exactly once only after every target passes preflight")
+            if let mutation {
+                try check(commands[mutation].argumentFiles.count == 1, "large resolve uses the native targets file")
+                let preflight = commands[..<mutation].filter { $0.arguments.first == "status" }
+                let verification = commands[(mutation + 1)...].filter { $0.arguments.first == "status" }
+                try check(preflight.count > 1 && preflight.count == verification.count,
+                          "bounded status batches cover both preflight and verification")
+            }
+        }
     }
 
     private static func verificationResultsAndBoundaries() async throws {
@@ -150,6 +182,12 @@ enum ResolveServiceRegressionChecks {
                   && afterTree.contains { $0.path == "sibling.txt" && $0.status == .conflicted },
                   "missing-file tree conflicts can be verified and resolved without clearing siblings")
         try check(await runner.resolveCount == 3, "each user-selected resolution mutates exactly once")
+        let bulk = try SVNCommandBuilder(executableURL: executable).makeInvocation(
+            for: .resolve(paths: Array(repeating: "sibling.txt", count: 4_100), accept: .working),
+            in: WorkingCopy(localPath: root))
+        try check(bulk.argumentFiles.count == 1, "native integration exercises the targets fallback")
+        let resolved = try await runner.run(bulk)
+        try check(resolved.succeeded, "the installed SVN accepts resolve's targets file")
     }
 
     private static func service(root: URL, executable: URL, runner: any ProcessRunning) throws -> CoreSvnDockService {
@@ -170,6 +208,44 @@ enum ResolveServiceRegressionChecks {
 }
 
 private struct ResolveCheckFailure: Error { let message: String }
+
+private actor BulkResolveFixtureRunner: ProcessRunning {
+    let root: URL
+    let paths: [String]
+    let rejectedPath: String?
+    private var resolved = false
+    private(set) var invocations: [ProcessInvocation] = []
+
+    init(root: URL, paths: [String], rejectedPath: String?) {
+        self.root = root; self.paths = paths; self.rejectedPath = rejectedPath
+    }
+
+    func run(_ invocation: ProcessInvocation) async throws -> ProcessResult {
+        invocations.append(invocation)
+        let text: String
+        switch invocation.arguments.first {
+        case "status":
+            guard let separator = invocation.arguments.firstIndex(of: "--") else {
+                throw ResolveCheckFailure(message: "status must use explicit bounded local targets")
+            }
+            let batch = Array(invocation.arguments[(separator + 1)...])
+            guard batch.count <= 512, batch.reduce(0, { $0 + $1.utf8.count + 1 }) <= 32_000 else {
+                throw ResolveCheckFailure(message: "status exceeded the read batch's argv budget")
+            }
+            text = "<status><target path=\".\">" + (resolved ? "" : batch.map {
+                "<entry path=\"\($0)\"><wc-status item=\"\($0 == rejectedPath ? "normal" : "conflicted")\" props=\"none\"/></entry>"
+            }.joined()) + "</target></status>"
+        case "info":
+            text = "<info>" + paths.map {
+                "<entry kind=\"file\" path=\"\($0)\"><wc-info><wcroot-abspath>\(root.path)</wcroot-abspath></wc-info></entry>"
+            }.joined() + "</info>"
+        case "resolve": resolved = true; text = ""
+        default: throw ResolveCheckFailure(message: "unexpected bulk resolve command")
+        }
+        return ProcessResult(terminationStatus: 0, terminationReason: .exit,
+                             standardOutput: Data(text.utf8), standardError: Data())
+    }
+}
 
 private actor ResolveVerificationFixtureRunner: ProcessRunning {
     enum Outcome: CaseIterable, Sendable {

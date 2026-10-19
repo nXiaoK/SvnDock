@@ -241,6 +241,14 @@ automatic repair pass remains future work.
 - Treat remote status as an explicit network check. A clean local badge does
   not claim the working copy is current with the server.
 
+Large resolve selections use one native targets file for the mutation. Status
+preflight and verification have no targets-file option, so they run in bounded
+read-only batches under the same working-copy lease, with all preflight reads
+and ownership checks completed before the single mutation. Unsupported bulk
+diff/proplist/status calls keep explicit argument-limit errors. Although SVN
+lists `log --targets`, working-copy history accepts only one target; it is not a
+bulk-history fallback.
+
 ## App snapshot mapping
 
 The service captures SVN status and directory snapshots under their existing

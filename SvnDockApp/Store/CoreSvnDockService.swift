@@ -1065,10 +1065,26 @@ actor CoreSvnDockService: SvnDockServicing {
         let executableURL = try executableLocator.locate()
         let builder = try SVNCommandBuilder(executableURL: executableURL)
         let targets = Array(Set(try builder.normalizedLocalPaths(relativePaths, in: coreCopy, command: "resolve"))).sorted()
-        let statusInvocation = try builder.makeInvocation(
-            for: .status(SVNStatusOptions(depth: .empty, paths: targets)),
-            in: coreCopy
-        )
+        // `status` has no --targets support. Bound only these read-only
+        // preflight/verification calls; resolve remains one mutation after all
+        // targets have passed the same working-copy lease's checks.
+        var statusInvocations: [ProcessInvocation] = []
+        var batch: [String] = []
+        var byteCount = 0
+        for target in targets {
+            let targetBytes = target.utf8.count + (target.contains("@") ? 2 : 1)
+            if !batch.isEmpty && (batch.count >= 512 || byteCount + targetBytes > 32_000) {
+                statusInvocations.append(try builder.makeInvocation(for: .status(.init(depth: .empty, paths: batch)), in: coreCopy))
+                batch.removeAll(keepingCapacity: true)
+                byteCount = 0
+            }
+            batch.append(target)
+            byteCount += targetBytes
+        }
+        if !batch.isEmpty {
+            statusInvocations.append(try builder.makeInvocation(for: .status(.init(depth: .empty, paths: batch)), in: coreCopy))
+        }
+        let statusReads = statusInvocations
         let infoInvocation = try builder.makeInvocation(for: .infoTargets(paths: targets), in: coreCopy)
         let resolveInvocation = try builder.makeInvocation(
             for: .resolve(paths: targets, accept: choice),
@@ -1084,18 +1100,11 @@ actor CoreSvnDockService: SvnDockServicing {
                     in: coreCopy
                 )
 
-                let statusResult = try await runner.run(statusInvocation)
-                guard statusResult.succeeded else {
-                    throw SVNProcessFailure(result: statusResult)
-                }
-                let currentEntries = try SVNXMLParser.parseStatus(
-                    statusResult.standardOutput,
-                    workingCopyURL: coreCopy.localPath
-                )
+                let currentEntries = try await Self.conflictStatuses(statusReads, in: coreCopy, runner: runner)
                 try Self.validateConflictTargets(
                     targets,
                     resolution: resolution,
-                    entries: currentEntries,
+                    entriesByPath: currentEntries,
                     in: coreCopy
                 )
                 try Self.validateConflictReplacementFiles(targets, resolution: resolution, in: coreCopy)
@@ -1104,11 +1113,12 @@ actor CoreSvnDockService: SvnDockServicing {
                 let infoResult = try await runner.run(infoInvocation)
                 guard infoResult.succeeded else { throw SVNProcessFailure(result: infoResult) }
                 let infos = try SVNXMLParser.parseInfos(infoResult.standardOutput)
+                let infoByPath = Dictionary(infos.map { (Self.absoluteURL(for: $0.path, in: coreCopy).path, $0) },
+                                            uniquingKeysWith: { first, _ in first })
                 let root = coreCopy.localPath.resolvingSymlinksInPath().standardizedFileURL
                 for target in targets {
-                    guard let info = infos.first(where: {
-                        Self.absoluteURL(for: $0.path, in: coreCopy) == Self.absoluteURL(for: target, in: coreCopy)
-                    }), info.workingCopyRootURL?.resolvingSymlinksInPath().standardizedFileURL == root else {
+                    guard let info = infoByPath[Self.absoluteURL(for: target, in: coreCopy).path],
+                          info.workingCopyRootURL?.resolvingSymlinksInPath().standardizedFileURL == root else {
                         throw SvnDockServiceError.unavailable("无法确认“\(target)”属于当前工作副本，请单独打开所属工作副本后处理冲突。")
                     }
                 }
@@ -1125,21 +1135,17 @@ actor CoreSvnDockService: SvnDockServicing {
                 guard resolveResult.succeeded else {
                     throw SVNProcessFailure(result: resolveResult)
                 }
-                let verifiedEntries: [SvnDockCore.StatusEntry]
+                let verifiedEntries: [String: SvnDockCore.StatusEntry]
                 do {
                     try Self.validateResolvedBoundary(relativePaths: targets, in: coreCopy)
-                    let verification = try await runner.run(statusInvocation)
-                    guard verification.succeeded else { throw SVNProcessFailure(result: verification) }
-                    verifiedEntries = try SVNXMLParser.parseStatus(
-                        verification.standardOutput, workingCopyURL: coreCopy.localPath
-                    )
+                    verifiedEntries = try await Self.conflictStatuses(statusReads, in: coreCopy, runner: runner)
                 } catch {
                     throw SvnDockResolveVerificationError.statusUnavailable(
                         detail: error is CancellationError ? "状态核验已取消。" : error.localizedDescription
                     )
                 }
                 let remaining = targets.filter { target in
-                    guard let entry = Self.statusEntry(for: target, entries: verifiedEntries, in: coreCopy) else { return false }
+                    guard let entry = verifiedEntries[Self.absoluteURL(for: target, in: coreCopy).path] else { return false }
                     return entry.status == .conflicted || entry.propertyStatus == .conflicted || entry.isTreeConflicted
                 }
                 guard remaining.isEmpty else {
@@ -1641,18 +1647,29 @@ actor CoreSvnDockService: SvnDockServicing {
         }
     }
 
+    private static func conflictStatuses(_ invocations: [ProcessInvocation], in copy: SvnDockCore.WorkingCopy,
+                                         runner: any ProcessRunning) async throws -> [String: SvnDockCore.StatusEntry] {
+        var entries: [String: SvnDockCore.StatusEntry] = [:]
+        for invocation in invocations {
+            try Task.checkCancellation()
+            let result = try await runner.run(invocation)
+            guard result.succeeded else { throw SVNProcessFailure(result: result) }
+            for entry in try SVNXMLParser.parseStatus(result.standardOutput, workingCopyURL: copy.localPath) {
+                let path = absoluteURL(for: entry.path, in: copy).path
+                if entries[path] == nil { entries[path] = entry }
+            }
+        }
+        return entries
+    }
+
     private static func validateConflictTargets(
         _ relativePaths: [String],
         resolution: SvnDockConflictResolution,
-        entries: [SvnDockCore.StatusEntry],
+        entriesByPath: [String: SvnDockCore.StatusEntry],
         in workingCopy: SvnDockCore.WorkingCopy
     ) throws {
         for relativePath in relativePaths {
-            guard let entry = statusEntry(
-                for: relativePath,
-                entries: entries,
-                in: workingCopy
-            ), entry.status == .conflicted
+            guard let entry = entriesByPath[absoluteURL(for: relativePath, in: workingCopy).path], entry.status == .conflicted
                 || entry.propertyStatus == .conflicted
                 || entry.isTreeConflicted else {
                 throw SvnDockServiceError.noConflictedFiles
