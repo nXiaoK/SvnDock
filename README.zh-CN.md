@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-![版本](https://img.shields.io/badge/version-0.4.1-blue)
+![版本](https://img.shields.io/badge/version-0.5.0-blue)
 ![macOS](https://img.shields.io/badge/macOS-14%2B-black?logo=apple)
 ![Swift 工具链](https://img.shields.io/badge/Swift_6-toolchain-orange?logo=swift)
 ![许可证](https://img.shields.io/badge/license-MIT-green)
@@ -11,7 +11,7 @@ SvnDock 是一款原生 macOS SVN 客户端，专注多工作副本管理与 Fin
 右键集成。它把常用 SVN 操作放到文件旁边，不需要依赖 IDE。SVN 工作副本中也可以
 同时存在 Git 仓库：SvnDock 不会调用 Git，也不会主动修改 `.git`。
 
-> SvnDock 目前处于开发预览阶段。0.4.1 已覆盖主要工作副本操作和 Finder Sync
+> SvnDock 目前处于开发预览阶段。0.5.0 已覆盖主要工作副本操作和 Finder Sync
 > 扩展。[GitHub Releases](https://github.com/nXiaoK/SvnDock/releases) 提供自动构建的
 > arm64、x64 DMG 测试包，使用可跨账号运行的 ad-hoc 签名，尚未配置 Developer ID
 > 签名与 Apple 公证。
@@ -149,12 +149,12 @@ provisioning profile 或公证票据，共享数据路径也会绑定到执行�
 
 也可从 SvnDock 设置中的 **打开 Finder 扩展设置…** 直接进入系统管理界面。
 保持 App 运行，Finder 当前浏览目录的状态会自动刷新：绿色勾表示未修改，
-黄色笔表示已修改，红色警告表示冲突，蓝色加号表示已添加；灰色符号区分
+黄色笔表示已修改，红色警告表示冲突，绿色加号表示已添加；灰色符号区分
 未纳管、已忽略、待确认和待刷新。这些状态使用 Finder Sync 角标显示，
 不会写入 Finder 标签或文件扩展属性。角标位置由 Finder 决定：已验证的
 macOS 15.5 列表视图将角标显示在名称列右侧，其他系统版本或视图可能不同。
 
-0.4.1 将角标渲染为位图，并为填充图形使用独立的前景颜色，让勾、笔、加号和
+角标以位图渲染，并为填充图形使用独立的前景颜色，让勾、笔、加号和
 警告符号在彩色背景上保持清晰。
 
 右键文件 → **SvnDock**，可以提交本次选择、查看该文件的历史或本地差异。

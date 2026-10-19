@@ -3,11 +3,28 @@
 Notable user-facing changes to SvnDock are recorded here. This project follows
 [Semantic Versioning](https://semver.org/) while it is in active development.
 Source marketing versions are defined in `project.yml` and can include
-development prereleases. Changes after the documented 0.3.0 release remain
-grouped below until a verified versioned release is cut; development build
-tags do not establish a separate release history.
+development prereleases. The 0.5.0 section collects changes since the documented
+0.3.0 release; development build tags do not establish separate release history.
+The version remains unreleased until its distribution checks are complete.
 
-## [Unreleased]
+## [0.5.0] - Unreleased
+
+### Changed
+
+- Use a compact native toolbar, consistent status badges and a virtualized
+  outline with native keyboard navigation. Keep file names in the normal text
+  color and display added files with green plus badges in both App and Finder.
+- Split workspace, status, selection, inspector, commit, Finder and operation
+  state into observable owners. Independent working copies remain browsable
+  during operations, with per-copy cancellation and cached status trees.
+- Render diffs with native multiline selection, aligned side-by-side text,
+  bounded word highlights, configurable wrapping and UTF-8/GB18030 decoding.
+- Keep drafts in recoverable files with debounced saves and retain recent
+  successful commit descriptions. Optional local file-event refresh is off
+  by default.
+- Package committed source with version, revision, architecture, checksum and
+  verified ZIP metadata. Branch pushes run CI; version tags and manual requests
+  control release publication.
 
 ### Added
 
@@ -68,6 +85,13 @@ tags do not establish a separate release history.
   counts, a detail toggle and full-path search.
 
 ### Fixed
+
+- Preserve literal Unicode path bytes, declare UTF-8 for commit messages and
+  properties, and keep whitespace changes in SVN's unified diffs.
+- Retain repository identity after metadata-read failures, reject duplicate
+  registrations and retired identities, and expose Finder integration failures.
+- Coordinate filesystem leases without blocking Swift's cooperative executor
+  and decode sharded Finder badge snapshots away from the main thread.
 
 - Use one system file picker for working-copy registration and historical file
   selection, so adding a working copy opens its directory dialog again.
