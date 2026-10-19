@@ -9,9 +9,36 @@ import SvnDockCore
 @MainActor
 enum StoreProgressRegressionChecks {
     static func run() async throws {
+        try progressSnapshotsRemainIndependent()
         try await commitReportsLiveProgressWithoutInvalidatingTheStore()
         try await updateProgressTracksEachCopyAndRejectsLateReports()
         try await unsuccessfulCommitClearsProgress()
+    }
+
+    static func progressSnapshotsRemainIndependent() throws {
+        let model = SvnDockTransferProgressModel()
+        let firstID = UUID()
+        let secondID = UUID()
+        var first = SvnDockTransferProgress(operationID: UUID(), workingCopyID: firstID, kind: .updating,
+            phase: "first", workingCopyName: "first", startedAt: Date(timeIntervalSince1970: 1))
+        var second = SvnDockTransferProgress(operationID: UUID(), workingCopyID: secondID, kind: .committing,
+            phase: "second", workingCopyName: "second", startedAt: Date(timeIntervalSince1970: 2))
+        model.begin(first)
+        model.begin(second)
+        first.processedItems = 42
+        model.update(first)
+        try check(model.snapshot?.operationID == second.operationID
+                    && model.snapshot(forWorkingCopyID: firstID)?.processedItems == 42,
+                  "parallel progress reports update their own operation and working-copy slice")
+        model.finish(operationID: second.operationID)
+        second.processedItems = 99
+        model.update(second)
+        try check(model.snapshot?.operationID == first.operationID
+                    && model.snapshotsByWorkingCopyID[secondID] == nil,
+                  "finishing a newer operation restores the older live snapshot and ignores late output")
+        model.finish(operationID: first.operationID)
+        try check(model.snapshot == nil && model.snapshotsByWorkingCopyID.isEmpty,
+                  "the final operation releases every progress slice")
     }
 
     static func commitReportsLiveProgressWithoutInvalidatingTheStore() async throws {

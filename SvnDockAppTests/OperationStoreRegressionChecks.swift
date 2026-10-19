@@ -85,6 +85,10 @@ enum OperationStoreRegressionChecks {
         let copies = store.workingCopies
         let operation = Task { await store.update(workingCopyIDs: Set(copies.map(\.id))) }
         try await waitUntil { await service.isHoldingUpdate }
+        try check(store.operationsByWorkingCopyID[copies[0].id] == nil
+                    && store.operationsByWorkingCopyID[copies[1].id]?.kind == .updating
+                    && !store.canCancelActiveOperation(for: copies[0].id),
+                  "a batch releases completed copies and exposes cancellation only for its current step")
         operation.cancel()
         await service.releaseHeldUpdate()
         let succeeded = await operation.value

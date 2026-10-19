@@ -5,38 +5,40 @@ extension SvnDockStore {
     func beginTransferProgress(kind: SvnDockOperationKind, workingCopy: SvnDockWorkingCopy,
                                selectedItemCount: Int? = nil, totalWorkingCopies: Int = 1) -> UUID {
         let id = UUID()
-        transferProgress.snapshot = SvnDockTransferProgress(operationID: id, kind: kind,
+        transferProgress.begin(SvnDockTransferProgress(operationID: id,
+            workingCopyID: kind == .checkingOut ? nil : workingCopy.id, kind: kind,
             phase: kind == .committing ? "正在检查提交内容…" : kind == .checkingOut ? "正在准备检出…" : "正在准备更新…",
             selectedItemCount: selectedItemCount, workingCopyName: workingCopy.name,
-            totalWorkingCopies: totalWorkingCopies, startedAt: .now)
+            totalWorkingCopies: totalWorkingCopies, startedAt: .now))
         return id
     }
 
     func endTransferProgress(id: UUID) {
-        guard transferProgress.snapshot?.operationID == id else { return }
-        transferProgress.snapshot = nil
+        transferProgress.finish(operationID: id)
     }
 
     func selectTransferWorkingCopy(_ copy: SvnDockWorkingCopy, index: Int, id: UUID) {
-        guard var value = transferProgress.snapshot, value.operationID == id else { return }
+        guard var value = transferProgress.value(for: id) else { return }
+        value.workingCopyID = copy.id
         value.workingCopyName = copy.name
         value.completedWorkingCopies = index
         value.processedItems = 0
         value.currentPath = nil
         value.phase = "正在准备更新…"
-        transferProgress.snapshot = value
+        transferProgress.update(value)
     }
 
     func completeTransferWorkingCopy(_ count: Int, id: UUID) {
-        guard var value = transferProgress.snapshot, value.operationID == id else { return }
+        guard var value = transferProgress.value(for: id) else { return }
         value.completedWorkingCopies = count
-        transferProgress.snapshot = value
+        if count < value.totalWorkingCopies { value.workingCopyID = nil }
+        transferProgress.update(value)
     }
 
     func setTransferProgressPhase(_ phase: String, id: UUID) {
-        guard var value = transferProgress.snapshot, value.operationID == id else { return }
+        guard var value = transferProgress.value(for: id) else { return }
         value.phase = phase
-        transferProgress.snapshot = value
+        transferProgress.update(value)
     }
 
     /// Consume cumulative snapshots through a one-element mailbox. Output
@@ -68,7 +70,7 @@ extension SvnDockStore {
     }
 
     private func applyTransferReport(_ report: SVNProgressSnapshot, id: UUID) {
-        guard var value = transferProgress.snapshot, value.operationID == id else { return }
+        guard var value = transferProgress.value(for: id) else { return }
         value.processedItems = max(value.processedItems, report.processedItemCount)
         value.currentPath = report.currentPath
         switch report.phase {
@@ -81,6 +83,6 @@ extension SvnDockStore {
         case .awaitingServer:
             value.phase = value.kind == .committing ? "等待仓库确认…" : value.kind == .checkingOut ? "正在校验检出结果…" : "正在完成更新…"
         }
-        if value != transferProgress.snapshot { transferProgress.snapshot = value }
+        if value != transferProgress.value(for: id) { transferProgress.update(value) }
     }
 }

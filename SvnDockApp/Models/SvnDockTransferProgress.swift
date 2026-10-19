@@ -5,6 +5,7 @@ import Foundation
 /// a directory notification can cover thousands of descendants.
 struct SvnDockTransferProgress: Equatable, Sendable {
     var operationID: UUID
+    var workingCopyID: UUID? = nil
     var kind: SvnDockOperationKind
     var phase: String
     var currentPath: String? = nil
@@ -20,5 +21,41 @@ struct SvnDockTransferProgress: Equatable, Sendable {
 /// status list or commit sheet. Only the small progress view observes this.
 @MainActor
 final class SvnDockTransferProgressModel: ObservableObject {
-    @Published var snapshot: SvnDockTransferProgress?
+    @Published private(set) var snapshot: SvnDockTransferProgress?
+    @Published private(set) var snapshotsByWorkingCopyID: [UUID: SvnDockTransferProgress] = [:]
+    private var snapshotsByOperationID: [UUID: SvnDockTransferProgress] = [:]
+
+    func value(for operationID: UUID) -> SvnDockTransferProgress? { snapshotsByOperationID[operationID] }
+
+    func snapshot(forWorkingCopyID id: UUID?) -> SvnDockTransferProgress? {
+        guard let id else { return snapshot }
+        return snapshotsByWorkingCopyID[id]
+    }
+
+    func begin(_ progress: SvnDockTransferProgress) {
+        snapshotsByOperationID[progress.operationID] = progress
+        publish()
+    }
+
+    func update(_ progress: SvnDockTransferProgress) {
+        guard snapshotsByOperationID[progress.operationID] != nil else { return }
+        snapshotsByOperationID[progress.operationID] = progress
+        publish()
+    }
+
+    func finish(operationID: UUID) {
+        snapshotsByOperationID[operationID] = nil
+        publish()
+    }
+
+    private func publish() {
+        let ordered = snapshotsByOperationID.values.sorted { $0.startedAt > $1.startedAt }
+        let latest = ordered.first
+        if snapshot != latest { snapshot = latest }
+        var byCopy: [UUID: SvnDockTransferProgress] = [:]
+        for value in ordered {
+            if let id = value.workingCopyID, byCopy[id] == nil { byCopy[id] = value }
+        }
+        if byCopy != snapshotsByWorkingCopyID { snapshotsByWorkingCopyID = byCopy }
+    }
 }

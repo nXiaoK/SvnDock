@@ -917,30 +917,23 @@ final class SvnDockStore {
         workingCopyIDs: Set<UUID>,
         allowDuringFinderRouting: Bool = false
     ) async -> Bool {
-        if !allowDuringFinderRouting,
-           !(await waitForFinderRoutingToFinish()) {
-            return false
-        }
+        if !allowDuringFinderRouting, !(await waitForFinderRoutingToFinish()) { return false }
         let copies = workingCopies.filter { workingCopyIDs.contains($0.id) }
         guard !copies.isEmpty else { return false }
-        for copy in copies {
-            invalidateRemoteStatus(for: copy.id)
-            invalidateHistory(for: copy.id)
-        }
-
-        let detail = copies.count == 1 ? copies[0].name : "\(copies.count) 个工作副本"
         var allSucceeded = true
-        let succeeded = await perform(
-            kind: .updating,
-            detail: detail,
-            workingCopyIDs: Set(copies.map(\.id)),
-            allowDuringFinderRouting: allowDuringFinderRouting
-        ) { [self] in
-            let progressID = beginTransferProgress(kind: .updating, workingCopy: copies[0], totalWorkingCopies: copies.count)
-            defer { endTransferProgress(id: progressID) }
-            for (copyIndex, copy) in copies.enumerated() {
-                try Task.checkCancellation()
+        var progressID: UUID?
+        defer { if let progressID { endTransferProgress(id: progressID) } }
+        for (copyIndex, copy) in copies.enumerated() {
+            guard !Task.isCancelled else { return false }
+            let completed = await perform(kind: .updating, detail: copy.name, workingCopyIDs: [copy.id],
+                                          allowDuringFinderRouting: allowDuringFinderRouting) { [self] in
+                if progressID == nil {
+                    progressID = beginTransferProgress(kind: .updating, workingCopy: copy, totalWorkingCopies: copies.count)
+                }
+                guard let progressID else { return }
                 selectTransferWorkingCopy(copy, index: copyIndex, id: progressID)
+                invalidateRemoteStatus(for: copy.id)
+                invalidateHistory(for: copy.id)
                 let startedAt = Date()
                 var mutationError: Error?
                 do {
@@ -951,9 +944,6 @@ final class SvnDockStore {
                 } catch {
                     mutationError = error
                 }
-                // Every attempted update can change disk state, even on error
-                // or cancellation. Keep the operation gate until an independent
-                // read refreshes this copy's summary, not just the selected one.
                 setTransferProgressPhase("正在核验本地状态…", id: progressID)
                 let verificationError = await refreshAfterMutation(in: copy, operationTitle: "更新", refreshMetadata: true)
                 completeTransferWorkingCopy(copyIndex + 1, id: progressID)
@@ -976,8 +966,11 @@ final class SvnDockStore {
                                       outcome: outcome, summary: summary, detail: detail.isEmpty ? nil : detail))
                 if cancelled { throw CancellationError() }
             }
+            // A cancelled step stops the batch. Each completed step releases
+            // its own copy before the next copy acquires an operation lease.
+            if !completed { return false }
         }
-        return succeeded && allSucceeded
+        return allSucceeded
     }
 
     func requestCommit(

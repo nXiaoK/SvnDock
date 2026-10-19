@@ -1,6 +1,9 @@
 import XCTest
 
 final class StoreProgressRegressionTests: XCTestCase {
+    func testProgressSnapshotsRemainIndependent() async throws {
+        try await StoreProgressRegressionChecks.progressSnapshotsRemainIndependent()
+    }
     func testCommitReportsLiveProgressWithoutInvalidatingTheStore() async throws {
         try await StoreProgressRegressionChecks.commitReportsLiveProgressWithoutInvalidatingTheStore()
     }
