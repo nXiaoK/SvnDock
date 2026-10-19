@@ -259,7 +259,7 @@ public struct SVNCommandBuilder: Sendable {
         case let .diff(paths, depth):
             // Side-by-side presentation relies on Subversion's unified diff
             // grammar, regardless of any external diff command in user config.
-            arguments = ["diff", "--internal-diff"]
+            arguments = ["diff", "--internal-diff", "-x", "-u"]
             if let depth {
                 arguments.append(contentsOf: ["--depth", depth.rawValue])
             }
@@ -318,7 +318,7 @@ public struct SVNCommandBuilder: Sendable {
         case let .revisionDiff(repositoryRoot, revision, change):
             try validateHistoryRevision(revision)
             let path = try SVNRepositoryPath.validate(change.path)
-            arguments = ["diff", "--internal-diff", "--depth", "empty"]
+            arguments = ["diff", "--internal-diff", "-x", "-u", "--depth", "empty"]
             if change.comparesCopySource || change.deletesCopySource,
                let sourcePath = change.copyFromPath, let sourceRevision = change.copyFromRevision {
                 guard sourceRevision >= 0, sourceRevision < revision else {

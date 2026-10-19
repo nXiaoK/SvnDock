@@ -29,7 +29,7 @@ enum SVNReviewRegressionSmoke {
             environment: ["LC_ALL": "en_US.UTF-8"]))
         let configuration = directory.appendingPathComponent("configuration")
         try FileManager.default.createDirectory(at: configuration, withIntermediateDirectories: false)
-        try Data("[miscellany]\nlog-encoding = GBK\n".utf8)
+        try Data("[miscellany]\nlog-encoding = GBK\n[helpers]\ndiff-extensions = -u -b\n".utf8)
             .write(to: configuration.appendingPathComponent("config"))
         func run(_ operation: SVNOperationKind) async throws -> ProcessResult {
             let template = try builder.makeInvocation(for: operation, in: copy)
@@ -74,7 +74,18 @@ enum SVNReviewRegressionSmoke {
             let text = try String(contentsOf: copy.localPath.appendingPathComponent(name), encoding: .utf8)
             guard text == "before\n" else { throw Failure(description: "Unicode path must revert: \(name)") }
         }
-        print("SVN review regressions passed: NFC filenames and explicit UTF-8 messages/properties under GBK configuration")
+        try write("before \n", named: names[0])
+        let whitespaceDiff = try await run(.diff(paths: [names[0]]))
+        guard whitespaceDiff.standardOutputString.contains("+before ") else {
+            throw Failure(description: "Local diff must override configured whitespace suppression")
+        }
+        _ = try await run(.commit(paths: [names[0]], message: "Whitespace-only edit", keepLocks: false))
+        let revisionDiff = try await run(.revisionDiff(repositoryRoot: repository, revision: 2,
+            change: .init(path: "/" + names[0], action: .modified, kind: .file)))
+        guard revisionDiff.standardOutputString.contains("+before ") else {
+            throw Failure(description: "Revision diff must override configured whitespace suppression")
+        }
+        print("SVN review regressions passed: NFC filenames and explicit UTF-8 messages/properties under GBK configuration, explicit unified whitespace diffs")
     }
 }
 #endif

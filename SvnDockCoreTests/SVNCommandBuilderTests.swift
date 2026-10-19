@@ -211,7 +211,7 @@ final class SVNCommandBuilderTests: XCTestCase {
         XCTAssertEqual(
             invocation.arguments,
             [
-                "diff", "--internal-diff", "--non-interactive",
+                "diff", "--internal-diff", "-x", "-u", "--non-interactive",
                 "--", "notes/user@example.txt"
             ]
         )
