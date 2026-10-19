@@ -132,7 +132,7 @@ struct FinderBadgeSymbolSpec: Equatable, Sendable {
         .init(identifier: FinderBadgeIdentifier.clean, symbol: "checkmark.circle.fill", label: "SVN 正常", color: .green),
         .init(identifier: FinderBadgeIdentifier.modified, symbol: "pencil.circle.fill", label: "SVN 已修改", color: .yellow),
         .init(identifier: FinderBadgeIdentifier.conflicted, symbol: "exclamationmark.octagon.fill", label: "SVN 冲突", color: .red),
-        .init(identifier: FinderBadgeIdentifier.added, symbol: "plus.circle.fill", label: "SVN 已添加", color: .blue),
+        .init(identifier: FinderBadgeIdentifier.added, symbol: "plus.circle.fill", label: "SVN 已添加", color: .green),
         .init(identifier: FinderBadgeIdentifier.deleted, symbol: "minus.circle.fill", label: "SVN 已删除", color: .red),
         .init(identifier: FinderBadgeIdentifier.missing, symbol: "xmark.circle.fill", label: "SVN 文件缺失", color: .red),
         .init(identifier: FinderBadgeIdentifier.unversioned, symbol: "questionmark.circle.fill", label: "SVN 未纳管", color: .gray),

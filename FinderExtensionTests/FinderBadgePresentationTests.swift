@@ -145,7 +145,7 @@ final class FinderBadgePresentationTests: XCTestCase {
         XCTAssertEqual(colors[FinderBadgeIdentifier.clean], .green)
         XCTAssertEqual(colors[FinderBadgeIdentifier.modified], .yellow)
         XCTAssertEqual(colors[FinderBadgeIdentifier.conflicted], .red)
-        XCTAssertEqual(colors[FinderBadgeIdentifier.added], .blue)
+        XCTAssertEqual(colors[FinderBadgeIdentifier.added], .green)
         for id in [FinderBadgeIdentifier.unversioned, FinderBadgeIdentifier.ignored,
                    FinderBadgeIdentifier.stale, FinderBadgeIdentifier.unknown] {
             XCTAssertEqual(colors[id], .gray)
@@ -153,6 +153,8 @@ final class FinderBadgePresentationTests: XCTestCase {
         XCTAssertTrue(specs.allSatisfy { !$0.symbol.isEmpty && !$0.label.isEmpty })
         XCTAssertTrue(specs.first { $0.identifier == FinderBadgeIdentifier.clean }?.symbol
             != specs.first { $0.identifier == FinderBadgeIdentifier.stale }?.symbol)
+        XCTAssertEqual(specs.first { $0.identifier == FinderBadgeIdentifier.clean }?.symbol, "checkmark.circle.fill")
+        XCTAssertEqual(specs.first { $0.identifier == FinderBadgeIdentifier.added }?.symbol, "plus.circle.fill")
     }
 
     #if SVNDOCK_LOCAL_SIGNED_BUILD
