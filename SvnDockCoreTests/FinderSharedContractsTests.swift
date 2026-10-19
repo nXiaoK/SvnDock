@@ -3,6 +3,22 @@ import XCTest
 @testable import SvnDockCore
 
 final class FinderSharedContractsTests: XCTestCase {
+    func testSharedRegistryWireKeepsRequiredAndOptionalFields() throws {
+        let root = RegisteredRoot(id: UUID(), path: "/tmp/wire-root", enabled: false)
+        let encoded = try JSONEncoder().encode(root)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        XCTAssertEqual(Set(object.keys), ["id", "path", "enabled"])
+        XCTAssertEqual(object["enabled"] as? Bool, false)
+        var legacy = object
+        legacy["displayName"] = NSNull()
+        let decoded = try JSONDecoder().decode(RegisteredRoot.self, from: JSONSerialization.data(withJSONObject: legacy))
+        XCTAssertEqual(decoded, root)
+        legacy.removeValue(forKey: "enabled")
+        XCTAssertThrowsError(try JSONDecoder().decode(RegisteredRoot.self, from: JSONSerialization.data(withJSONObject: legacy)))
+        legacy["enabled"] = NSNull()
+        XCTAssertThrowsError(try JSONDecoder().decode(RegisteredRoot.self, from: JSONSerialization.data(withJSONObject: legacy)))
+    }
+
     func testDuplicateRegistryIdentitiesAreRejectedBeforePublicationAndOnRead() async throws {
         let directory = makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

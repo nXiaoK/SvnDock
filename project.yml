@@ -31,11 +31,26 @@ settings:
       SWIFT_COMPILATION_MODE: wholemodule
 
 targets:
+  SvnDockContracts:
+    type: library.static
+    platform: macOS
+    sources:
+      - path: SvnDockContracts
+    settings:
+      base:
+        PRODUCT_MODULE_NAME: SvnDockContracts
+        DEFINES_MODULE: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+
   SvnDockCore:
     type: framework
     platform: macOS
     sources:
       - path: SvnDockCore
+    dependencies:
+      - target: SvnDockContracts
+        link: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: "$(SVNDOCK_BUNDLE_ID_PREFIX).core"
@@ -54,6 +69,8 @@ targets:
           - FinderExtension.entitlements
           - FinderExtension.entitlements.example
     dependencies:
+      - target: SvnDockContracts
+        link: true
       - sdk: AppKit.framework
       - sdk: FinderSync.framework
     settings:
@@ -154,6 +171,8 @@ targets:
           - FinderExtension.entitlements.example
           - FinderSync.swift
     dependencies:
+      - target: SvnDockContracts
+        link: true
       - sdk: AppKit.framework
     settings:
       base:

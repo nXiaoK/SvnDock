@@ -5,6 +5,9 @@ svndock_root="$(cd "$(dirname "$0")/.." && pwd)"
 svndock_scratch="$(mktemp -d "${TMPDIR:-/tmp}/svndock-portable-directory.XXXXXX")"
 trap 'rm -rf "$svndock_scratch"' EXIT
 export CLANG_MODULE_CACHE_PATH="$svndock_scratch/ModuleCache"
+source "$svndock_root/Scripts/lib/build-contracts.sh"
+svndock_arch_target="$(uname -m)-apple-macosx14.0"
+svndock_build_contracts "$svndock_arch_target" "$(xcrun --sdk macosx --show-sdk-path)" "$svndock_scratch/contracts"
 
 cat > "$svndock_scratch/CoreMain.swift" <<'SWIFT'
 @main
@@ -27,6 +30,7 @@ SWIFT
 
 svndock_flags=(
     -parse-as-library -swift-version 6
+    -target "$svndock_arch_target" -I "$svndock_scratch/contracts"
     -strict-concurrency=complete -warnings-as-errors
     -D SVNDOCK_PORTABLE_SIGNED_BUILD -D SVNDOCK_PORTABLE_DIRECTORY_SMOKE
     -module-cache-path "$CLANG_MODULE_CACHE_PATH"
@@ -35,12 +39,14 @@ swiftc "${svndock_flags[@]}" \
     "$svndock_root"/SvnDockCore/*.swift \
     "$svndock_root/SvnDockCoreTests/PortableDirectoryRegressionChecks.swift" \
     "$svndock_scratch/CoreMain.swift" \
+    "$svndock_scratch/contracts/SvnDockContracts.o" \
     -o "$svndock_scratch/core-check"
 swiftc "${svndock_flags[@]}" \
     "$svndock_root/FinderExtension/SharedModels.swift" \
     "$svndock_root/FinderExtension/SharedContainer.swift" \
     "$svndock_root/FinderExtensionTests/PortableDirectoryRegressionChecks.swift" \
     "$svndock_scratch/FinderMain.swift" \
+    "$svndock_scratch/contracts/SvnDockContracts.o" \
     -o "$svndock_scratch/finder-check"
 "$svndock_scratch/core-check"
 "$svndock_scratch/finder-check"

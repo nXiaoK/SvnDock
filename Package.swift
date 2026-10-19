@@ -8,6 +8,7 @@ let package = Package(
         .macOS(.v14)
     ],
     products: [
+        .library(name: "SvnDockContracts", targets: ["SvnDockContracts"]),
         .library(name: "SvnDockCore", targets: ["SvnDockCore"]),
         .executable(name: "SvnDock", targets: ["SvnDockApp"]),
         .library(name: "SvnDockFinderExtension", targets: ["SvnDockFinderExtension"]),
@@ -16,8 +17,10 @@ let package = Package(
         .executable(name: "SvnDockCoreBenchmark", targets: ["SvnDockCoreBenchmark"])
     ],
     targets: [
+        .target(name: "SvnDockContracts", path: "SvnDockContracts"),
         .target(
             name: "SvnDockCore",
+            dependencies: ["SvnDockContracts"],
             path: "SvnDockCore"
         ),
         .executableTarget(
@@ -34,6 +37,7 @@ let package = Package(
         ),
         .target(
             name: "SvnDockFinderExtension",
+            dependencies: ["SvnDockContracts"],
             path: "FinderExtension",
             exclude: [
                 "README.md",

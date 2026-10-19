@@ -75,10 +75,12 @@ app="$build_root/SvnDock.app"
 extension="$app/Contents/PlugIns/SvnDock Finder.appex"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$extension/Contents/MacOS"
 cp "$bin_directory/SvnDock" "$app/Contents/MacOS/SvnDock"
+svndock_build_contracts "$target" "$sdk" "$build_root/contracts"
 xcrun swiftc -target "$target" -sdk "$sdk" -swift-version 6 \
     -strict-concurrency=complete -warnings-as-errors -O -whole-module-optimization \
     -D SVNDOCK_PORTABLE_SIGNED_BUILD -application-extension -parse-as-library \
     -module-name SvnDockFinderExtension -emit-executable \
+    -I "$build_root/contracts" "$build_root/contracts/SvnDockContracts.o" \
     "${SVNDOCK_FINDER_SOURCES[@]}" \
     -framework AppKit -framework FinderSync \
     -Xlinker -e -Xlinker _NSExtensionMain -Xlinker -no_adhoc_codesign \

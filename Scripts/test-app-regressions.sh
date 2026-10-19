@@ -10,6 +10,8 @@ export SWIFTPM_MODULECACHE_OVERRIDE="$CLANG_MODULE_CACHE_PATH"
 svndock_bin="$(mktemp -d "${TMPDIR:-/tmp}/svndock-app-regressions.XXXXXX")"
 svndock_target="$(uname -m)-apple-macosx14.0"
 trap 'rm -rf "$svndock_bin"' EXIT
+source "$svndock_root/Scripts/lib/build-contracts.sh"
+svndock_build_contracts "$svndock_target" "$(xcrun --sdk macosx --show-sdk-path)" "$svndock_bin"
 
 # Build a normal module boundary without depending on SwiftPM's private object
 # layout or its selected build backend. Full App compilation is checked by CI
@@ -19,6 +21,7 @@ swiftc -parse-as-library -O -whole-module-optimization -swift-version 6 \
     -strict-concurrency=complete -warnings-as-errors \
     -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
     -module-name SvnDockCore -emit-module -emit-library \
+    -I "$svndock_bin" "$svndock_bin/SvnDockContracts.o" \
     -emit-module-path "$svndock_bin/SvnDockCore.swiftmodule" \
     SvnDockCore/*.swift \
     -Xlinker -install_name -Xlinker @rpath/libSvnDockCore.dylib \

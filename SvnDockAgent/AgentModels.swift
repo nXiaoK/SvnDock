@@ -1,19 +1,10 @@
 import Foundation
 import SvnDockCore
 
-public struct AgentRegisteredRootsDocument: Codable, Sendable {
-    public static let currentSchemaVersion = 1
+public typealias AgentRegisteredRootsDocument = SvnDockCore.RegisteredRootsDocument
+public typealias AgentRegisteredRoot = SvnDockCore.RegisteredRoot
 
-    public let schemaVersion: Int
-    public let roots: [AgentRegisteredRoot]
-}
-
-public struct AgentRegisteredRoot: Codable, Hashable, Sendable {
-    public let id: UUID
-    public let path: String
-    public let displayName: String?
-    public let enabled: Bool
-
+extension AgentRegisteredRoot {
     public var standardizedURL: URL? {
         guard path.hasPrefix("/"), !path.contains("\0") else { return nil }
         return URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL

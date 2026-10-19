@@ -3,6 +3,7 @@
 
 SVNDOCK_SOURCE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 SVNDOCK_FINDER_SOURCES=("$SVNDOCK_SOURCE_ROOT"/FinderExtension/*.swift)
+source "$SVNDOCK_SOURCE_ROOT/Scripts/lib/build-contracts.sh"
 
 svndock_project_setting() {
     python3 - "$SVNDOCK_SOURCE_ROOT/project.yml" "$1" <<'PY'
@@ -38,4 +39,6 @@ svndock_sign_bundle() {
 
 # Preserve source time for tools that honor reproducible-build conventions.
 # This does not claim that the signed Mach-O output is byte-reproducible.
-export SOURCE_DATE_EPOCH="$(git -C "$SVNDOCK_SOURCE_ROOT" show -s --format=%ct HEAD)"
+if svndock_source_epoch="$(git -C "$SVNDOCK_SOURCE_ROOT" show -s --format=%ct HEAD 2>/dev/null)"; then
+    export SOURCE_DATE_EPOCH="$svndock_source_epoch"
+fi

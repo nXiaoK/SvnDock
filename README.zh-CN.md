@@ -244,6 +244,7 @@ App 与 Finder 扩展必须使用同一个已配置的 App Group。Developer ID�
 ## 项目结构
 
 ```text
+SvnDockContracts/  仅依赖 Foundation 的 Finder 登记与枚举 JSON 契约
 SvnDockCore/       SVN 命令、XML 解析、进程执行和共享状态
 SvnDockCoreTests/  核心 XCTest 测试
 SvnDockCoreSmoke/  不依赖 XCTest 的冒烟检查
@@ -259,6 +260,7 @@ project.yml        XcodeGen 工程定义
 ```
 
 进程边界和命令所有权设计见[架构说明](Docs/Architecture.md)。
+共享值类型及保留各自语义的传输适配器见[共享契约说明](Docs/Shared-Contracts.md)。
 
 ## 当前限制
 

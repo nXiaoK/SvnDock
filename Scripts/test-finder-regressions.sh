@@ -6,6 +6,7 @@ repository_root="$(cd "$(dirname "$0")/.." && pwd)"
 source "$repository_root/Scripts/lib/common.sh"
 test_directory="$(mktemp -d "${TMPDIR:-/tmp}/svndock-finder-tests.XXXXXX")"
 trap 'rm -rf "$test_directory"' EXIT
+svndock_build_contracts "$(uname -m)-apple-macosx14.0" "$(xcrun --sdk macosx --show-sdk-path)" "$test_directory/contracts"
 
 # Reuse the XCTest cases unchanged; these small assertion adapters allow the
 # same cases to run on machines with Command Line Tools and no Xcode/XCTest.
@@ -76,6 +77,7 @@ xcrun swiftc -swift-version 6 -strict-concurrency=complete -warnings-as-errors \
     -target "$(uname -m)-apple-macosx14.0" \
     -module-cache-path "$test_directory/ModuleCache" \
     -framework AppKit -framework FinderSync \
+    -I "$test_directory/contracts" "$test_directory/contracts/SvnDockContracts.o" \
     "${SVNDOCK_FINDER_SOURCES[@]}" \
     "$test_directory"/*Tests.swift \
     "$test_directory/Assertions.swift" \

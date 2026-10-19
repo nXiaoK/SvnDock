@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import SvnDockContracts
 
 /// The two processes that may consume Finder commands.
 public enum FinderCommandConsumer: String, Codable, Hashable, Sendable {

@@ -491,6 +491,7 @@ SWIFTPM_BIN_DIRECTORY="$(swift build \
 cp "$SWIFTPM_BIN_DIRECTORY/SvnDock" "$APP_EXECUTABLE"
 
 echo "Building Finder Sync extension..."
+svndock_build_contracts "$TARGET" "$SDK_PATH" "$BUILD_ROOT/contracts"
 xcrun swiftc \
     -target "$TARGET" \
     -sdk "$SDK_PATH" \
@@ -504,6 +505,7 @@ xcrun swiftc \
     -parse-as-library \
     -module-name SvnDockFinderExtension \
     -emit-executable \
+    -I "$BUILD_ROOT/contracts" "$BUILD_ROOT/contracts/SvnDockContracts.o" \
     "${SVNDOCK_FINDER_SOURCES[@]}" \
     -framework AppKit \
     -framework FinderSync \

@@ -1,23 +1,12 @@
 import Foundation
+import SvnDockContracts
 
-/// JSON contract shared by the main application and the Finder extension.
-///
-/// Keep these types value-only. They deliberately do not import FinderSync,
-/// AppKit, or an SVN implementation so they can later move into a shared
-/// framework target without changing the on-disk schema.
-struct RegisteredRootsDocument: Codable, Sendable {
-    static let currentSchemaVersion = 1
+/// Shared value identities come from SvnDockContracts. Timestamp-bearing
+/// payload adapters, presentation and validation remain extension-specific.
+typealias RegisteredRootsDocument = SvnDockContracts.RegisteredRootsDocument
+typealias RegisteredRoot = SvnDockContracts.RegisteredRoot
 
-    let schemaVersion: Int
-    let roots: [RegisteredRoot]
-}
-
-struct RegisteredRoot: Codable, Hashable, Sendable {
-    let id: UUID
-    let path: String
-    let displayName: String?
-    let enabled: Bool
-
+extension RegisteredRoot {
     var canonicalURL: URL? {
         guard path.hasPrefix("/") else { return nil }
         return URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
@@ -69,17 +58,9 @@ struct BadgeSnapshotDocument: Codable, Sendable {
     }
 }
 
-enum BadgeKind: String, Codable, CaseIterable, Sendable {
-    case modified
-    case added
-    case deleted
-    case conflicted
-    case unversioned
-    case missing
-    case replaced
-    case ignored
-    case clean
+typealias BadgeKind = SvnDockContracts.BadgeKind
 
+extension BadgeKind {
     var finderBadgeIdentifier: String {
         switch self {
         case .modified, .replaced:
@@ -328,22 +309,7 @@ struct FinderBadgeTracker {
     }
 }
 
-enum FinderCommandKind: String, Codable, Sendable {
-    case openApp
-    case refresh
-    case update
-    case commit
-    case diff
-    case add
-    case revert
-    case restoreBeforeRevision
-    case cleanup
-    case log
-    case resolve
-    case copyRepositoryURL
-    case ignoreName
-    case ignoreExtension
-}
+typealias FinderCommandKind = SvnDockContracts.FinderCommandKind
 
 struct FinderCommandRequest: Codable, Sendable {
     static let currentSchemaVersion = 1

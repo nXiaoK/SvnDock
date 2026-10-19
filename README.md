@@ -272,6 +272,7 @@ setup, but has not yet been validated as a public release pipeline.
 ## Repository layout
 
 ```text
+SvnDockContracts/  Foundation-only Finder registry and enum wire contracts
 SvnDockCore/       SVN commands, XML parsing, process execution and shared state
 SvnDockCoreTests/  Core XCTest suite
 SvnDockCoreSmoke/  Dependency-free smoke checks
@@ -288,6 +289,8 @@ project.yml        XcodeGen project definition
 
 The process boundaries and command ownership model are described in
 [Architecture](Docs/Architecture.md).
+Shared value types and intentionally separate transport adapters are documented
+in [Shared contracts](Docs/Shared-Contracts.md).
 
 Workflow guides cover [commit command previews](Docs/Commit-Command-Preview.md),
 [conflict review](Docs/Conflict-Review.md),
