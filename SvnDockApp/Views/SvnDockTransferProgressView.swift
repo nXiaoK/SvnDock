@@ -5,9 +5,11 @@ import SwiftUI
 struct SvnDockTransferProgressView: View {
     @ObservedObject var model: SvnDockTransferProgressModel
     var requiredKind: SvnDockOperationKind? = nil
+    var workingCopyID: UUID? = nil
+    var cancel: ((UUID) -> Void)? = nil
 
     var body: some View {
-        if let progress = model.snapshot,
+        if let progress = model.snapshot(forWorkingCopyID: workingCopyID),
            requiredKind == nil || requiredKind == progress.kind {
             content(progress)
                 .padding(.horizontal, 20)
@@ -23,7 +25,7 @@ struct SvnDockTransferProgressView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 ProgressView().controlSize(.small)
-                Text(progress.kind == .committing ? "正在提交" : "正在更新")
+                Text(progress.kind == .committing ? "正在提交" : progress.kind == .checkingOut ? "正在检出" : "正在更新")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(SvnDockTheme.accent)
                 Text(bounded(progress.phase, limit: 120))
@@ -33,6 +35,14 @@ struct SvnDockTransferProgressView: View {
                     .accessibilityIdentifier("operation.transferPhase")
                 Spacer(minLength: 12)
                 elapsedTime(since: progress.startedAt)
+                if let cancel, let copyID = progress.workingCopyID {
+                    Button("停止", role: .destructive) { cancel(copyID) }
+                        .buttonStyle(.borderless)
+                        .help(progress.kind == .committing
+                              ? "停止可能导致提交结果不确定。草稿将保留，请先检查仓库历史。"
+                              : "停止当前操作并重新核对本地状态。已完成的修改不会自动回滚。")
+                        .accessibilityIdentifier("operation.stop")
+                }
             }
             HStack(spacing: 12) {
                 Text(bounded(progress.workingCopyName, limit: 120))

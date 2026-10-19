@@ -20,6 +20,10 @@ struct CommitSheet: View {
     @State private var draftError: String?
     @State private var isConfirmingDraftClear = false
     @State private var showsScopeDetails = false
+    @State private var messageEditorHeight: CGFloat = 150
+    @State private var messageDragStart: CGFloat?
+    @State private var recentMessages: [String] = []
+    @State private var messageHistoryError: String?
     @State private var commandPreviewRequest: SvnDockCommitCommandRequest?
     @State private var commandPreviewError: String?
 
@@ -104,7 +108,8 @@ struct CommitSheet: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .layoutPriority(1)
                 Divider().overlay(SvnDockTheme.border)
-                SvnDockTransferProgressView(model: store.transferProgress, requiredKind: .committing)
+                SvnDockTransferProgressView(model: store.transferProgress, requiredKind: .committing,
+                                            workingCopyID: store.commitWorkingCopy?.id, cancel: { store.cancelActiveOperation(for: $0) })
                 Group {
                     if isPreviewExpanded { expandedFooter }
                     else { footer(compact: compact) }
@@ -116,13 +121,22 @@ struct CommitSheet: View {
         .tint(SvnDockTheme.accent)
         .frame(minWidth: 940, idealWidth: 940, maxWidth: 1100,
                minHeight: 640, idealHeight: 800, maxHeight: 900)
-        .interactiveDismissDisabled(store.isBusy)
+        .focusedValue(\.svnDockFileNavigation, SvnDockFileNavigationActions(
+            previous: { movePreview(by: -1) }, next: { movePreview(by: 1) },
+            canPrevious: (previewEntryIndex ?? 0) > 0,
+            canNext: previewEntryIndex.map { $0 + 1 < store.committableEntries.count } ?? false))
+        .interactiveDismissDisabled(isCurrentCopyBusy)
         .task(id: previewRequest) {
             await loadPreview(for: previewRequest)
         }
         .onAppear {
             if draftError == nil { persistDraft() }
+            if let draftWorkingCopy {
+                do { recentMessages = try store.commitDraftStore.recentMessages(for: draftWorkingCopy) }
+                catch { messageHistoryError = error.localizedDescription }
+            }
         }
+        .onDisappear { flushDraft() }
         .onChange(of: message) { _, _ in persistDraft() }
         .onChange(of: previewEntryID) { _, _ in persistDraft() }
         .onChange(of: includedEntryIDs) { _, ids in
@@ -160,13 +174,7 @@ struct CommitSheet: View {
                 .font(.system(size: compact ? 18 : 23, weight: .semibold))
                 .foregroundStyle(SvnDockTheme.onAccent)
                 .frame(width: compact ? 34 : 46, height: compact ? 34 : 46)
-                .background {
-                    Circle().fill(
-                        LinearGradient(colors: [SvnDockTheme.accent.opacity(0.85), SvnDockTheme.accent],
-                                       startPoint: .top, endPoint: .bottom)
-                    )
-                }
-                .shadow(color: SvnDockTheme.accent.opacity(0.22), radius: 5, y: 3)
+                .background(SvnDockTheme.accent, in: Circle())
             VStack(alignment: .leading, spacing: 5) {
                 Text("提交到 SVN")
                     .font(.system(size: compact ? 18 : 21, weight: .semibold))
@@ -200,7 +208,7 @@ struct CommitSheet: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(SvnDockPlainButtonStyle(cornerRadius: 16))
-            .disabled(store.isBusy)
+            .disabled(isCurrentCopyBusy)
             .help("关闭并保留草稿")
             .accessibilityLabel("关闭并保留草稿")
         }
@@ -266,6 +274,13 @@ struct CommitSheet: View {
         VStack(alignment: .leading, spacing: compact ? 7 : 12) {
             HStack {
                 Text("提交说明").font(.system(size: 14, weight: .semibold))
+                Menu("最近说明") {
+                    if recentMessages.isEmpty { Text("尚无成功提交的说明") }
+                    ForEach(recentMessages, id: \.self) { value in
+                        Button(String(value.split(separator: "\n").first ?? "").prefix(60).description) { message = value }
+                    }
+                    if let messageHistoryError { Text("读取失败：" + messageHistoryError) }
+                }.font(.system(size: 11)).fixedSize()
                 if compact {
                     Text("\(message.count) 字")
                         .font(.system(size: 11).monospacedDigit())
@@ -278,7 +293,7 @@ struct CommitSheet: View {
                     .lineLimit(2)
                 Button("清空草稿…") { isConfirmingDraftClear = true }
                     .buttonStyle(SvnDockButtonStyle())
-                    .disabled(store.isBusy || (message.isEmpty && includedEntryIDs.isEmpty))
+                    .disabled(isCurrentCopyBusy || (message.isEmpty && includedEntryIDs.isEmpty))
             }
             ZStack(alignment: .topLeading) {
                 if message.isEmpty {
@@ -290,14 +305,15 @@ struct CommitSheet: View {
                         .allowsHitTesting(false)
                 }
                 TextEditor(text: $message)
+                    .accessibilityIdentifier("commit.message")
                     .font(.system(size: compact ? 13 : 14))
                     .scrollContentBackground(.hidden)
                     .padding(compact ? 8 : 10)
                     .padding(.bottom, compact ? 0 : 22)
-                    .disabled(store.isBusy)
+                    .disabled(isCurrentCopyBusy)
                     .accessibilityLabel("提交说明")
             }
-            .frame(height: compact ? 76 : 104)
+            .frame(height: messageEditorHeight)
             .overlay(alignment: .bottomTrailing) {
                 if !compact {
                     Text("\(message.count) 字")
@@ -308,6 +324,14 @@ struct CommitSheet: View {
                 }
             }
             .svnDockSurface(cornerRadius: 9)
+            Capsule().fill(SvnDockTheme.border).frame(width: 44, height: 4)
+                .frame(maxWidth: .infinity).frame(height: 8).contentShape(Rectangle())
+                .gesture(DragGesture().onChanged { value in
+                    if messageDragStart == nil { messageDragStart = messageEditorHeight }
+                    messageEditorHeight = min(300, max(140, (messageDragStart ?? 150) + value.translation.height))
+                }.onEnded { _ in messageDragStart = nil })
+                .help("拖动调整提交说明高度")
+                .accessibilityLabel("调整提交说明高度")
         }
     }
 
@@ -332,7 +356,7 @@ struct CommitSheet: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(SvnDockPlainButtonStyle())
-                .disabled(store.isBusy || filteredEntries.isEmpty)
+                .disabled(isCurrentCopyBusy || filteredEntries.isEmpty)
             }
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(SvnDockTheme.secondaryText)
@@ -424,7 +448,7 @@ struct CommitSheet: View {
                 .toggleStyle(.checkbox)
                 .frame(width: 36, height: compact ? 50 : 62)
                 .contentShape(Rectangle())
-                .disabled(store.isBusy)
+                .disabled(isCurrentCopyBusy)
             Button {
                 previewEntryID = entry.id
             } label: {
@@ -693,21 +717,27 @@ struct CommitSheet: View {
                 catch { commandPreviewError = error.localizedDescription }
             }
             .buttonStyle(SvnDockButtonStyle())
-            .disabled(store.isBusy || selectionSummary.count == 0 || !isCurrentDraftWorkingCopy)
+            .disabled(isCurrentCopyBusy || selectionSummary.count == 0 || !isCurrentDraftWorkingCopy)
             .accessibilityIdentifier("commit.previewCommand")
+            if draftError != nil {
+                Button("关闭且放弃未保存编辑", role: .destructive) { store.cancelCommit() }
+                    .buttonStyle(SvnDockButtonStyle()).disabled(isCurrentCopyBusy)
+                    .help("本次未保存的说明与勾选将丢失；此前已保存的草稿保持原样。")
+            }
             Button("关闭并保留草稿") {
                 closeKeepingDraft()
             }
             .buttonStyle(SvnDockButtonStyle())
             .keyboardShortcut(.cancelAction)
-            .disabled(store.isBusy)
+            .disabled(isCurrentCopyBusy)
             Button {
                 persistDraft()
+                flushDraft()
                 store.commit(message: message, entryIDs: includedEntryIDs)
             } label: {
                 HStack(spacing: 12) {
-                    if store.isBusy { ProgressView().controlSize(.small) }
-                    Text(store.isBusy ? "正在提交…" : "提交")
+                    if isCurrentCopyBusy { ProgressView().controlSize(.small) }
+                    Text(isCurrentCopyBusy ? "正在提交…" : "提交")
                     Text("⌘ ↵").opacity(0.7).font(.system(size: 11))
                 }
                 .frame(minWidth: 88)
@@ -715,7 +745,7 @@ struct CommitSheet: View {
             .buttonStyle(SvnDockButtonStyle(primary: true))
             .keyboardShortcut(.return, modifiers: .command)
             .disabled(
-                store.isBusy
+                isCurrentCopyBusy
                 || message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || selectionSummary.count == 0
                 || !includedSwitchedEntries.isEmpty
@@ -771,6 +801,11 @@ struct CommitSheet: View {
         !filteredEntries.isEmpty && filteredEntryIDs.isSubset(of: includedEntryIDs)
     }
 
+    private var isCurrentCopyBusy: Bool {
+        guard let id = draftWorkingCopy?.id else { return false }
+        return store.operationsByWorkingCopyID[id]?.kind.isMutation == true
+    }
+
     private var isCurrentDraftWorkingCopy: Bool {
         guard let draftWorkingCopy, let selected = store.selectedWorkingCopy else { return false }
         return selected.id == draftWorkingCopy.id
@@ -781,20 +816,21 @@ struct CommitSheet: View {
         // The store removes a draft after confirmed success. SwiftUI may then
         // deliver selection/preview changes from the status refresh; those
         // callbacks must not recreate the completed draft.
-        guard !store.isBusy, store.isPresentingCommit, isCurrentDraftWorkingCopy,
+        guard !isCurrentCopyBusy, store.isPresentingCommit, isCurrentDraftWorkingCopy,
               let draftWorkingCopy else { return }
-        let paths = Set(store.committableEntries.lazy
-            .filter { includedEntryIDs.contains($0.id) }.map(\.relativePath))
-        do {
-            try store.commitDraftStore.save(SvnDockCommitDraft(
-                message: message,
-                includedRelativePaths: paths,
-                previewRelativePath: previewEntry?.relativePath
-            ), for: draftWorkingCopy)
-            draftError = nil
-        } catch {
-            draftError = "无法保存草稿：\(error.localizedDescription)"
-        }
+        store.commitDraftStore.scheduleSave(for: draftWorkingCopy, makeDraft: {
+            let paths = Set(store.committableEntries.lazy
+                .filter { includedEntryIDs.contains($0.id) }.map(\.relativePath))
+            return SvnDockCommitDraft(message: message, includedRelativePaths: paths,
+                                      previewRelativePath: previewEntry?.relativePath)
+        }, onError: { error in draftError = "无法保存草稿：\(error.localizedDescription)" })
+        draftError = nil
+    }
+
+    private func flushDraft() {
+        guard let draftWorkingCopy else { return }
+        do { try store.commitDraftStore.flush(for: draftWorkingCopy) }
+        catch { draftError = "无法保存草稿：\(error.localizedDescription)" }
     }
 
     private func clearDraft() {
@@ -809,6 +845,8 @@ struct CommitSheet: View {
 
     private func closeKeepingDraft() {
         persistDraft()
+        flushDraft()
+        guard draftError == nil else { return }
         store.cancelCommit()
     }
 

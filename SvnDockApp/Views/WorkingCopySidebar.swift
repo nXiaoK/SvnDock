@@ -36,7 +36,9 @@ struct WorkingCopySidebar: View {
             } else {
                 List(selection: $store.selectedWorkingCopyID) {
                     ForEach(copies) { copy in
-                        WorkingCopyRow(workingCopy: copy)
+                        WorkingCopyRow(workingCopy: copy, operation: store.operationsByWorkingCopyID[copy.id],
+                                       cancel: store.canCancelActiveOperation(for: copy.id)
+                                           ? { store.cancelActiveOperation(for: copy.id) } : nil)
                             .tag(copy.id)
                             .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
                             .listRowSeparator(.hidden)
@@ -60,7 +62,8 @@ struct WorkingCopySidebar: View {
                     .font(.system(size: 11)).foregroundStyle(SvnDockTheme.modified).padding(12).help(warning)
             }
             HStack {
-                SettingsLink { Image(systemName: "gearshape").frame(width: 28, height: 28) }.help("设置（⌘,）")
+                SettingsLink { Image(systemName: "gearshape").frame(width: 28, height: 28) }
+                    .help("设置（⌘,）").accessibilityLabel("设置")
                 Spacer()
                 Text("\(store.workingCopies.count) 个副本").font(.system(size: 11)).foregroundStyle(SvnDockTheme.secondaryText)
             }
@@ -90,6 +93,8 @@ struct WorkingCopySidebar: View {
 
 private struct WorkingCopyRow: View {
     let workingCopy: SvnDockWorkingCopy
+    var operation: SvnDockOperationState?
+    var cancel: (() -> Void)?
 
     var body: some View {
         HStack(spacing: 8) {
@@ -99,6 +104,14 @@ private struct WorkingCopyRow: View {
                 Text(workingCopy.branchDisplayName).font(.system(size: 11)).foregroundStyle(SvnDockTheme.secondaryText).lineLimit(1).truncationMode(.head)
             }
             Spacer(minLength: 0)
+            if let operation {
+                ProgressView().controlSize(.mini).help(operation.kind.displayName)
+                if let cancel {
+                    Button(action: cancel) { Image(systemName: "stop.circle").font(.system(size: 13)) }
+                        .buttonStyle(.plain).help("停止此副本的操作；已完成的修改不会自动回滚")
+                        .accessibilityLabel("停止 " + workingCopy.name + " 的操作")
+                }
+            }
             if workingCopy.lastRefreshedAt == nil {
                 Text("–").foregroundStyle(.secondary).help("本地状态尚未读取")
             } else {

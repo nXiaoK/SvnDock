@@ -74,7 +74,8 @@ struct SvnDockRootView: View {
                 }
                 .frame(minWidth: 760, maxWidth: .infinity, maxHeight: .infinity)
             }
-            SvnDockTransferProgressView(model: store.transferProgress)
+            SvnDockTransferProgressView(model: store.transferProgress, workingCopyID: store.selectedWorkingCopyID,
+                                        cancel: { store.cancelActiveOperation(for: $0) })
             OperationRecordBar(store: store)
         }
         .background(SvnDockTheme.surface)
@@ -165,8 +166,14 @@ struct SvnDockRootView: View {
 
     private var commitHelp: String {
         if store.selectedWorkingCopy == nil { return "请先选择工作副本" }
+        if store.selectedPresentationGroupPath != nil { return "此目录只用于分组，请选择文件或真实目录" }
         if store.isInteractionBlocked { return "当前副本正在执行操作或等待确认" }
-        if !store.hasPendingChanges { return "没有可提交的变更；未纳管文件需要先添加" }
+        if !store.hasPendingChanges {
+            if !store.hasLoadedStatus { return "本地状态尚未确认，请先刷新" }
+            if store.statusCounts.conflicts > 0 { return "请先审阅并处理冲突，再提交变更" }
+            if store.statusCounts.unversioned > 0 { return "没有可提交的变更；未纳管文件需要先添加" }
+            return "没有可提交的变更"
+        }
         return "选择文件并填写提交说明（⌘↩）"
     }
 
