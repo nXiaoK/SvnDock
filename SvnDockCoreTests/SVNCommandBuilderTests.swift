@@ -368,6 +368,17 @@ final class SVNCommandBuilderTests: XCTestCase {
         ))
     }
 
+    func testDeletedHistoryCanExplicitlyStartAtLocalBase() throws {
+        let invocation = try SVNCommandBuilder(executableURL: executableURL).makeInvocation(
+            for: .log(paths: ["gone.txt"], limit: 50, startAtBase: true), in: WorkingCopy(localPath: rootURL))
+        XCTAssertTrue(invocation.arguments.contains("BASE:1"))
+        XCTAssertFalse(invocation.arguments.contains("HEAD:1"))
+        XCTAssertEqual(invocation.arguments.last, "gone.txt")
+        let previous = try JSONDecoder().decode(SVNOperationKind.self,
+            from: Data(#"{"log":{"paths":[],"limit":25}}"#.utf8))
+        XCTAssertEqual(previous, .log(paths: [], limit: 25))
+    }
+
     func testLogBuildsBoundedXMLCommand() throws {
         let builder = try SVNCommandBuilder(executableURL: executableURL)
         let workingCopy = WorkingCopy(localPath: rootURL)

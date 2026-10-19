@@ -355,7 +355,7 @@ public struct SVNCommandBuilder: Sendable {
                 arguments.append(contentsOf: ["--", path])
             }
 
-        case let .log(paths, limit, beforeRevision):
+        case let .log(paths, limit, beforeRevision, startAtBase):
             guard (1...10_000).contains(limit) else {
                 throw SVNCommandBuilderError.invalidLogLimit(limit)
             }
@@ -371,7 +371,7 @@ public struct SVNCommandBuilder: Sendable {
                 // Int.min cannot overflow, and Int.max remains safe.
                 revisionRange = "\(beforeRevision - 1):1"
             } else {
-                revisionRange = "HEAD:1"
+                revisionRange = startAtBase == true ? "BASE:1" : "HEAD:1"
             }
             // For a working-copy path, Subversion otherwise defaults to
             // BASE:1 and hides commits newer than the local checkout.

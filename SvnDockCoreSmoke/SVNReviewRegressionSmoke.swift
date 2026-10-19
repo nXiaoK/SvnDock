@@ -88,7 +88,21 @@ enum SVNReviewRegressionSmoke {
         let selected = try SVNSelectedCommit(executableURL: executable, runner: runner)
         for name in [names[0], names[3]] { try write("selected edit\n", named: name) }
         try await selected.run(targets: [names[0], names[3]], message: "Commit literal selected filenames", in: copy)
-        print("SVN review regressions passed: NFC filenames and explicit UTF-8 messages/properties under GBK configuration, explicit unified whitespace diffs, selected semicolon/Unicode commits")
+        for (name, move) in [(names[0], false), (names[1], true)] {
+            let url = repository.absoluteString + "/" + name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)!
+            let args = move ? ["move", url, url + "-moved", "--message", "Move upstream", "--non-interactive"]
+                : ["delete", url, "--message", "Delete upstream", "--non-interactive"]
+            _ = try await checked(ProcessInvocation(executableURL: executable, arguments: args))
+            let head = try await runner.run(builder.makeInvocation(for: .log(paths: [name], limit: 10), in: copy))
+            guard !head.succeeded, head.standardErrorString.contains("E160013") || head.standardErrorString.contains("E195012") else {
+                throw Failure(description: "Upstream deletion/move must exercise the missing HEAD history path")
+            }
+            let history = try await run(.log(paths: [name], limit: 10, startAtBase: true))
+            guard try SVNXMLParser.parseLog(history.standardOutput).contains(where: { $0.revision == 1 }) else {
+                throw Failure(description: "Local BASE history must retain an upstream-deleted/moved node's ancestry")
+            }
+        }
+        print("SVN review regressions passed: NFC filenames and explicit UTF-8 messages/properties under GBK configuration, explicit unified whitespace diffs, selected semicolon/Unicode commits, deleted/moved history fallback")
     }
 }
 #endif

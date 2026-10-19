@@ -406,7 +406,7 @@ public enum SVNOperationKind: Codable, Hashable, Sendable {
     case cleanup
     case diff(paths: [String], depth: SVNDepth? = nil)
     case localDifference(relativePath: String, ignoringWhitespace: Bool)
-    case log(paths: [String], limit: Int, beforeRevision: Int? = nil)
+    case log(paths: [String], limit: Int, beforeRevision: Int? = nil, startAtBase: Bool? = nil)
     case revisionLog(repositoryRoot: URL, revision: Int)
     case revisionSummary(repositoryRoot: URL, revision: Int)
     case revisionCopyDeletionSummary(repositoryRoot: URL, revision: Int, change: SVNChangedPath)

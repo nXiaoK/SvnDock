@@ -108,6 +108,16 @@ struct SvnDockLogEntry: Identifiable, Hashable, Sendable {
     let date: Date?
     let message: String
 
+    let historyNotice: String?
+
+    init(revision: Int, author: String?, date: Date?, message: String, historyNotice: String? = nil) {
+        self.revision = revision
+        self.author = author
+        self.date = date
+        self.message = message
+        self.historyNotice = historyNotice
+    }
+
     var id: Int { revision }
 }
 

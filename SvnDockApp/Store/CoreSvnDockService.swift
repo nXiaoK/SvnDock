@@ -601,15 +601,26 @@ actor CoreSvnDockService: SvnDockServicing {
             _ = try builder.makeInvocation(for: .log(paths: relativePaths, limit: limit), in: coreCopy)
             return []
         }
-        let result = try await run(
-            .log(paths: relativePaths, limit: limit, beforeRevision: beforeRevision), in: coreCopy
-        )
-        return try SVNXMLParser.parseLog(result.standardOutput).map {
+        let result: ProcessResult
+        var notice: String?
+        do {
+            result = try await run(
+                .log(paths: relativePaths, limit: limit, beforeRevision: beforeRevision), in: coreCopy
+            )
+        } catch let error as SVNProcessFailure where beforeRevision == nil
+                    && (error.message.contains("E160013") || error.message.contains("E195012")) {
+            // The node's local peg still identifies its ancestry even after
+            // deletion or a move at HEAD. Keep all other failures visible.
+            result = try await run(.log(paths: relativePaths, limit: limit, startAtBase: true), in: coreCopy)
+            notice = "该项目在仓库最新版本中已不存在，当前显示工作副本基准版本及更早历史。"
+        }
+        return try SVNXMLParser.parseLog(result.standardOutput).enumerated().map { index, entry in
             SvnDockLogEntry(
-                revision: $0.revision,
-                author: $0.author,
-                date: $0.date,
-                message: $0.message
+                revision: entry.revision,
+                author: entry.author,
+                date: entry.date,
+                message: entry.message,
+                historyNotice: index == 0 ? notice : nil
             )
         }
     }
