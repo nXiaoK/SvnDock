@@ -41,7 +41,15 @@ final class SelectionStore {
         }
     }
 
-    var finderSelectedTarget: SvnDockFinderTarget?
+    var finderSelectedTarget: SvnDockFinderTarget? {
+        didSet {
+            let wasSelected = oldValue.map { selectedEntryIDs.contains($0.entry.id) } ?? false
+            let isSelected = finderSelectedTarget.map { selectedEntryIDs.contains($0.entry.id) } ?? false
+            if wasSelected || isSelected {
+                reconcile(selectedEntryIDs, resolving: workspace.statusEntry(withID:))
+            }
+        }
+    }
 
     var presentationGroupPath: String?
 

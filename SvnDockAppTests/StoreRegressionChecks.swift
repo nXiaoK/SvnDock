@@ -155,6 +155,17 @@ enum StoreRegressionChecks {
         try check(store.selectedEntries.count == refreshed.count
                     && store.selectedEntries.first { $0.id == refreshed[0].id }?.status == .replaced,
                   "a source refresh resolves surviving values even when stale IDs are removed incrementally")
+        var target = SvnDockStatusEntry(workingCopyID: copy.id, relativePath: "outside.txt", nodeKind: .file,
+                                       status: .clean, fileSize: 1)
+        store.finderSelectedTarget = .init(entry: target, repositoryRelativePath: "/trunk/outside.txt")
+        store.selectedEntryIDs = [target.id]
+        target.fileSize = 2
+        store.finderSelectedTarget = .init(entry: target, repositoryRelativePath: "/trunk/outside.txt")
+        store.selectedEntryIDs = [target.id]
+        try check(store.selectedEntries.first?.fileSize == 2,
+                  "same-ID Finder targets refresh their selected metadata independently of selection changes")
+        store.finderSelectedTarget = nil
+        try check(store.selectedEntries.isEmpty, "removing a sparse Finder target releases its cached selection values")
     }
 
     @MainActor
