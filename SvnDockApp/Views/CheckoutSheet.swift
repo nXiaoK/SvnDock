@@ -20,7 +20,7 @@ struct CheckoutSheet: View {
                     .textFieldStyle(.roundedBorder).focused($focusesAddress)
                     .accessibilityIdentifier("checkout.repositoryURL")
                 Text("沿用本机 SVN 的认证与证书配置，不在应用中保存密码。")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
             }
             .disabled(store.isCheckingOut)
             VStack(alignment: .leading, spacing: 8) {
@@ -32,7 +32,7 @@ struct CheckoutSheet: View {
                     Button("选择父目录…") { isChoosingParent = true }
                 }
                 Text("支持新目录或已有的空目录；不会覆盖已有文件。检出最新版本，不自动展开 svn:externals。")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
             }
             .disabled(store.isCheckingOut)
             if store.isCheckingOut {

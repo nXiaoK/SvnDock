@@ -26,7 +26,7 @@ struct CommitCommandPreviewSheet: View {
                     .accessibilityIdentifier("commit.commandPreviewText")
                 if preview.isTruncated {
                     Text("内容较长，界面仅展示前一部分；“复制预览”包含全部指令和目标清单。")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
                 }
             } else if let error {
                 Text(error).foregroundStyle(.red).textSelection(.enabled)

@@ -125,7 +125,7 @@ struct HistoryInspectorView: View {
                     .font(.headline)
                     .lineLimit(1)
                 Text(headerSubtitle)
-                    .font(.caption)
+                    .font(.system(size: 11))
                     .foregroundStyle(SvnDockTheme.secondaryText)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -231,7 +231,7 @@ struct HistoryInspectorView: View {
                 Divider()
             } else if store.historyIsStale {
                 Label("当前显示此前载入的记录，刷新后查看最新历史。", systemImage: "clock.badge.exclamationmark")
-                    .font(.caption)
+                    .font(.system(size: 11))
                     .foregroundStyle(SvnDockTheme.secondaryText)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(12)
@@ -400,7 +400,7 @@ struct HistoryInspectorView: View {
                         .font(.caption.weight(.medium))
                 }
                 Text(message)
-                    .font(.caption)
+                    .font(.system(size: 11))
                     .foregroundStyle(SvnDockTheme.secondaryText)
                     .lineLimit(2)
                     .help(message)
@@ -427,7 +427,7 @@ struct HistoryInspectorView: View {
                 paginationControl
             }
         }
-        .font(.caption)
+        .font(.system(size: 11))
         .foregroundStyle(SvnDockTheme.secondaryText)
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -497,7 +497,7 @@ private struct HistoryEntryRow: View {
                 Label(date, systemImage: "calendar")
                     .lineLimit(1)
             }
-            .font(.caption)
+            .font(.system(size: 11))
             .foregroundStyle(isSelected ? SvnDockTheme.text.opacity(0.8) : SvnDockTheme.secondaryText)
 
             Text(message)

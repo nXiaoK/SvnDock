@@ -386,7 +386,7 @@ struct DiffContentView: View {
     }
 
     private func notice(_ message: String) -> some View {
-        Text(message).font(.caption).foregroundStyle(SvnDockTheme.secondaryText)
+        Text(message).font(.system(size: 11)).foregroundStyle(SvnDockTheme.secondaryText)
             .frame(maxWidth: .infinity, alignment: .leading).padding(8)
             .background(SvnDockTheme.subtleSurface)
     }

@@ -131,14 +131,14 @@ private struct SelectionInspector: View {
                     }
                     .disabled(selection.addableEntries.isEmpty || store.isInteractionBlocked)
                     Text("添加仅处理未纳管项目和已添加目录的内容；目录包含其子项。")
-                        .font(.caption)
+                        .font(.system(size: 11))
                         .foregroundStyle(SvnDockTheme.secondaryText)
                     Button("还原 \(selection.countLabel(selection.revertibleEntries.count))…", role: .destructive) {
                         store.requestRevertConfirmation()
                     }
                     .disabled(selection.revertibleEntries.isEmpty || store.isInteractionBlocked)
                     Text("还原仅处理有本地变更的已纳管项目；确认时可检查路径及目录范围。未纳管和未更改项目不受影响。")
-                        .font(.caption)
+                        .font(.system(size: 11))
                         .foregroundStyle(SvnDockTheme.secondaryText)
                 }
                 .buttonStyle(SvnDockButtonStyle())
@@ -454,7 +454,7 @@ private struct InformationRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title)
-                .font(.caption)
+                .font(.system(size: 11))
                 .foregroundStyle(SvnDockTheme.secondaryText)
             Text(value)
                 .font(.callout)

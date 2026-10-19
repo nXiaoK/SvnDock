@@ -140,7 +140,7 @@ struct HistoryRevisionView: View {
                 Text("\(model.details?.changes.count ?? 0) 项")
                 Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
             }
-            .font(.caption)
+            .font(.system(size: 11))
             .foregroundStyle(SvnDockTheme.accent)
             .padding(.horizontal, 6)
             .frame(height: 32)
@@ -184,7 +184,7 @@ struct HistoryRevisionView: View {
                         .accessibilityLabel("清除路径筛选")
                 }
             }
-            .font(.caption)
+            .font(.system(size: 11))
             .padding(8)
             if model.paths.commonDirectory != "/" {
                 Text(model.paths.commonDirectory + "/").font(.system(size: 11))
@@ -197,7 +197,7 @@ struct HistoryRevisionView: View {
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if model.filteredChanges.isEmpty {
                 Text("没有匹配的路径")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollViewReader { proxy in
@@ -238,7 +238,7 @@ struct HistoryRevisionView: View {
                     .buttonStyle(SvnDockPlainButtonStyle())
                 }
             }
-            .font(.caption)
+            .font(.system(size: 11))
             .foregroundStyle(.secondary)
             .padding(.horizontal, 10)
             .frame(height: 26)
@@ -280,7 +280,7 @@ struct HistoryRevisionView: View {
                     }
                 } else {
                     Text("选择变更路径")
-                        .font(.caption)
+                        .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .frame(height: 32)
                 }

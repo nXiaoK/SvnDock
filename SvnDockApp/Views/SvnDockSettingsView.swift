@@ -15,7 +15,7 @@ struct SvnDockSettingsView: View {
                 Toggle("文件变化后自动刷新本地状态", isOn: $automaticLocalRefresh)
                     .help("默认关闭；合并文件事件后读取本地状态，不检查服务器。")
                 Text("开启后监听当前工作副本，合并文件事件后刷新；切回应用时也会更新较旧的本地状态。服务器检查仍需手动触发。")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
             }
             Section("外部三方合并") {
                 LabeledContent("Beyond Compare") {
@@ -24,7 +24,7 @@ struct SvnDockSettingsView: View {
                         .accessibilityLabel("Beyond Compare bcomp 路径")
                 }
                 Text("在冲突审阅中打开 Beyond Compare。合并只编辑临时副本，返回应用后预览并明确应用；随后仍需标记冲突已解决。")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
                 Button("使用默认位置") { bcompPath = "" }
                     .help(BeyondCompareTool.defaultPath)
             }
@@ -39,7 +39,7 @@ struct SvnDockSettingsView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("登录时启动")
                         Text(loginItemDescription)
-                            .font(.caption)
+                            .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -62,7 +62,7 @@ struct SvnDockSettingsView: View {
                             .textSelection(.enabled)
                         Button("收起提示") { preferences.dismissLoginItemError() }
                     }
-                    .font(.caption)
+                    .font(.system(size: 11))
                 }
 
                 Button(preferences.loginItemStatus == .requiresApproval
@@ -78,7 +78,7 @@ struct SvnDockSettingsView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("显示菜单栏图标")
                         Text("快速查看状态、切换工作副本和执行常用操作。关闭主窗口后仍可使用。")
-                            .font(.caption)
+                            .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -117,22 +117,22 @@ struct SvnDockSettingsView: View {
             Text(finderExtensionEnabled
                  ? "已允许 SvnDock Finder 在 Finder 中显示 SVN 状态和右键菜单。"
                  : "在系统扩展管理中开启“SvnDock Finder”，即可在 Finder 中查看 SVN 状态和使用右键菜单。")
-                .font(.caption)
+                .font(.system(size: 11))
                 .foregroundStyle(.secondary)
 
             Text("绿色 ✓：未修改 · 绿色 ＋：已添加 · 琥珀色：已修改 · 红色：冲突、删除或缺失 · 灰色：未纳管、已忽略或待刷新")
-                .font(.caption)
+                .font(.system(size: 11))
                 .foregroundStyle(.secondary)
             Text("保持 SvnDock 运行，即可自动更新 Finder 当前浏览目录的状态。角标位置由 macOS 决定；退出 App 后，旧状态会显示为待刷新。")
-                .font(.caption)
+                .font(.system(size: 11))
                 .foregroundStyle(.secondary)
             Text("使用 Finder 原生角标，不会添加或更改文件标签，也不会影响系统标签分类。")
-                .font(.caption)
+                .font(.system(size: 11))
                 .foregroundStyle(.secondary)
             if !store.finderBadgeStatusMessage.isEmpty {
                 let finderStatusMessage = store.finderBadgeStatusMessage
                 Text(finderStatusMessage)
-                    .font(.caption)
+                    .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("finderBadgeRefreshStatus")
                 if store.finderIntegrationError != nil {
@@ -159,13 +159,13 @@ struct SvnDockSettingsView: View {
                 .foregroundStyle(.secondary)
                 .padding(.top, 6)
             }
-            .font(.caption)
+            .font(.system(size: 11))
             .accessibilityIdentifier("finderBadgeTroubleshooting")
 
             DisclosureGroup("没有看到 SvnDock Finder？") {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("请将 SvnDock.app 放入“应用程序”文件夹并启动，再重新打开扩展设置。不同 macOS 版本的入口可能不同，也可在系统设置中搜索“扩展”或“Finder”。")
-                        .font(.caption)
+                        .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                     Button("打开系统登录项与扩展…") {
                         preferences.openLoginItemsSettings()
@@ -176,7 +176,7 @@ struct SvnDockSettingsView: View {
                 }
                 .padding(.top, 6)
             }
-            .font(.caption)
+            .font(.system(size: 11))
         }
     }
 
