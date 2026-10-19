@@ -77,6 +77,15 @@ private enum SvnDockAppEnvironment {
     private static let debugAppGroupIdentifier = "group.com.svndock.shared"
 
     static func makeStore() -> SvnDockStore {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--ui-testing")
+            || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+            let defaults = UserDefaults(suiteName: "SvnDock.UITests." + UUID().uuidString)!
+            return SvnDockStore(service: MockSvnDockService.preview(),
+                                commitDraftStore: SvnDockCommitDraftStore(defaults: defaults, directoryURL:
+                                    FileManager.default.temporaryDirectory.appendingPathComponent("SvnDock-UITests-" + UUID().uuidString)))
+        }
+        #endif
         do {
             let appGroupIdentifier = try configuredAppGroupIdentifier()
             let directoryURL = try sharedDirectoryURL(

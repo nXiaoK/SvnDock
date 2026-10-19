@@ -18,7 +18,7 @@ final class UISnapshotTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = SvnDockStore(service: MockSvnDockService.preview(),
-                                 commitDraftStore: SvnDockCommitDraftStore(defaults: defaults))
+                                 commitDraftStore: SvnDockCommitDraftStore(defaults: defaults, directoryURL: output.appendingPathComponent("drafts")))
         await store.startIfNeeded()
         let entry = try XCTUnwrap(store.entries.first { $0.status == .modified })
         store.selectedEntryIDs = [entry.id]
