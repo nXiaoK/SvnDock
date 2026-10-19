@@ -76,6 +76,28 @@ enum ReviewInteractionRegressionChecks {
         try check(outside.entryIDs == [clean.id], "right-clicking an unselected row targets that row only")
         try check(outside.addableEntries.isEmpty && outside.revertibleEntries.isEmpty,
                   "a clean row offers no inapplicable mutations")
+
+        let selectedIDs = Set(selected.map(\.id))
+        let indexed = StatusActionSelection.context(for: changed, selectedEntries: selected, selectedEntryIDs: selectedIDs)
+        try check(indexed.entries == context.entries && indexed.addableEntries == context.addableEntries
+                    && indexed.revertibleEntries == context.revertibleEntries,
+                  "an indexed selection preserves the default menu's order and eligible scope")
+        let indexedOutside = StatusActionSelection.context(for: clean, selectedEntries: selected, selectedEntryIDs: selectedIDs)
+        try check(indexedOutside.entries == [clean], "indexed membership still limits an unselected row to itself")
+        let addedFile = SvnDockStatusEntry(workingCopyID: copyID, relativePath: "added.txt", nodeKind: .file, status: .added)
+        let newDirectory = SvnDockStatusEntry(workingCopyID: copyID, relativePath: "folder.ext", nodeKind: .directory, status: .unversioned)
+        let noExtension = SvnDockStatusEntry(workingCopyID: copyID, relativePath: "README", nodeKind: .file, status: .unversioned)
+        let mixed = StatusActionSelection(entries: [addedFile, newDirectory, noExtension, unversioned, changed])
+        try check(mixed.addableEntries == [newDirectory, noExtension, unversioned]
+                    && mixed.revertibleEntries == [addedFile, changed],
+                  "cached subsets preserve added-file and unversioned-directory action boundaries")
+        try check(mixed.ignorableEntries == [newDirectory, noExtension, unversioned]
+                    && mixed.extensionIgnorableEntries == [unversioned] && mixed.directoryCount == 1,
+                  "extension ignores exclude directories and extensionless files while retaining source order")
+        let empty = StatusActionSelection(entries: [])
+        try check(empty.entries.isEmpty && empty.addableEntries.isEmpty && empty.revertibleEntries.isEmpty
+                    && empty.ignorableEntries.isEmpty && empty.extensionIgnorableEntries.isEmpty && empty.directoryCount == 0,
+                  "empty selections do not acquire eligible actions")
     }
 
     private static func check(_ value: Bool, _ message: String) throws {
