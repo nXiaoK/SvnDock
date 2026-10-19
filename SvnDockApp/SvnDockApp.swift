@@ -13,20 +13,7 @@ struct SvnDockApplication: App {
 
     var body: some Scene {
         WindowGroup(id: SvnDockMainWindowController.sceneID) {
-            SvnDockRootView(store: store)
-                .background {
-                    SvnDockMainWindowReader(controller: mainWindow)
-                        .frame(width: 0, height: 0)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
-                // Route repeated Finder URLs to the existing main scene. A
-                // WindowGroup otherwise creates a new window for each URL.
-                .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
-                .onOpenURL { url in
-                    mainWindow.showExistingWindow()
-                    Task { await store.handleFinderURL(url) }
-                }
+            SvnDockMainSceneView(store: store, mainWindow: mainWindow)
         }
         .defaultSize(width: 1_400, height: 860)
         .windowToolbarStyle(.unifiedCompact)
@@ -68,6 +55,31 @@ struct SvnDockApplication: App {
             SvnDockMenuBarContent(store: store, mainWindow: mainWindow)
         }
         .menuBarExtraStyle(.menu)
+    }
+}
+
+private struct SvnDockMainSceneView: View {
+    @Bindable var store: SvnDockStore
+    @ObservedObject var mainWindow: SvnDockMainWindowController
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        SvnDockRootView(store: store)
+            .background {
+                SvnDockMainWindowReader(controller: mainWindow)
+                    .frame(width: 0, height: 0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .onAppear {
+                store.requestMainWindow = { mainWindow.show(using: openWindow) }
+            }
+            // Repeated Finder URLs reuse the main scene instead of creating a window.
+            .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
+            .onOpenURL { url in
+                mainWindow.showExistingWindow()
+                Task { await store.handleFinderURL(url) }
+            }
     }
 }
 
@@ -330,6 +342,9 @@ private struct SvnDockMenuBarContent: View {
     var body: some View {
         SvnDockMenuBarView(store: store) {
             mainWindow.show(using: openWindow)
+        }
+        .onAppear {
+            store.requestMainWindow = { mainWindow.show(using: openWindow) }
         }
     }
 }
