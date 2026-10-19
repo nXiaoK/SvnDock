@@ -3,6 +3,31 @@ import XCTest
 @testable import SvnDockCore
 
 final class FinderSharedContractsTests: XCTestCase {
+    func testDuplicateRegistryIdentitiesAreRejectedBeforePublicationAndOnRead() async throws {
+        let directory = makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try FinderSharedStore(directoryURL: directory)
+        let root = RegisteredRoot(id: UUID(), path: "/tmp/registry-root")
+        try await store.writeRegisteredRoots(.init(roots: [root]))
+        for duplicate in [RegisteredRoot(id: root.id, path: "/tmp/other-root"),
+                          RegisteredRoot(id: UUID(), path: "/tmp/registry-root/./")] {
+            let document = RegisteredRootsDocument(roots: [root, duplicate])
+            do {
+                try await store.writeRegisteredRoots(document)
+                XCTFail("Duplicate registry identity must fail before replacing valid data")
+            } catch is FinderSharedStoreError { }
+            let existing = try await store.loadRegisteredRoots()
+            XCTAssertEqual(existing.roots, [root])
+            let url = directory.appendingPathComponent(FinderSharedSchema.registeredRootsFileName)
+            try JSONEncoder().encode(document).write(to: url, options: .atomic)
+            do {
+                _ = try await store.loadRegisteredRoots()
+                XCTFail("A corrupt stored registry must fail instead of producing duplicate identities")
+            } catch is FinderSharedStoreError { }
+            try await store.writeRegisteredRoots(.init(roots: [root]))
+        }
+    }
+
     func testRegisterAndUnregisterWorkingCopies() async throws {
         let directory = makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

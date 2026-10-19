@@ -176,6 +176,8 @@ public enum FinderSharedStoreError: Error, LocalizedError, Equatable, Sendable {
     case invalidLocalSharedDirectory(String)
     case invalidPortableAccountDirectory
     case pathIsNotAbsolute(String)
+    case duplicateRegisteredRootID(UUID)
+    case duplicateRegisteredRootPath(String)
     case badgePathOutsideWorkingCopy(path: String, root: String)
     case badgeRootNotRegistered(String)
     case badgeOwnerWithoutEntry(String)
@@ -199,6 +201,10 @@ public enum FinderSharedStoreError: Error, LocalizedError, Equatable, Sendable {
             return "Unable to resolve the signed-in account's private directory. Run SvnDock as a regular desktop account, not as root or through sudo."
         case let .pathIsNotAbsolute(path):
             return "Finder shared data contains a non-absolute path: \(path)"
+        case let .duplicateRegisteredRootID(id):
+            return "The working-copy registry contains a duplicate identifier: \(id). Restore a valid registered-roots.json before continuing."
+        case let .duplicateRegisteredRootPath(path):
+            return "The working-copy registry contains a duplicate path: \(path). Restore a valid registered-roots.json before continuing."
         case let .badgePathOutsideWorkingCopy(path, root):
             return "Finder badge path \(path) is outside working copy \(root)"
         case let .badgeRootNotRegistered(root):
@@ -876,8 +882,17 @@ public actor FinderSharedStore {
 
     private func validate(_ roots: [RegisteredRoot]) throws {
         try validateSchema(FinderSharedSchema.currentVersion)
+        var identifiers = Set<UUID>()
+        var paths = Set<String>()
         for root in roots {
             try validateAbsolute(root.path)
+            guard identifiers.insert(root.id).inserted else {
+                throw FinderSharedStoreError.duplicateRegisteredRootID(root.id)
+            }
+            let path = URL(fileURLWithPath: root.path).standardizedFileURL.path
+            guard paths.insert(path).inserted else {
+                throw FinderSharedStoreError.duplicateRegisteredRootPath(path)
+            }
         }
     }
 

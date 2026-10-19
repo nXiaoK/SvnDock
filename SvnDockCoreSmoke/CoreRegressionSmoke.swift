@@ -14,6 +14,7 @@ enum CoreRegressionSmoke {
         try checkDiffParsing()
         try checkLocalPathAliases()
         try checkXMLPathWhitespace()
+        try await checkRegistryIdentities()
         try await checkXMLDates()
         try await checkProcessIO()
         try await checkCancellationWithBlockedInput()
@@ -85,6 +86,30 @@ enum CoreRegressionSmoke {
                       && info.repositoryRootURL?.absoluteString == "https://svn.example.test/repo"
                       && info.repositoryUUID == "fixture" && info.schedule == "normal" && info.depth == "infinity",
                       "Protocol values must still normalize surrounding whitespace")
+        }
+    }
+
+    private static func checkRegistryIdentities() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("SvnDock-registry-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try FinderSharedStore(directoryURL: directory)
+        let root = RegisteredRoot(id: UUID(), path: "/tmp/registry-root")
+        for duplicate in [RegisteredRoot(id: root.id, path: "/tmp/other-root"),
+                          RegisteredRoot(id: UUID(), path: "/tmp/registry-root/./")] {
+            try await store.writeRegisteredRoots(.init(roots: [root]))
+            let document = RegisteredRootsDocument(roots: [root, duplicate])
+            do {
+                try await store.writeRegisteredRoots(document)
+                throw Failure(description: "Duplicate registry identities must not replace valid data")
+            } catch is FinderSharedStoreError { }
+            let existing = try await store.loadRegisteredRoots()
+            try check(existing.roots == [root], "Invalid registry writes must preserve valid registrations")
+            try JSONEncoder().encode(document).write(
+                to: directory.appendingPathComponent(FinderSharedSchema.registeredRootsFileName), options: .atomic)
+            do {
+                _ = try await store.loadRegisteredRoots()
+                throw Failure(description: "Stored duplicate identities must fail without trapping")
+            } catch is FinderSharedStoreError { }
         }
     }
 
