@@ -6,6 +6,22 @@ import SvnDockCore
 
 enum StoreRegressionChecks {
     @MainActor
+    static func finderIntegrationFailureRemainsVisibleAndCanRetry() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("finder-integration-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try Data("not a directory".utf8).write(to: directory)
+        let shared = try FinderSharedStore(directoryURL: directory)
+        let store = SvnDockStore(service: ControlledStoreService(), finderSharedStore: shared)
+        let loaded = await store.load()
+        try check(loaded && store.hasLoadedStatus, "unavailable Finder storage cannot prevent workspace loading")
+        try check(store.finderIntegrationError != nil && store.finderBadgeStatusMessage.contains("不可用"),
+                  "Finder setup failures stay visible after the alert is dismissed")
+        try FileManager.default.removeItem(at: directory)
+        await store.retryFinderIntegration()
+        try check(store.finderIntegrationError == nil, "explicit retry recovers Finder integration after storage is repaired")
+    }
+
+    @MainActor
     static func failedMetadataPreservesRepositoryIdentity() async throws {
         let service = ControlledStoreService()
         let store = SvnDockStore(service: service)

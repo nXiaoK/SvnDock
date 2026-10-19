@@ -1,6 +1,9 @@
 import XCTest
 
 final class StoreRegressionTests: XCTestCase {
+    func testFinderIntegrationFailureRemainsVisibleAndCanRetry() async throws {
+        try await StoreRegressionChecks.finderIntegrationFailureRemainsVisibleAndCanRetry()
+    }
     func testFailedMetadataPreservesRepositoryIdentity() async throws {
         try await StoreRegressionChecks.failedMetadataPreservesRepositoryIdentity()
     }

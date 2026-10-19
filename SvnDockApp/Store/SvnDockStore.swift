@@ -82,6 +82,7 @@ final class SvnDockStore: ObservableObject {
     @Published private(set) var commitInitialSelectedEntryIDs: Set<SvnDockStatusEntry.ID>?
     @Published private(set) var commitInitiallyExcludedEntryIDs: Set<SvnDockStatusEntry.ID> = []
     @Published private(set) var finderBadgeRefreshError: String?
+    @Published private(set) var finderIntegrationError: String?
     @Published private(set) var metadataWarningsByWorkingCopyID: [UUID: String] = [:]
     @Published private(set) var finderBadgesLastRefreshedAt: Date?
     @Published private var expandedDirectoryIDs: Set<SvnDockStatusEntry.ID> = []
@@ -154,8 +155,9 @@ final class SvnDockStore: ObservableObject {
     private let service: any SvnDockServicing
     let transferProgress = SvnDockTransferProgressModel()
     let commitDraftStore: SvnDockCommitDraftStore
-    private let finderQueueCoordinator: FinderCommandQueueCoordinator?
-    private let finderBadgeRequestStore: FinderBadgeRefreshRequestStore?
+    private let finderSharedDirectoryURL: URL?
+    private var finderQueueCoordinator: FinderCommandQueueCoordinator?
+    private var finderBadgeRequestStore: FinderBadgeRefreshRequestStore?
     private var finderBadgeRefreshTask: Task<Void, Never>?
     private var isRefreshingFinderBadges = false
     private var nextFinderBadgeRefreshByID: [UUID: Date] = [:]
@@ -235,11 +237,14 @@ final class SvnDockStore: ObservableObject {
     ) {
         self.service = service
         self.commitDraftStore = commitDraftStore ?? SvnDockCommitDraftStore()
-        self.finderQueueCoordinator = finderSharedStore.flatMap {
-            try? FinderCommandQueueCoordinator(directoryURL: $0.directoryURL)
-        }
-        self.finderBadgeRequestStore = finderSharedStore.flatMap {
-            try? FinderBadgeRefreshRequestStore(baseDirectoryURL: $0.directoryURL)
+        self.finderSharedDirectoryURL = finderSharedStore?.directoryURL
+        if let directoryURL = finderSharedDirectoryURL {
+            do {
+                self.finderQueueCoordinator = try FinderCommandQueueCoordinator(directoryURL: directoryURL)
+                self.finderBadgeRequestStore = try FinderBadgeRefreshRequestStore(baseDirectoryURL: directoryURL)
+            } catch {
+                self.finderIntegrationError = error.localizedDescription
+            }
         }
         self.finderHandoffObserver = DistributedNotificationCenter.default().addObserver(
             forName: Self.finderHandoffNotification,
@@ -476,6 +481,25 @@ final class SvnDockStore: ObservableObject {
         await processPendingFinderCommands()
     }
 
+    func retryFinderIntegration() async {
+        guard let directoryURL = finderSharedDirectoryURL else { return }
+        do {
+            if finderQueueCoordinator == nil {
+                finderQueueCoordinator = try FinderCommandQueueCoordinator(directoryURL: directoryURL)
+            }
+            if finderBadgeRequestStore == nil {
+                finderBadgeRequestStore = try FinderBadgeRefreshRequestStore(baseDirectoryURL: directoryURL)
+            }
+            await retryFinderQueueRecovery()
+            if finderConsumerLease != nil, didRecoverFinderClaims {
+                finderIntegrationError = nil
+                startFinderBadgeRefreshIfNeeded()
+            }
+        } catch {
+            finderIntegrationError = error.localizedDescription
+        }
+    }
+
     /// Establishes the App's process-lifetime queue lease before recovering
     /// only App-owned claims. A second App instance stays read-only for Finder
     /// requests while the live owner retains the advisory lock.
@@ -508,6 +532,7 @@ final class SvnDockStore: ObservableObject {
                 // Another live App owns this consumer role. Launch Services
                 // normally routes the URL to that process, so this instance
                 // must not recover or claim its files.
+                finderIntegrationError = "另一个 SvnDock 实例正在处理 Finder 操作，请使用该实例。"
                 return false
             }
             if !didRecoverFinderClaims {
@@ -517,6 +542,7 @@ final class SvnDockStore: ObservableObject {
                 )
                 didRecoverFinderClaims = true
             }
+            finderIntegrationError = nil
             return true
         } catch is CancellationError {
             return false
@@ -554,6 +580,11 @@ final class SvnDockStore: ObservableObject {
     func load() async -> Bool {
         guard await waitForFinderRoutingToFinish() else { return false }
         _ = await prepareFinderQueueIfNeeded()
+        if presentedError?.id == finderQueueRecoveryErrorID {
+            // The persistent integration warning keeps this failure visible
+            // while ordinary working-copy loading remains available.
+            presentedError = nil
+        }
         return await perform(kind: .loading) { [self] in
             let loadedCopies = try await service.loadRegisteredWorkingCopies()
             workingCopies = loadedCopies.sorted(by: Self.copySort)
@@ -578,6 +609,7 @@ final class SvnDockStore: ObservableObject {
     }
 
     var finderBadgeStatusMessage: String {
+        if let error = finderIntegrationError { return "Finder 集成不可用：\(error)" }
         if let error = finderBadgeRefreshError { return "Finder 状态更新失败：\(error)" }
         if let refreshed = finderBadgesLastRefreshedAt {
             return "最近刷新 Finder 状态：\(refreshed.formatted(date: .omitted, time: .standard))"
@@ -3308,6 +3340,7 @@ final class SvnDockStore: ObservableObject {
 
     private func pauseFinderQueueRecovery(for error: Error, title: String) {
         isFinderQueueRecoveryPaused = true
+        finderIntegrationError = error.localizedDescription
         let recoveryError = SvnDockUserFacingError(
             title: title,
             message: error.localizedDescription
