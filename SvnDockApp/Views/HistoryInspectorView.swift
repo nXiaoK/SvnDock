@@ -5,6 +5,7 @@ import SwiftUI
 struct HistoryInspectorView: View {
     @Bindable var store: SvnDockStore
 
+    @State private var isCompactLayout = false
     @State private var query = SvnDockHistoryQuery()
     @State private var revisionInput = ""
     @State private var revisionInputError: String?
@@ -17,32 +18,31 @@ struct HistoryInspectorView: View {
 
     var body: some View {
         let entries = query.filter(store.historyEntries)
-        GeometryReader { geometry in
-            let compact = geometry.size.height < minimumSplitHeight
-            Group {
-                if compact, showsCompactDetail,
-                   store.selectedEntryIDs.count <= 1,
-                   let request = revisionRequest(entries: entries) {
-                    compactDetail(request: request, entries: entries)
-                } else {
-                    VStack(spacing: 0) {
-                        header
+        let compact = isCompactLayout
+        Group {
+            if compact, showsCompactDetail,
+               store.selectedEntryIDs.count <= 1,
+               let request = revisionRequest(entries: entries) {
+                compactDetail(request: request, entries: entries)
+            } else {
+                VStack(spacing: 0) {
+                    header
+                    Divider()
+                    if store.historyTarget != nil && store.selectedEntryIDs.count <= 1 {
+                        queryControls
                         Divider()
-                        if store.historyTarget != nil && store.selectedEntryIDs.count <= 1 {
-                            queryControls
-                            Divider()
-                        }
-                        content(entries: entries, compact: compact)
                     }
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .onChange(of: compact) { _, isCompact in
-                    if isCompact, revisionRequest(entries: entries) != nil {
-                    showsCompactDetail = true
+                    content(entries: entries, compact: compact)
                 }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onChange(of: compact) { _, isCompact in
+            if isCompact, revisionRequest(entries: entries) != nil {
+                showsCompactDetail = true
+            }
+        }
+        .onGeometryChange(for: Bool.self) { $0.size.height < minimumSplitHeight } action: { isCompactLayout = $0 }
         .onChange(of: store.historyTarget?.id) { _, _ in
             showsCompactDetail = false
             selectedRevision = nil
@@ -66,7 +66,7 @@ struct HistoryInspectorView: View {
         return VStack(spacing: 0) {
             HStack(spacing: 4) {
                 Button {
-                            showsCompactDetail = false
+                    showsCompactDetail = false
                 } label: {
                     Label("返回历史", systemImage: "chevron.left")
                         .padding(.horizontal, 6)

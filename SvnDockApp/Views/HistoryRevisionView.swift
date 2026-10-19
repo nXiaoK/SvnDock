@@ -12,6 +12,8 @@ struct HistoryRevisionView: View {
     let expanded: Bool
     @StateObject private var model: HistoryRevisionModel
     @State private var reloadID = UUID()
+    @State private var isShortLayout = false
+    @State private var isNarrowLayout = true
     @State private var showsMessage = false
     @State private var showsChangedFiles = false
     @State private var decodingError: String?
@@ -26,47 +28,44 @@ struct HistoryRevisionView: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            // The embedded inspector can have less than 400 pt of vertical
-            // space. Keep its diff in the split view and move path browsing
-            // into a popover before the list squeezes out the diff body.
-            let compact = !expanded && geometry.size.height < 320
-            VStack(spacing: 0) {
-                revisionHeader(compact: compact)
-                Divider()
-                if model.isLoading {
-                    ProgressView("正在读取本次提交的变更文件…")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if let error = model.errorMessage {
-                    errorState("无法读取提交详情", message: error) { reloadID = UUID() }
-                } else if let details = model.details, details.changes.isEmpty {
-                    ContentUnavailableView("没有可显示的路径", systemImage: "doc.text",
-                        description: Text("该版本没有可访问的文件变更，或当前账号无法读取变更路径。"))
-                } else if model.details != nil {
-                    if expanded {
-                        HSplitView {
-                            changedFiles.frame(minWidth: 240, idealWidth: 310, maxWidth: 480)
-                            filePreview(compact: false).frame(minWidth: 480)
-                        }
-                    } else if geometry.size.width >= 520 {
-                        HSplitView {
-                            changedFiles.frame(minWidth: 170, idealWidth: 190, maxWidth: 240)
-                            filePreview(compact: false).frame(minWidth: 300)
-                        }
-                    } else {
-                        VSplitView {
-                            if !compact {
-                                changedFiles.frame(minHeight: 90, idealHeight: 130, maxHeight: 220)
-                            }
-                            filePreview(compact: compact).frame(minHeight: 160)
-                        }
+        let compact = !expanded && isShortLayout
+        VStack(spacing: 0) {
+            revisionHeader(compact: compact)
+            Divider()
+            if model.isLoading {
+                ProgressView("正在读取本次提交的变更文件…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let error = model.errorMessage {
+                errorState("无法读取提交详情", message: error) { reloadID = UUID() }
+            } else if let details = model.details, details.changes.isEmpty {
+                ContentUnavailableView("没有可显示的路径", systemImage: "doc.text",
+                    description: Text("该版本没有可访问的文件变更，或当前账号无法读取变更路径。"))
+            } else if model.details != nil {
+                if expanded {
+                    HSplitView {
+                        changedFiles.frame(minWidth: 240, idealWidth: 310, maxWidth: 480)
+                        filePreview(compact: false).frame(minWidth: 480)
+                    }
+                } else if !isNarrowLayout {
+                    HSplitView {
+                        changedFiles.frame(minWidth: 170, idealWidth: 190, maxWidth: 240)
+                        filePreview(compact: false).frame(minWidth: 300)
                     }
                 } else {
-                    Color.clear
+                    VSplitView {
+                        if !compact {
+                            changedFiles.frame(minHeight: 90, idealHeight: 130, maxHeight: 220)
+                        }
+                        filePreview(compact: compact).frame(minHeight: 160)
+                    }
                 }
+            } else {
+                Color.clear
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onGeometryChange(for: Bool.self) { $0.size.height < 320 } action: { isShortLayout = $0 }
+        .onGeometryChange(for: Bool.self) { $0.size.width < 520 } action: { isNarrowLayout = $0 }
         .task(id: LoadID(request: request, reloadID: reloadID)) { await model.load(request) }
         .onDisappear { model.cancel() }
         .onChange(of: model.selectedPath) { revealSelectedPath() }

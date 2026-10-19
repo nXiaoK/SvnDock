@@ -20,6 +20,7 @@ struct CommitSheet: View {
     @State private var draftError: String?
     @State private var isConfirmingDraftClear = false
     @State private var showsScopeDetails = false
+    @State private var isCompactLayout = true
     @State private var messageEditorHeight: CGFloat = 150
     @State private var messageDragStart: CGFloat?
     @State private var recentMessages: [String] = []
@@ -71,49 +72,47 @@ struct CommitSheet: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            let compact = geometry.size.height < 860
-            VStack(spacing: 0) {
-                Group {
-                    if isPreviewExpanded {
-                        expandedHeader
-                    } else {
-                        VStack(spacing: 0) {
-                            header(compact: compact)
-                            if compact {
-                                compactSummary
-                                    .padding(.horizontal, 16)
-                            } else {
-                                summary.padding(.horizontal, 24)
-                            }
-                            messageEditor(compact: compact)
-                                .padding(.horizontal, compact ? 16 : 24)
-                                .padding(.vertical, compact ? 10 : 24)
+        let compact = isCompactLayout
+        VStack(spacing: 0) {
+            Group {
+                if isPreviewExpanded {
+                    expandedHeader
+                } else {
+                    VStack(spacing: 0) {
+                        header(compact: compact)
+                        if compact {
+                            compactSummary
+                                .padding(.horizontal, 16)
+                        } else {
+                            summary.padding(.horizontal, 24)
                         }
+                        messageEditor(compact: compact)
+                            .padding(.horizontal, compact ? 16 : 24)
+                            .padding(.vertical, compact ? 10 : 24)
                     }
                 }
-                Divider().overlay(SvnDockTheme.border)
-                // Keep the diff in the same branch when changing layout so its
-                // display mode, font size and scroll position remain intact.
-                HStack(spacing: 0) {
-                    if !isPreviewExpanded {
-                        fileSelection(compact: compact)
-                            .frame(minWidth: 350, maxWidth: showsDiffPreview ? 410 : .infinity)
-                    }
-                    if showsDiffPreview {
-                        if !isPreviewExpanded { Divider().overlay(SvnDockTheme.border) }
-                        diffPreview(compact: compact)
-                    }
+            }
+            Divider().overlay(SvnDockTheme.border)
+            // Keep the diff in the same branch when changing layout so its
+            // display mode, font size and scroll position remain intact.
+            HStack(spacing: 0) {
+                if !isPreviewExpanded {
+                    fileSelection(compact: compact)
+                        .frame(minWidth: 350, maxWidth: showsDiffPreview ? 410 : .infinity)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .layoutPriority(1)
-                Divider().overlay(SvnDockTheme.border)
-                SvnDockTransferProgressView(model: store.transferProgress, requiredKind: .committing,
-                                            workingCopyID: store.commitWorkingCopy?.id, cancel: { store.cancelActiveOperation(for: $0) })
-                Group {
-                    if isPreviewExpanded { expandedFooter }
-                    else { footer(compact: compact) }
+                if showsDiffPreview {
+                    if !isPreviewExpanded { Divider().overlay(SvnDockTheme.border) }
+                    diffPreview(compact: compact)
                 }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .layoutPriority(1)
+            Divider().overlay(SvnDockTheme.border)
+            SvnDockTransferProgressView(model: store.transferProgress, requiredKind: .committing,
+                                        workingCopyID: store.commitWorkingCopy?.id, cancel: { store.cancelActiveOperation(for: $0) })
+            Group {
+                if isPreviewExpanded { expandedFooter }
+                else { footer(compact: compact) }
             }
         }
         .foregroundStyle(SvnDockTheme.text)
@@ -121,6 +120,7 @@ struct CommitSheet: View {
         .tint(SvnDockTheme.accent)
         .frame(minWidth: 940, idealWidth: 940, maxWidth: 1100,
                minHeight: 640, idealHeight: 800, maxHeight: 900)
+        .onGeometryChange(for: Bool.self) { $0.size.height < 860 } action: { isCompactLayout = $0 }
         .focusedValue(\.svnDockFileNavigation, SvnDockFileNavigationActions(
             previous: { movePreview(by: -1) }, next: { movePreview(by: 1) },
             canPrevious: (previewEntryIndex ?? 0) > 0,
