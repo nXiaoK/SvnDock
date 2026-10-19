@@ -32,6 +32,7 @@ struct AppRegressionSmoke {
         try await IgnoredItemsRegressionChecks.run()
         try await IgnoredItemsStoreRegressionChecks.run()
         try await FinderRoutingRegressionChecks.run()
+        try FinderPathIndexRegressionChecks.run()
         try await FinderBadgeServiceRegressionChecks.run()
         try HistoryQueryRegressionChecks.run()
         try await HistoryPagingRegressionChecks.run()

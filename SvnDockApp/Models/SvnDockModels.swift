@@ -340,6 +340,7 @@ struct SvnDockStatusSnapshot: Sendable {
     let finderBadgeWarning: String?
 
     private let entryIndex: [SvnDockStatusEntry.ID: Int]
+    let pathIndex: SvnDockStatusPathIndex
 
     init(entries unsortedEntries: [SvnDockStatusEntry], finderBadgeWarning: String? = nil) {
         self.finderBadgeWarning = finderBadgeWarning
@@ -411,6 +412,7 @@ struct SvnDockStatusSnapshot: Sendable {
         self.missingVersionedCount = missingVersionedCount
         self.groupedMissingCount = groupedIDs.count
         self.entryIndex = entryIndex
+        self.pathIndex = SvnDockStatusPathIndex(entries: entries)
         self.committableEntries = committableCount == entries.count
             ? entries : committableCount == 0 ? [] : entries.filter { $0.status.canCommit }
         self.counts = counts

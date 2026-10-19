@@ -3425,11 +3425,9 @@ final class SvnDockStore {
         for url: URL,
         in workingCopy: SvnDockWorkingCopy
     ) -> SvnDockStatusEntry? {
-        entries.first { entry in
-            workingCopy.rootURL
-                .appendingPathComponent(entry.relativePath)
-                .standardizedFileURL == url.standardizedFileURL
-        }
+        guard let relative = Self.relativePath(for: url, under: workingCopy.rootURL),
+              let id = statusSnapshot.pathIndex.exactID(for: relative) else { return nil }
+        return statusSnapshot.entry(withID: id)
     }
 
     private func selectWorkingCopy(forRootPath rootPath: String) async throws -> SvnDockWorkingCopy {
@@ -3466,17 +3464,10 @@ final class SvnDockStore {
         forAbsolutePaths paths: [String],
         in workingCopy: SvnDockWorkingCopy
     ) {
-        let selectedPaths = Set(paths.map {
-            URL(fileURLWithPath: $0).standardizedFileURL.path
-        })
-        selectedEntryIDs = Set(entries.compactMap { entry in
-            let absolutePath = workingCopy.rootURL
-                .appendingPathComponent(entry.relativePath)
-                .standardizedFileURL.path
-            return selectedPaths.contains(where: {
-                Self.path(absolutePath, isInside: $0)
-            }) ? entry.id : nil
-        })
+        let relativePaths = paths.compactMap {
+            Self.relativePath(for: URL(fileURLWithPath: $0), under: workingCopy.rootURL)
+        }
+        selectedEntryIDs = statusSnapshot.pathIndex.entryIDs(under: relativePaths)
     }
 }
 
