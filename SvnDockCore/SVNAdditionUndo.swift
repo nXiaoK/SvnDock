@@ -18,7 +18,7 @@ public enum SVNAdditionUndoError: Error, LocalizedError, Equatable, Sendable {
         case let .unsafeDescendant(path):
             "“\(path)”包含冲突或属于外部工作副本，无法安全取消添加。未执行任何还原，请单独检查该项目。"
         case let .commandFailed(message):
-            message
+            SVNFailureCategory.userFacingMessage(for: message)
         }
     }
 }

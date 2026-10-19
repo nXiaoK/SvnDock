@@ -20,8 +20,8 @@ product are still consumed by the foreground App.
 - Require the root directory and its `.svn` administrative directory to exist.
 - Use `CrossProcessWorkingCopyLock` so App and Agent cannot run SVN concurrently
   for the same registered working-copy UUID.
-- Never use a shell. `SVNCommandBuilder` and `ProcessRunner` pass an argv array
-  directly to `Foundation.Process`.
+- Never use a shell. `SVNCommandBuilder` and `ProcessRunner` pass literal UTF-8
+  argv arrays to `posix_spawn`, preserving SVN filename spelling.
 - Never persist argv, environment, stdout, stderr, repository output, or
   credentials. Durable diagnostics contain only bounded category/status text.
 
@@ -50,9 +50,17 @@ command-failures/               bounded safe diagnostics
 
 The Agent advances a validated background request from `claimed` to
 `executing` before calling SVN. Success writes a durable completed receipt
-before removing the claim. A failed or cancelled executing request is moved to
-`command-uncertain` and never returned to the pending queue because SVN may have
-already produced side effects.
+before removing the claim. Inside the working-copy lease, the executor first
+revalidates registration and path boundaries, reads local working-copy identity,
+and performs a read-only repository check for Update. An explicitly classified
+failure before the mutation launches receives a rejected receipt and a safe
+reason. Authentication and certificate codes guide the user to complete SVN
+setup in a terminal; the Agent never collects a password or accepts a certificate.
+
+Once the mutation launches, any failure or cancellation remains uncertain, even
+when its error includes an authentication or connection code. It is moved to
+`command-uncertain` and never returned to pending because part of the working
+copy may already have changed.
 
 At startup, recovery requires the Agent lease. Pre-execution Agent claims are
 safe to release; executing claims without a matching receipt are quarantined.
@@ -64,6 +72,11 @@ Registry-read failures may release a request before execution and use a bounded
 exponential retry delay. Invalid or expired requests receive a rejected
 terminal result. Non-sensitive failure diagnostics never substitute for queue
 ownership.
+
+The App can list uncertain and dead-letter metadata without decoding malformed
+payloads. Dismissing a diagnostic writes a compact, path-free UUID barrier
+before removing its visible file. Receipt retention uses the same barrier, so
+clearing old records cannot reopen an old request for automatic execution.
 
 ## Badge refresh after mutation
 

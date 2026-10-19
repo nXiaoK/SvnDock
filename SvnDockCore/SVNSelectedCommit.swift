@@ -21,7 +21,7 @@ public enum SVNSelectedCommitError: Error, LocalizedError, Equatable, Sendable {
         case .repositoryIdentityChanged:
             "工作副本的仓库地址或身份已变化，或无法确认本次审阅的目标。未执行提交，请关闭提交窗口，刷新工作副本后重新检查仓库地址与勾选范围。"
         case let .commandFailed(message):
-            message
+            SVNFailureCategory.userFacingMessage(for: message)
         }
     }
 }

@@ -18,7 +18,7 @@ public enum SVNCheckoutError: Error, LocalizedError, Sendable {
         case .parentDirectoryMissing: "目标目录的父目录不存在，请先选择或创建父目录。"
         case .destinationNotEmpty: "目标目录不是空目录。为保留已有文件，请选择新目录或空目录。"
         case .destinationChanged: "检出期间目标目录发生变化，未覆盖目标内容，请重新选择路径。"
-        case .commandFailed(let message): "SVN 检出失败：\n\(message)\n\n私有仓库请确认本机 SVN 已配置认证和证书信任。"
+        case .commandFailed(let message): "SVN 检出失败：\n\(SVNFailureCategory.userFacingMessage(for: message))"
         case .invalidWorkingCopy: "SVN 返回的检出结果未通过工作副本校验，未添加项目。"
         case .publishFailed(let code): "无法将检出结果保存到目标目录（系统错误 \(code)），未覆盖已有文件。"
         }

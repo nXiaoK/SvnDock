@@ -23,6 +23,8 @@ public enum AgentExecutionError: AgentSafeDiagnosticError {
     case coreAdapterUnavailable
     case requiresMainApplication(FinderCommandKind)
     case svnFailed(exitStatus: Int32)
+    /// The trusted executor raises this only before invoking a mutation.
+    case preExecutionRejected(SVNFailureCategory)
 
     public var agentFailureCategory: AgentFailureCategory {
         switch self {
@@ -30,7 +32,7 @@ public enum AgentExecutionError: AgentSafeDiagnosticError {
             return .requiresMainApplication
         case .coreAdapterUnavailable:
             return .internalFailure
-        case .svnFailed:
+        case .svnFailed, .preExecutionRejected:
             return .executionFailed
         }
     }
@@ -43,6 +45,8 @@ public enum AgentExecutionError: AgentSafeDiagnosticError {
             return "This command requires confirmation or presentation by the main application."
         case .svnFailed(let exitStatus):
             return "The SVN operation failed with exit status \(exitStatus)."
+        case .preExecutionRejected(let category):
+            return category.safePreflightSummary
         }
     }
 
@@ -50,6 +54,13 @@ public enum AgentExecutionError: AgentSafeDiagnosticError {
     /// working copy. The queue processor therefore quarantines it instead of
     /// treating it as a retryable command.
     public var agentRetryable: Bool { false }
+}
+
+private extension AgentExecutionError {
+    var isPreExecutionRejection: Bool {
+        if case .preExecutionRejected = self { return true }
+        return false
+    }
 }
 
 private enum AgentRequestLifecycleError: AgentSafeDiagnosticError {
@@ -322,6 +333,13 @@ public struct FinderCommandQueueProcessor: Sendable {
 
             do {
                 try await executor.execute(currentCommand)
+            } catch let error as AgentExecutionError where error.isPreExecutionRejection {
+                if await reject(executing, because: error, now: Date()) {
+                    summary.rejected += 1
+                } else {
+                    summary.failed += 1
+                }
+                continue
             } catch {
                 recordFailure(
                     requestID: requestID,

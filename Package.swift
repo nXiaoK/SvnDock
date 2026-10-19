@@ -88,6 +88,11 @@ let package = Package(
             name: "SvnDockFinderExtensionTests",
             dependencies: ["SvnDockFinderExtension"],
             path: "FinderExtensionTests"
+        ),
+        .testTarget(
+            name: "SvnDockAgentTests",
+            dependencies: ["SvnDockAgent", "SvnDockCore"],
+            path: "SvnDockAgentTests"
         )
     ],
     swiftLanguageModes: [.v6]

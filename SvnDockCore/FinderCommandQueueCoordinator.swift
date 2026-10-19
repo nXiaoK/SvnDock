@@ -683,6 +683,73 @@ public actor FinderCommandQueueCoordinator {
         }
     }
 
+    /// Lists metadata only; malformed payloads and raw SVN output are never
+    /// decoded for presentation in diagnostics.
+    public func diagnostics() async throws -> [FinderCommandDiagnostic] {
+        try ensureDirectories()
+        return try await withStateLock { try diagnosticFiles().map(\.record) }
+    }
+
+    /// Dismiss a visible diagnostic while preserving a compact UUID barrier.
+    /// Deleting uncertain files alone would let an old pending duplicate replay.
+    public func dismissDiagnostic(id: String) async throws {
+        try ensureDirectories()
+        try await withStateLock {
+            guard let diagnostic = try diagnosticFiles().first(where: { $0.record.id == id }) else { return }
+            if let requestID = diagnostic.record.requestID {
+                try writeDismissalBarrier(for: requestID)
+            }
+            try fileManager.removeItem(at: diagnostic.url)
+        }
+    }
+
+    /// Full receipts retain command paths. After the caller's explicit retention
+    /// interval, replace them with path-free barriers so old UUIDs stay blocked.
+    public func pruneReceipts(olderThan cutoff: Date) async throws -> Int {
+        try ensureDirectories()
+        return try await withStateLock {
+            var count = 0
+            for url in try fileManager.contentsOfDirectory(at: receiptsURL, includingPropertiesForKeys: nil) {
+                guard url.pathExtension == "json", let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent) else { continue }
+                guard let receipt = try loadReceipt(id: id), receipt.completedAt < cutoff else { continue }
+                try writeDismissalBarrier(for: id)
+                try retireCompletedCommandCopies(receipt.command)
+                try fileManager.removeItem(at: url)
+                count += 1
+            }
+            return count
+        }
+    }
+
+    private func diagnosticFiles() throws -> [(record: FinderCommandDiagnostic, url: URL)] {
+        var result: [(FinderCommandDiagnostic, URL)] = []
+        for (kind, directory) in [(FinderCommandDiagnostic.Kind.uncertain, uncertainURL), (.deadLetter, deadLetterURL)] {
+            for url in try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles]) {
+                guard url.pathExtension == "json", !url.lastPathComponent.hasSuffix(".dismissed.json") else { continue }
+                var metadata = stat()
+                guard lstat(url.path, &metadata) == 0, metadata.st_uid == geteuid(), metadata.st_nlink == 1,
+                      metadata.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else { continue }
+                let requestID = url.lastPathComponent.split(separator: ".").first.flatMap { UUID(uuidString: String($0)) }
+                let modified = Date(timeIntervalSince1970: TimeInterval(metadata.st_mtimespec.tv_sec)
+                    + TimeInterval(metadata.st_mtimespec.tv_nsec) / 1_000_000_000)
+                result.append((.init(id: kind.rawValue + "/" + url.lastPathComponent, kind: kind,
+                                     requestID: requestID, modifiedAt: modified), url))
+            }
+        }
+        return result.sorted { ($0.0.modifiedAt ?? .distantPast) > ($1.0.modifiedAt ?? .distantPast) }
+    }
+
+    private struct DismissalBarrier: Encodable {
+        let schemaVersion = FinderSharedSchema.currentVersion
+        let requestID: UUID
+        let dismissedAt: Date
+    }
+
+    private func writeDismissalBarrier(for requestID: UUID) throws {
+        let url = uncertainURL.appendingPathComponent(requestID.uuidString.lowercased() + ".dismissed.json")
+        try encode(DismissalBarrier(requestID: requestID, dismissedAt: Date())).write(to: url, options: .atomic)
+    }
+
     /// Acquires a nonblocking process-lifetime owner lease. `nil` means a live
     /// instance already owns the consumer role.
     public func acquireConsumerLease(

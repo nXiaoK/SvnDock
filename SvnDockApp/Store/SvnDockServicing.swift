@@ -6,6 +6,9 @@ import SvnDockCore
 /// A concrete implementation may use SvnDockCore, XPC, or a deterministic
 /// in-memory implementation for previews and UI tests.
 protocol SvnDockServicing: Sendable {
+    func finderCommandDiagnostics() async throws -> [FinderCommandDiagnostic]
+    func dismissFinderCommandDiagnostic(id: String) async throws
+    func pruneFinderCommandReceipts(olderThan cutoff: Date) async throws -> Int
     func loadRegisteredWorkingCopies() async throws -> [SvnDockWorkingCopy]
     func checkout(_ request: SvnDockCheckoutRequest, progress: @escaping @Sendable (SVNProgressSnapshot) -> Void) async throws -> SvnDockWorkingCopy
     func registerWorkingCopy(at url: URL) async throws -> SvnDockWorkingCopy
@@ -92,6 +95,10 @@ protocol SvnDockServicing: Sendable {
 }
 
 extension SvnDockServicing {
+    func finderCommandDiagnostics() async throws -> [FinderCommandDiagnostic] { [] }
+    func dismissFinderCommandDiagnostic(id: String) async throws { }
+    func pruneFinderCommandReceipts(olderThan cutoff: Date) async throws -> Int { 0 }
+
     func decodedDiff(relativePath: String, in workingCopy: SvnDockWorkingCopy,
                      encoding: SVNTextEncoding? = nil) async throws -> SVNDecodedText {
         let text = try await diff(relativePath: relativePath, in: workingCopy)

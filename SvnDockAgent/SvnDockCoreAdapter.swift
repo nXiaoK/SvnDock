@@ -60,6 +60,46 @@ public struct SvnDockCoreCommandExecutor: FinderCommandExecuting, Sendable {
         let dirtyMarkers = self.dirtyMarkers
 
         try await workingCopyLock.withLock(for: workingCopy.id) {
+            // Every rejection in this block precedes the mutation launch.
+            // Codes from a later update failure cannot establish that no files
+            // changed and continue down the uncertain-outcome path instead.
+            do {
+                let roots = try await sharedStore.loadRegisteredRoots().roots
+                guard roots.contains(where: { $0.enabled && $0.id == workingCopy.id && $0.path == workingCopy.canonicalPath }) else {
+                    throw AgentExecutionError.preExecutionRejected(.other)
+                }
+                let current = try AgentCommandValidator().validate(command.request,
+                    registeredRoots: roots.map { AgentRegisteredRoot(id: $0.id, path: $0.path, displayName: $0.displayName, enabled: $0.enabled) })
+                guard current.registeredRoot.id == workingCopy.id else {
+                    throw AgentExecutionError.preExecutionRejected(.other)
+                }
+                let local = try await runner.run(builder.makeInvocation(for: .info, in: workingCopy))
+                guard local.succeeded else {
+                    throw AgentExecutionError.preExecutionRejected(.init(standardError: local.standardErrorString))
+                }
+                let info = try SVNXMLParser.parseInfo(local.standardOutput)
+                guard info.workingCopyRootURL?.resolvingSymlinksInPath().standardizedFileURL
+                        == workingCopy.localPath.resolvingSymlinksInPath().standardizedFileURL else {
+                    throw AgentExecutionError.preExecutionRejected(.other)
+                }
+                if command.kind == .update {
+                    guard let url = info.url, let revision = info.revision else {
+                        throw AgentExecutionError.preExecutionRejected(.other)
+                    }
+                    let remote = try await runner.run(builder.makeInvocation(
+                        for: .historicalInfo(url: url, pegRevision: revision, revision: revision), in: workingCopy))
+                    guard remote.succeeded else {
+                        throw AgentExecutionError.preExecutionRejected(.init(standardError: remote.standardErrorString))
+                    }
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let error as AgentExecutionError {
+                throw error
+            } catch {
+                throw AgentExecutionError.preExecutionRejected(.other)
+            }
+            try Task.checkCancellation()
             let mutation = try await runner.run(mutationInvocation)
             guard mutation.succeeded else {
                 // Output may contain repository paths or credentials, so only

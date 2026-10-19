@@ -34,6 +34,21 @@ actor CoreSvnDockService: SvnDockServicing {
         )
     }
 
+    func finderCommandDiagnostics() async throws -> [FinderCommandDiagnostic] {
+        let queue = try FinderCommandQueueCoordinator(directoryURL: sharedStore.directoryURL)
+        return try await queue.diagnostics()
+    }
+
+    func dismissFinderCommandDiagnostic(id: String) async throws {
+        let queue = try FinderCommandQueueCoordinator(directoryURL: sharedStore.directoryURL)
+        try await queue.dismissDiagnostic(id: id)
+    }
+
+    func pruneFinderCommandReceipts(olderThan cutoff: Date) async throws -> Int {
+        let queue = try FinderCommandQueueCoordinator(directoryURL: sharedStore.directoryURL)
+        return try await queue.pruneReceipts(olderThan: cutoff)
+    }
+
     func loadRegisteredWorkingCopies() async throws -> [SvnDockWorkingCopy] {
         var generation = registrationGeneration
         var document = try await sharedStore.loadRegisteredRoots()
@@ -2055,7 +2070,7 @@ private struct SVNProcessFailure: LocalizedError, Sendable {
            message.contains("is scheduled for addition, but is missing") {
             return "待添加的文件在本地已不存在。若仍需提交，请恢复文件后刷新；若不再需要，请取消该路径的添加计划。\n\n\(message)"
         }
-        return message
+        return SVNFailureCategory.userFacingMessage(for: message)
     }
 }
 

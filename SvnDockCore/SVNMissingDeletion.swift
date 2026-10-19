@@ -22,7 +22,7 @@ public enum SVNMissingDeletionError: Error, LocalizedError, Equatable, Sendable 
         case let .differentWorkingCopy(path):
             "“\(path)”属于另一个工作副本，请在对应工作副本中操作。未标记删除。"
         case let .commandFailed(message):
-            message
+            SVNFailureCategory.userFacingMessage(for: message)
         }
     }
 }
