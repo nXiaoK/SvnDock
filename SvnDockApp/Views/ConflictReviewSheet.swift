@@ -10,7 +10,7 @@ struct ConflictReviewSheet: View {
         let reloadID: UUID
     }
 
-    @ObservedObject var store: SvnDockStore
+    @Bindable var store: SvnDockStore
     let review: SvnDockConflictReview
     @State private var selectedEntryID: String?
     @State private var selectedEntryIDs: Set<String>

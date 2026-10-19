@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct FileRestorePresentationModifier: ViewModifier {
-    @ObservedObject var store: SvnDockStore
+    @Bindable var store: SvnDockStore
 
     func body(content: Content) -> some View {
         content
@@ -20,7 +20,7 @@ struct FileRestorePresentationModifier: ViewModifier {
 }
 
 private struct FileRestoreSheet: View {
-    @ObservedObject var store: SvnDockStore
+    @Bindable var store: SvnDockStore
     let request: SvnDockFileRestoreRequest
     @State private var revisionInput = ""
     @State private var plan: SvnDockFileRestorePlan?

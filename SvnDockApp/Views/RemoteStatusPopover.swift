@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct RemoteStatusPopover: View {
-    @ObservedObject var store: SvnDockStore
+    @Bindable var store: SvnDockStore
 
     private var state: SvnDockRemoteStatusState { store.selectedRemoteStatus }
 

@@ -3,12 +3,12 @@ import SvnDockCore
 
 @main
 struct SvnDockApplication: App {
-    @StateObject private var store: SvnDockStore
+    @State private var store: SvnDockStore
     @StateObject private var preferences = SvnDockPreferences()
     @StateObject private var mainWindow = SvnDockMainWindowController()
 
     init() {
-        _store = StateObject(wrappedValue: SvnDockAppEnvironment.makeStore())
+        _store = State(initialValue: SvnDockAppEnvironment.makeStore())
     }
 
     var body: some Scene {
@@ -212,7 +212,7 @@ private struct UnavailableSvnDockService: SvnDockServicing {
 }
 
 private struct SvnDockCommands: Commands {
-    @ObservedObject var store: SvnDockStore
+    @Bindable var store: SvnDockStore
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
@@ -275,7 +275,7 @@ private struct SvnDockCommands: Commands {
 }
 
 private struct SvnDockMenuBarContent: View {
-    @ObservedObject var store: SvnDockStore
+    @Bindable var store: SvnDockStore
     let mainWindow: SvnDockMainWindowController
     @Environment(\.openWindow) private var openWindow
 

@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 struct WorkingCopySidebar: View {
-    @ObservedObject var store: SvnDockStore
+    @Bindable var store: SvnDockStore
 
     var body: some View {
         VStack(spacing: 0) {

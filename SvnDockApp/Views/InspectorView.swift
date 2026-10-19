@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 struct InspectorView: View {
-    @ObservedObject var store: SvnDockStore
+    @Bindable var store: SvnDockStore
 
     var body: some View {
         VStack(spacing: 0) {
@@ -130,7 +130,7 @@ struct InspectorView: View {
 }
 
 private struct SelectionInspector: View {
-    @ObservedObject var store: SvnDockStore
+    @Bindable var store: SvnDockStore
 
     private var selection: StatusActionSelection { .init(entries: store.selectedEntries) }
 
@@ -190,7 +190,7 @@ private struct SelectionInspector: View {
 }
 
 private struct DiffInspector: View {
-    @ObservedObject var store: SvnDockStore
+    @Bindable var store: SvnDockStore
     let entry: SvnDockStatusEntry
     @StateObject private var presentationModel = DiffPresentationModel()
     @State private var localPreview: LocalFilePreview?
@@ -451,7 +451,7 @@ private struct DiffInspector: View {
 }
 
 private struct FileDetailsSidebar: View {
-    @ObservedObject var store: SvnDockStore
+    @Bindable var store: SvnDockStore
     let entry: SvnDockStatusEntry
     let statistics: DiffStatistics?
     @Environment(\.openWindow) private var openWindow
@@ -553,7 +553,7 @@ private struct FileDetailsSidebar: View {
 
 
 private struct InformationInspector: View {
-    @ObservedObject var store: SvnDockStore
+    @Bindable var store: SvnDockStore
     let entry: SvnDockStatusEntry
 
     var body: some View {

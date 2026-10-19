@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 struct CommitSheet: View {
-    @ObservedObject var store: SvnDockStore
+    @Bindable var store: SvnDockStore
 
     @State private var draftWorkingCopy: SvnDockWorkingCopy?
     @State private var message = ""

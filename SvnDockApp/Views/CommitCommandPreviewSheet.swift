@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 struct CommitCommandPreviewSheet: View {
-    @ObservedObject var store: SvnDockStore
+    @Bindable var store: SvnDockStore
     let request: SvnDockCommitCommandRequest
     @Environment(\.dismiss) private var dismiss
     @State private var preview: SvnDockCommitCommandPreview?

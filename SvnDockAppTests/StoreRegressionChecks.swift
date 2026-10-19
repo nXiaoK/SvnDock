@@ -6,6 +6,34 @@ import SvnDockCore
 
 enum StoreRegressionChecks {
     @MainActor
+    static func selectionAndTreeSnapshotsRemainStable() async throws {
+        let copy = SvnDockWorkingCopy(name: "large-fixture", rootURL: URL(fileURLWithPath: "/tmp/large-store-fixture"))
+        let entries = (0..<10_000).map {
+            SvnDockStatusEntry(workingCopyID: copy.id, relativePath: "src/file-\($0).swift", nodeKind: .file,
+                               status: .modified)
+        }
+        let store = SvnDockStore(service: MockSvnDockService(workingCopies: [copy], entriesByWorkingCopyID: [copy.id: entries]))
+        await store.load()
+        await store.statusListPresentation.waitUntilReady()
+        let revision = store.statusListPresentation.revision
+        try check(store.displayedEntries.count == entries.count && !store.hasMoreFilteredEntries,
+                  "native list presentation receives the entire filtered snapshot")
+        try check(store.statusListPresentation.tree(compact: true).roots.first?.itemCount == entries.count,
+                  "cached directory totals describe all matching entries")
+        let start = ContinuousClock.now
+        store.selectAllFilteredStatusEntries()
+        for _ in 0..<100 { _ = store.selectedEntries.count }
+        print("Selection snapshot: 10,000 entries and 100 cached reads in \(start.duration(to: .now))")
+        try check(store.selectedEntries.count == entries.count
+                    && store.selectedEntries.map(\.relativePath) == entries.map(\.relativePath).sorted(),
+                  "selection values remain ordered without repeat sorting on reads")
+        store.selectedEntryIDs = [entries[0].id]
+        store.inspectorTab = .information
+        try check(store.statusListPresentation.revision == revision,
+                  "selection and inspector changes never rebuild the tree")
+    }
+
+    @MainActor
     static func finderIntegrationFailureRemainsVisibleAndCanRetry() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("finder-integration-\(UUID())")
         defer { try? FileManager.default.removeItem(at: directory) }

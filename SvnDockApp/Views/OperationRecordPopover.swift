@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 struct OperationRecordBar: View {
-    @ObservedObject var store: SvnDockStore
+    @Bindable var store: SvnDockStore
     @State private var isPresented = false
 
     var body: some View {

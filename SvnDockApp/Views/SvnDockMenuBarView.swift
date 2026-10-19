@@ -3,7 +3,7 @@ import SwiftUI
 
 @MainActor
 struct SvnDockMenuBarView: View {
-    @ObservedObject var store: SvnDockStore
+    @Bindable var store: SvnDockStore
     let showMainWindow: () -> Void
 
     @Environment(\.openSettings) private var openSettings

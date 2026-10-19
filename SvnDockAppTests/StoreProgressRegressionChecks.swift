@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import Observation
 import SvnDockCore
 #if !SVNDOCK_APP_SMOKE
 @testable import SvnDockApp
@@ -27,11 +28,18 @@ enum StoreProgressRegressionChecks {
         // Let initial store loading/preview tasks settle before measuring the
         // streamed updates independently of operation lifecycle notifications.
         try await Task.sleep(for: .milliseconds(200))
-        var storeUpdates = 0
+        let storeUpdates = ProgressObservationCounter()
         var snapshots: [SvnDockTransferProgress] = []
-        let storeSubscription = store.objectWillChange.sink { storeUpdates += 1 }
+        withObservationTracking {
+            _ = store.entries
+            _ = store.selectedEntryIDs
+            _ = store.activeOperation
+            _ = store.operationRecords
+        } onChange: {
+            storeUpdates.increment()
+        }
         let progressSubscription = store.transferProgress.$snapshot.sink { if let value = $0 { snapshots.append(value) } }
-        defer { storeSubscription.cancel(); progressSubscription.cancel() }
+        defer { progressSubscription.cancel() }
 
         await service.report(.init(phase: .processing, processedItemCount: 3, currentPath: "src/数据库.java"), callback: 0)
         try await waitUntil { store.transferProgress.snapshot?.processedItems == 3 }
@@ -53,7 +61,7 @@ enum StoreProgressRegressionChecks {
         try await waitUntil { store.transferProgress.snapshot?.currentPath == "older.txt" }
         try check(store.transferProgress.snapshot?.processedItems == 5_000,
                   "cumulative progress never moves backward when receiving a stale count")
-        try check(storeUpdates == 0,
+        try check(storeUpdates.value == 0,
                   "frequent progress notifications do not invalidate the entire store and its large commit list")
         try check(zip(snapshots, snapshots.dropFirst()).allSatisfy { $0.processedItems <= $1.processedItems },
                   "all published commit counts are monotonic")
@@ -173,7 +181,7 @@ enum StoreProgressRegressionChecks {
 
 private struct ProgressCheckFailure: Error { let message: String }
 
-private final class ProgressMemoryDefaults: UserDefaults, @unchecked Sendable {
+private final class ProgressMemoryDefaults: UserDefaults {
     private let lock = NSLock()
     private var values: [String: Data] = [:]
     override func data(forKey key: String) -> Data? {
@@ -256,4 +264,11 @@ private actor ProgressFixtureService: SvnDockServicing {
     func addIgnoreRules(_ rules: [SvnDockIgnoreRule], in workingCopy: SvnDockWorkingCopy) async throws { throw unsupported }
     func cleanup(workingCopy: SvnDockWorkingCopy) async throws { throw unsupported }
     private var unsupported: ProgressCheckFailure { .init(message: "unexpected progress fixture operation") }
+}
+
+private final class ProgressObservationCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var value: Int { lock.withLock { count } }
+    func increment() { lock.withLock { count += 1 } }
 }

@@ -205,10 +205,12 @@ enum SvnDockStatusKind: String, CaseIterable, Hashable, Sendable {
 }
 
 struct SvnDockStatusEntry: Identifiable, Hashable, Sendable {
-    var id: String { "\(workingCopyID.uuidString)::\(relativePath)" }
+    private(set) var id: String
 
     let workingCopyID: UUID
-    var relativePath: String
+    var relativePath: String {
+        didSet { id = "\(workingCopyID.uuidString)::\(relativePath)" }
+    }
     var nodeKind: SvnDockNodeKind
     var isSymbolicLink: Bool
     var status: SvnDockStatusKind
@@ -246,6 +248,7 @@ struct SvnDockStatusEntry: Identifiable, Hashable, Sendable {
     ) {
         self.workingCopyID = workingCopyID
         self.relativePath = relativePath
+        self.id = "\(workingCopyID.uuidString)::\(relativePath)"
         self.nodeKind = nodeKind
         self.isSymbolicLink = isSymbolicLink
         self.status = status

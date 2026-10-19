@@ -10,6 +10,10 @@ enum StatusTreeRegressionChecks {
             .init(workingCopyID: id, relativePath: path, nodeKind: directory ? .directory : .file, status: .added)
         }
         let first = entry("project/src/pages/a.vue")
+        var renamed = first
+        renamed.relativePath = "renamed.vue"
+        try check(renamed.id == "\(id.uuidString)::renamed.vue" && first.id != renamed.id,
+                  "stored identities remain correct when an entry path is replaced")
         let second = entry("project/src/pages/b.vue")
         let folder = entry("project", directory: true)
         let tree = SvnDockStatusTree(entries: [first, entry("README.md"), second, folder, first])

@@ -1,6 +1,9 @@
 import XCTest
 
 final class StoreRegressionTests: XCTestCase {
+    func testSelectionAndTreeSnapshotsRemainStable() async throws {
+        try await StoreRegressionChecks.selectionAndTreeSnapshotsRemainStable()
+    }
     func testFinderIntegrationFailureRemainsVisibleAndCanRetry() async throws {
         try await StoreRegressionChecks.finderIntegrationFailureRemainsVisibleAndCanRetry()
     }

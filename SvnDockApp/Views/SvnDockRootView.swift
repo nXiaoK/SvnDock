@@ -4,7 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct SvnDockRootView: View {
-    @ObservedObject var store: SvnDockStore
+    @Bindable var store: SvnDockStore
 
     @FocusState private var isSearchFocused: Bool
     @State private var isRemoteStatusPresented = false
@@ -414,7 +414,7 @@ struct SvnDockRootView: View {
 }
 
 private struct IgnoreRemovalPresentationModifier: ViewModifier {
-    @ObservedObject var store: SvnDockStore
+    @Bindable var store: SvnDockStore
 
     func body(content: Content) -> some View {
         content
@@ -433,7 +433,7 @@ private struct IgnoreRemovalPresentationModifier: ViewModifier {
     }
 }
 private struct MissingDeletionPresentationModifier: ViewModifier {
-    @ObservedObject var store: SvnDockStore
+    @Bindable var store: SvnDockStore
 
     func body(content: Content) -> some View {
         content
@@ -457,7 +457,7 @@ private struct MissingDeletionPresentationModifier: ViewModifier {
 }
 
 private struct UnscheduleAddPresentationModifier: ViewModifier {
-    @ObservedObject var store: SvnDockStore
+    @Bindable var store: SvnDockStore
 
     func body(content: Content) -> some View {
         content
@@ -492,7 +492,7 @@ private struct UnscheduleAddPresentationModifier: ViewModifier {
 #endif
 
 private struct IgnoreRecommendationsPresentationModifier: ViewModifier {
-    @ObservedObject var store: SvnDockStore
+    @Bindable var store: SvnDockStore
     func body(content: Content) -> some View {
         content.sheet(isPresented: $store.isPresentingIgnoreRecommendations, onDismiss: {
             Task { await store.processPendingFinderCommands() }

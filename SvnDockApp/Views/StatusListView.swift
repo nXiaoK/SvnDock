@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 struct StatusListView: View {
-    @ObservedObject var store: SvnDockStore
+    @Bindable var store: SvnDockStore
 
     @Environment(\.openWindow) private var openWindow
     @State private var collapsedPaths = Set<String>()
@@ -715,7 +715,7 @@ private struct StatusTreeRow: Identifiable {
 }
 
 private struct StatusTreeEntryRowView: View {
-    @ObservedObject var store: SvnDockStore
+    @Bindable var store: SvnDockStore
     let entry: SvnDockStatusEntry
     let depth: Int
     let childCount: Int

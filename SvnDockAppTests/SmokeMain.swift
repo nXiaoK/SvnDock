@@ -38,6 +38,7 @@ struct AppRegressionSmoke {
         try await HistoryRevisionServiceRegressionChecks.run()
         try await StoreRegressionChecks.failedStatusCannotAppearCleanOrRetainActions()
         try await StoreRegressionChecks.failedMetadataPreservesRepositoryIdentity()
+        try await StoreRegressionChecks.selectionAndTreeSnapshotsRemainStable()
         try await StoreRegressionChecks.finderIntegrationFailureRemainsVisibleAndCanRetry()
         try await StoreRegressionChecks.selectionCancelsDiff()
         try await StoreRegressionChecks.directoryRetryRejectsOldError()

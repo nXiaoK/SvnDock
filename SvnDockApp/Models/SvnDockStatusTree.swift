@@ -1,8 +1,8 @@
 import Foundation
 
 /// Presentation-only parents never become selectable SVN targets.
-struct SvnDockStatusTree {
-    struct Node: Identifiable {
+struct SvnDockStatusTree: Sendable {
+    struct Node: Identifiable, Sendable {
         let path: String
         let name: String
         let entry: SvnDockStatusEntry?
@@ -39,7 +39,7 @@ struct SvnDockStatusTree {
             let count = nested.reduce(entry == nil ? 0 : 1) { $0 + $1.itemCount }
             // Keep real directory rows intact: they can carry properties,
             // conflicts, addition schedules, or user-selected operation scope.
-            if compact, entry == nil, nested.count == 1, let only = nested.first,
+            if compact, path != ".", entry == nil, nested.count == 1, let only = nested.first,
                only.entry == nil, only.isDirectory {
                 return Node(path: only.path, name: name + "/" + only.name,
                             entry: nil, children: only.children, itemCount: count)

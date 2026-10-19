@@ -1,10 +1,12 @@
 import AppKit
 import Foundation
+import Observation
 import SvnDockCore
 import SwiftUI
 
 @MainActor
-final class SvnDockStore: ObservableObject {
+@Observable
+final class SvnDockStore {
     private static let initialVisibleEntryLimit = 500
     private static let visibleEntryBatchSize = 500
     private static let initialDirectoryChildLimit = 250
@@ -15,8 +17,8 @@ final class SvnDockStore: ObservableObject {
         "com.svndock.command-handoff"
     )
 
-    @Published private(set) var workingCopies: [SvnDockWorkingCopy] = []
-    @Published var selectedWorkingCopyID: UUID? {
+    private(set) var workingCopies: [SvnDockWorkingCopy] = []
+    var selectedWorkingCopyID: UUID? {
         didSet {
             if oldValue != selectedWorkingCopyID {
                 cancelDifferenceClassification(clearResults: true)
@@ -27,8 +29,9 @@ final class SvnDockStore: ObservableObject {
             }
         }
     }
-    @Published var selectedEntryIDs: Set<SvnDockStatusEntry.ID> = [] {
+    var selectedEntryIDs: Set<SvnDockStatusEntry.ID> = [] {
         didSet {
+            selection.reconcile(selectedEntryIDs, resolving: statusEntry(withID:))
             if oldValue != selectedEntryIDs {
                 clearDiff()
                 if !selectedEntryIDs.isEmpty, let target = finderSelectedTarget,
@@ -39,7 +42,7 @@ final class SvnDockStore: ObservableObject {
         }
     }
 
-    @Published var statusFilter: SvnDockStatusFilter = .all {
+    var statusFilter: SvnDockStatusFilter = .all {
         didSet {
             if oldValue != statusFilter {
                 if oldValue == .ignored || statusFilter == .ignored { selectedEntryIDs = [] }
@@ -48,12 +51,12 @@ final class SvnDockStore: ObservableObject {
             }
         }
     }
-    @Published var searchQuery = "" {
+    var searchQuery = "" {
         didSet {
             if oldValue != searchQuery { rebuildStatusPresentation(resetLimit: true, debounce: true) }
         }
     }
-    @Published var differenceFilter: SvnDockDifferenceFilter = .all {
+    var differenceFilter: SvnDockDifferenceFilter = .all {
         didSet {
             guard oldValue != differenceFilter else { return }
             if differenceFilter == .all { cancelDifferenceClassification(clearResults: false) }
@@ -61,38 +64,49 @@ final class SvnDockStore: ObservableObject {
             startDifferenceClassificationIfNeeded()
         }
     }
-    @Published private(set) var isCheckingDifferences = false
-    @Published private(set) var hiddenDifferenceCount = 0
-    @Published private(set) var uncheckedDifferenceCount = 0
-    @Published var showsMissingDetails = false {
+    private(set) var isCheckingDifferences = false
+    private(set) var hiddenDifferenceCount = 0
+    private(set) var uncheckedDifferenceCount = 0
+    var showsMissingDetails = false {
         didSet {
             if oldValue != showsMissingDetails { rebuildStatusPresentation(resetLimit: true, debounce: false) }
         }
     }
-    @Published private(set) var displayedEntries: [SvnDockStatusEntry] = []
-    @Published private(set) var hasLoadedStatus = false
-    @Published private(set) var statusRecoveryMessage: String?
-    @Published private(set) var filteredEntryCount = 0
-    @Published private(set) var isFilteringStatusEntries = false
-    @Published private(set) var ignoredEntries: [SvnDockStatusEntry] = []
-    @Published private(set) var hasLoadedIgnoredEntries = false
-    @Published private(set) var isLoadingIgnoredEntries = false
-    @Published private(set) var ignoredEntriesError: String?
-    @Published private(set) var finderSelectedTarget: SvnDockFinderTarget?
-    @Published private(set) var commitInitialSelectedEntryIDs: Set<SvnDockStatusEntry.ID>?
-    @Published private(set) var commitInitiallyExcludedEntryIDs: Set<SvnDockStatusEntry.ID> = []
-    @Published private(set) var finderBadgeRefreshError: String?
-    @Published private(set) var finderIntegrationError: String?
-    @Published private(set) var metadataWarningsByWorkingCopyID: [UUID: String] = [:]
-    @Published private(set) var finderBadgesLastRefreshedAt: Date?
-    @Published private var expandedDirectoryIDs: Set<SvnDockStatusEntry.ID> = []
-    @Published private var directoryChildrenByID: [
+    private(set) var displayedEntries: [SvnDockStatusEntry] = [] {
+        didSet { rebuildStatusTree() }
+    }
+    private(set) var hasLoadedStatus = false
+    private(set) var statusRecoveryMessage: String?
+    private(set) var filteredEntryCount = 0
+    private(set) var isFilteringStatusEntries = false
+    private(set) var ignoredEntries: [SvnDockStatusEntry] = []
+    private(set) var hasLoadedIgnoredEntries = false
+    private(set) var isLoadingIgnoredEntries = false
+    private(set) var ignoredEntriesError: String?
+    private(set) var finderSelectedTarget: SvnDockFinderTarget?
+    private(set) var commitInitialSelectedEntryIDs: Set<SvnDockStatusEntry.ID>?
+    private(set) var commitInitiallyExcludedEntryIDs: Set<SvnDockStatusEntry.ID> = []
+    private(set) var finderBadgeRefreshError: String?
+    private(set) var finderIntegrationError: String?
+    private(set) var metadataWarningsByWorkingCopyID: [UUID: String] = [:]
+    private(set) var finderBadgesLastRefreshedAt: Date?
+    private var expandedDirectoryIDs: Set<SvnDockStatusEntry.ID> = [] {
+        didSet { rebuildStatusTree() }
+    }
+    private var directoryChildrenByID: [
         SvnDockStatusEntry.ID: [SvnDockStatusEntry]
-    ] = [:]
-    @Published private var loadingDirectoryIDs: Set<SvnDockStatusEntry.ID> = []
-    @Published private var directoryErrorsByID: [SvnDockStatusEntry.ID: String] = [:]
-    @Published private var directoryVisibleLimits: [SvnDockStatusEntry.ID: Int] = [:]
-    @Published var inspectorTab: SvnDockInspectorTab = .diff {
+    ] = [:] {
+        didSet {
+            rebuildStatusTree()
+            selection.reconcile(selectedEntryIDs, resolving: statusEntry(withID:))
+        }
+    }
+    private var loadingDirectoryIDs: Set<SvnDockStatusEntry.ID> = []
+    private var directoryErrorsByID: [SvnDockStatusEntry.ID: String] = [:]
+    private var directoryVisibleLimits: [SvnDockStatusEntry.ID: Int] = [:] {
+        didSet { rebuildStatusTree() }
+    }
+    var inspectorTab: SvnDockInspectorTab = .diff {
         didSet {
             if oldValue == .diff, inspectorTab != .diff { clearDiff() }
             if oldValue == .history, inspectorTab != .history {
@@ -100,19 +114,19 @@ final class SvnDockStore: ObservableObject {
             }
         }
     }
-    @Published private(set) var diffText = ""
-    @Published private(set) var diffLoadError: String?
-    @Published private(set) var isLoadingDiff = false
-    @Published private(set) var historyEntries: [SvnDockLogEntry] = []
-    @Published private(set) var historyTarget: SvnDockHistoryTarget?
-    @Published private(set) var historyHasMore = false
-    @Published private(set) var historyHasLoaded = false
-    @Published private(set) var historyIsStale = false
-    @Published private(set) var isLoadingMoreHistory = false
-    @Published private(set) var isLoadingHistory = false
-    @Published private(set) var historyErrorMessage: String?
+    private(set) var diffText = ""
+    private(set) var diffLoadError: String?
+    private(set) var isLoadingDiff = false
+    private(set) var historyEntries: [SvnDockLogEntry] = []
+    private(set) var historyTarget: SvnDockHistoryTarget?
+    private(set) var historyHasMore = false
+    private(set) var historyHasLoaded = false
+    private(set) var historyIsStale = false
+    private(set) var isLoadingMoreHistory = false
+    private(set) var isLoadingHistory = false
+    private(set) var historyErrorMessage: String?
 
-    @Published private(set) var activeOperation: SvnDockOperationState? {
+    private(set) var activeOperation: SvnDockOperationState? {
         didSet {
             if let activeOperation, activeOperation.kind != .checkingRemote {
                 cancelDifferenceClassification(clearResults: true)
@@ -122,47 +136,49 @@ final class SvnDockStore: ObservableObject {
             }
         }
     }
-    @Published private(set) var operationRecords: [SvnDockOperationRecord] = []
-    @Published private var remoteStatusByWorkingCopyID: [UUID: SvnDockRemoteStatusState] = [:]
+    private(set) var operationRecords: [SvnDockOperationRecord] = []
+    private var remoteStatusByWorkingCopyID: [UUID: SvnDockRemoteStatusState] = [:]
     private var remoteStatusGeneration: [UUID: UUID] = [:]
-    @Published var presentedError: SvnDockUserFacingError?
-    @Published var isPresentingCommit = false {
+    var presentedError: SvnDockUserFacingError?
+    var isPresentingCommit = false {
         didSet {
             if isPresentingCommit { cancelDifferenceClassification(clearResults: false) }
             else { startDifferenceClassificationIfNeeded() }
         }
     }
-    @Published var isPresentingCheckout = false
-    @Published private(set) var checkoutPresentationID = UUID()
-    @Published private(set) var checkoutError: String?
-    @Published private(set) var isCancellingCheckout = false
+    var isPresentingCheckout = false
+    private(set) var checkoutPresentationID = UUID()
+    private(set) var checkoutError: String?
+    private(set) var isCancellingCheckout = false
     private var checkoutTask: Task<Void, Never>?
-    @Published var isPresentingFileImporter = false
-    @Published private(set) var fileImportRequest: SvnDockFileImportRequest?
+    var isPresentingFileImporter = false
+    private(set) var fileImportRequest: SvnDockFileImportRequest?
     private var isCompletingFileImport = false
-    @Published var isPresentingUnscheduleAddConfirmation = false
-    @Published var isPresentingMissingDeletionConfirmation = false
-    @Published var isPresentingFileRestore = false
-    @Published private(set) var pendingFileRestore: SvnDockFileRestoreRequest?
-    @Published var isPresentingRevertConfirmation = false
-    @Published var isPresentingRemovalConfirmation = false
-    @Published var isPresentingResolveConfirmation = false
-    @Published var isPresentingIgnoreRecommendations = false
-    @Published private(set) var ignoreRecommendationWorkingCopy: SvnDockWorkingCopy?
-    @Published var isPresentingIgnoreConfirmation = false
-    @Published var isPresentingIgnoreRemovalConfirmation = false
+    var isPresentingUnscheduleAddConfirmation = false
+    var isPresentingMissingDeletionConfirmation = false
+    var isPresentingFileRestore = false
+    private(set) var pendingFileRestore: SvnDockFileRestoreRequest?
+    var isPresentingRevertConfirmation = false
+    var isPresentingRemovalConfirmation = false
+    var isPresentingResolveConfirmation = false
+    var isPresentingIgnoreRecommendations = false
+    private(set) var ignoreRecommendationWorkingCopy: SvnDockWorkingCopy?
+    var isPresentingIgnoreConfirmation = false
+    var isPresentingIgnoreRemovalConfirmation = false
 
     private let service: any SvnDockServicing
     let transferProgress = SvnDockTransferProgressModel()
+    let selection = SelectionStore()
+    let statusListPresentation = StatusListPresentationModel()
     let commitDraftStore: SvnDockCommitDraftStore
     private let finderSharedDirectoryURL: URL?
     private var finderQueueCoordinator: FinderCommandQueueCoordinator?
     private var finderBadgeRequestStore: FinderBadgeRefreshRequestStore?
-    private var finderBadgeRefreshTask: Task<Void, Never>?
+    @ObservationIgnored private var finderBadgeRefreshTask: Task<Void, Never>?
     private var isRefreshingFinderBadges = false
     private var nextFinderBadgeRefreshByID: [UUID: Date] = [:]
     private var finderConsumerLease: FinderCommandConsumerLease?
-    private nonisolated(unsafe) var finderHandoffObserver: NSObjectProtocol?
+    @ObservationIgnored private nonisolated(unsafe) var finderHandoffObserver: NSObjectProtocol?
     private var didRecoverFinderClaims = false
     private var isPreparingFinderQueue = false
     private var processingFinderCommandIDs: Set<UUID> = []
@@ -189,7 +205,7 @@ final class SvnDockStore: ObservableObject {
     private var differenceSnapshotWorkingCopyID: UUID?
     private var differenceKindsByID: [SvnDockStatusEntry.ID: SVNLocalDifferenceKind] = [:]
     private var hiddenDifferenceEntryIDs: Set<SvnDockStatusEntry.ID> = []
-    private var differenceClassificationTask: Task<Void, Never>?
+    @ObservationIgnored private var differenceClassificationTask: Task<Void, Never>?
     private var differenceClassificationGeneration = UUID()
     private var filteredStatusEntries: [SvnDockStatusEntry] = []
     private var visibleEntryLimit = SvnDockStore.initialVisibleEntryLimit
@@ -223,8 +239,8 @@ final class SvnDockStore: ObservableObject {
     private var finderQueueRecoveryErrorID: UUID?
     private var isDrainingFinderQueue = false
     private var pendingCommitClaim: FinderCommandClaim?
-    @Published private(set) var commitWorkingCopy: SvnDockWorkingCopy?
-    @Published private var activeFinderCommandID: UUID? {
+    private(set) var commitWorkingCopy: SvnDockWorkingCopy?
+    private var activeFinderCommandID: UUID? {
         didSet {
             if activeFinderCommandID == nil { startDifferenceClassificationIfNeeded() }
         }
@@ -319,7 +335,7 @@ final class SvnDockStore: ObservableObject {
 
     var entries: [SvnDockStatusEntry] { statusSnapshot.entries }
     var finderBadgeWarning: String? { statusSnapshot.finderBadgeWarning }
-    var selectedEntries: [SvnDockStatusEntry] { selectedStatusEntries { _ in true } }
+    var selectedEntries: [SvnDockStatusEntry] { selection.entries }
     var statusCounts: SvnDockStatusCounts { statusSnapshot.counts }
     var missingEntryCount: Int { statusSnapshot.missingEntries.count }
     var missingAdditionCount: Int { statusSnapshot.missingAdditionCount }
@@ -2725,12 +2741,7 @@ final class SvnDockStore: ObservableObject {
     }
 
     func showMoreStatusEntries() {
-        guard hasMoreFilteredEntries else { return }
-        visibleEntryLimit = min(
-            visibleEntryLimit + Self.visibleEntryBatchSize,
-            filteredEntryCount
-        )
-        displayedEntries = Array(filteredStatusEntries.prefix(visibleEntryLimit))
+        displayedEntries = filteredStatusEntries
     }
 
     func selectAllFilteredStatusEntries() {
@@ -2910,10 +2921,21 @@ final class SvnDockStore: ObservableObject {
     private func selectedStatusEntries(
         where predicate: (SvnDockStatusEntry) -> Bool
     ) -> [SvnDockStatusEntry] {
-        selectedEntryIDs
-            .compactMap(statusEntry(withID:))
-            .filter(predicate)
-            .sorted { $0.relativePath < $1.relativePath }
+        selection.entries.filter(predicate)
+    }
+
+    private func rebuildStatusTree() {
+        var entries = displayedEntries
+        var seen = Set(entries.map(\.id))
+        func collect(_ entry: SvnDockStatusEntry) {
+            guard expandedDirectoryIDs.contains(entry.id) else { return }
+            for child in visibleDirectoryChildren(for: entry) {
+                if seen.insert(child.id).inserted { entries.append(child) }
+                collect(child)
+            }
+        }
+        for entry in displayedEntries { collect(entry) }
+        statusListPresentation.update(entries: entries)
     }
 
     private func apply(
@@ -3194,7 +3216,7 @@ final class SvnDockStore: ObservableObject {
         guard statusPresentationGeneration == generation else { return }
         filteredStatusEntries = entries
         filteredEntryCount = entries.count
-        displayedEntries = Array(entries.prefix(visibleEntryLimit))
+        displayedEntries = entries
         isFilteringStatusEntries = false
         statusPresentationTask = nil
     }

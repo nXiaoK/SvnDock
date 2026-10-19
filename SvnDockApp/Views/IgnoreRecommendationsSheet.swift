@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct IgnoreRecommendationsSheet: View {
-    @ObservedObject var store: SvnDockStore
+    @Bindable var store: SvnDockStore
     let workingCopy: SvnDockWorkingCopy
     @Environment(\.dismiss) private var dismiss
     @State private var plan: SvnDockIgnoreRecommendationPlan?

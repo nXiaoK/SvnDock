@@ -3,7 +3,7 @@ import Foundation
 import SwiftUI
 
 struct HistoryInspectorView: View {
-    @ObservedObject var store: SvnDockStore
+    @Bindable var store: SvnDockStore
 
     @State private var query = SvnDockHistoryQuery()
     @State private var revisionInput = ""

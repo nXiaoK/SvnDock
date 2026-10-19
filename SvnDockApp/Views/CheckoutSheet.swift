@@ -2,7 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct CheckoutSheet: View {
-    @ObservedObject var store: SvnDockStore
+    @Bindable var store: SvnDockStore
     @State private var repositoryAddress = ""
     @State private var localPath = ""
     @State private var isChoosingParent = false
