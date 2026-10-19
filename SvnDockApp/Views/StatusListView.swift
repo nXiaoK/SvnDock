@@ -192,7 +192,8 @@ struct StatusListView: View {
     private func contextMenu(for entry: SvnDockStatusEntry) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        let selection = StatusActionSelection.context(for: entry, selectedEntries: store.selectedEntries)
+        let selection = StatusActionSelection.context(for: entry, selectedEntries: store.selectedEntries,
+                                                      selectedEntryIDs: store.selectedEntryIDs)
         let multiple = selection.entries.count > 1
         func add(_ title: String, enabled: Bool = true, action: @escaping () -> Void) {
             let target = StatusMenuAction(action)
