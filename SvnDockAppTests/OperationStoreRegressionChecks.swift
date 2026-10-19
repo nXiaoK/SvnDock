@@ -11,6 +11,39 @@ enum OperationStoreRegressionChecks {
         try await updateAllRefreshesEveryAttemptedCopy()
         try await cancelledUpdateStopsRemainingCopies()
         try await commitOutcomesReflectExecutionCertainty()
+        try await independentWorkingCopiesRemainUsable()
+    }
+
+    static func independentWorkingCopiesRemainUsable() async throws {
+        let service = OperationResultFixtureService(updateMode: .holdSecond)
+        let store = makeStore(service: service)
+        await store.load()
+        let copies = store.workingCopies
+        _ = await store.update(workingCopyIDs: [copies[0].id])
+        let held = Task { await store.update(workingCopyIDs: [copies[0].id]) }
+        try await waitUntil { await service.isHoldingUpdate }
+        try check(!store.isSidebarNavigationBlocked, "a running update does not block workspace navigation")
+        store.selectedWorkingCopyID = copies[1].id
+        await store.selectedWorkingCopyDidChange(to: copies[1].id)
+        try check(store.hasLoadedStatus && !store.isInteractionBlocked,
+                  "an independent working copy loads and remains actionable during another update")
+        try check(await store.update(workingCopyIDs: [copies[1].id]),
+                  "another working copy can update through its own operation lease")
+        store.selectedWorkingCopyID = copies[2].id
+        await store.selectedWorkingCopyDidChange(to: copies[2].id)
+        guard let entry = store.entries.first else { throw OperationStoreCheckFailure(message: "missing independent commit fixture") }
+        store.requestCommit()
+        store.commit(message: "Independent copy", entryIDs: [entry.id])
+        try await waitUntil { !store.isPresentingCommit && store.operationsByWorkingCopyID[copies[2].id] == nil }
+        let commits = await service.commitCalls
+        try check(store.operationsByWorkingCopyID[copies[0].id]?.kind == .updating
+                    && commits.count == 1,
+                  "completion on the selected copy cannot clear the original copy's running update")
+        store.cancelActiveOperation(for: copies[0].id)
+        await service.releaseHeldUpdate()
+        try check(!(await held.value), "the captured original update can be cancelled after selection changes")
+        try check(store.operationRecords.first { $0.workingCopyID == copies[0].id }?.outcome == .uncertain,
+                  "an interrupted update preserves uncertainty and never retries")
     }
 
     static func updateAllRetainsIndividualResults() async throws {

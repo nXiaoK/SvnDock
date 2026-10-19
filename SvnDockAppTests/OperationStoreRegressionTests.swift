@@ -1,6 +1,9 @@
 import XCTest
 
 final class OperationStoreRegressionTests: XCTestCase {
+    func testIndependentWorkingCopiesRemainUsable() async throws {
+        try await OperationStoreRegressionChecks.independentWorkingCopiesRemainUsable()
+    }
     func testUpdateAllRefreshesEveryAttemptedCopy() async throws {
         try await OperationStoreRegressionChecks.updateAllRefreshesEveryAttemptedCopy()
     }

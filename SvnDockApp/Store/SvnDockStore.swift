@@ -161,47 +161,57 @@ final class SvnDockStore {
     }
 
     private(set) var activeOperation: SvnDockOperationState? {
-        didSet {
-            if let activeOperation, activeOperation.kind != .checkingRemote {
+        get { operations.activeOperation(for: selectedWorkingCopyID) }
+        set {
+            let id = SvnDockOperationContext.workingCopyID ?? selectedWorkingCopyID
+            operations.setManualState(newValue, for: id)
+            if let operation = newValue, operation.kind.isMutation, id == selectedWorkingCopyID {
                 cancelDifferenceClassification(clearResults: true)
                 rebuildStatusPresentation(resetLimit: false, debounce: false)
-            } else if activeOperation == nil {
+            } else if !isSelectedWorkingCopyMutating {
                 startDifferenceClassificationIfNeeded()
             }
         }
     }
+    var operationsByWorkingCopyID: [UUID: SvnDockOperationState] { operations.operationsByWorkingCopyID }
+    var isSelectedWorkingCopyMutating: Bool { operations.isMutating(selectedWorkingCopyID) }
+    func cancelActiveOperation(for workingCopyID: UUID) { operations.cancelActiveOperation(for: workingCopyID) }
+    func canCancelActiveOperation(for workingCopyID: UUID) -> Bool { operations.canCancelOperation(for: workingCopyID) }
     private(set) var operationRecords: [SvnDockOperationRecord] = []
     private var remoteStatusByWorkingCopyID: [UUID: SvnDockRemoteStatusState] = [:]
     private var remoteStatusGeneration: [UUID: UUID] = [:]
-    var presentedError: SvnDockUserFacingError?
+    var presentedError: SvnDockUserFacingError? { didSet { interactionGate.signal() } }
     var isPresentingCommit = false {
         didSet {
+            interactionGate.signal()
             if isPresentingCommit { cancelDifferenceClassification(clearResults: false) }
             else { startDifferenceClassificationIfNeeded() }
         }
     }
-    var isPresentingCheckout = false
+    var isPresentingCheckout = false { didSet { interactionGate.signal() } }
     private(set) var checkoutPresentationID = UUID()
     private(set) var checkoutError: String?
     private(set) var isCancellingCheckout = false
     private var checkoutTask: Task<Void, Never>?
-    var isPresentingFileImporter = false
-    private(set) var fileImportRequest: SvnDockFileImportRequest?
+    var isPresentingFileImporter = false { didSet { interactionGate.signal() } }
+    private(set) var fileImportRequest: SvnDockFileImportRequest? { didSet { interactionGate.signal() } }
     private var isCompletingFileImport = false
-    var isPresentingUnscheduleAddConfirmation = false
-    var isPresentingMissingDeletionConfirmation = false
-    var isPresentingFileRestore = false
+    var isPresentingUnscheduleAddConfirmation = false { didSet { interactionGate.signal() } }
+    var isPresentingMissingDeletionConfirmation = false { didSet { interactionGate.signal() } }
+    var isPresentingFileRestore = false { didSet { interactionGate.signal() } }
     private(set) var pendingFileRestore: SvnDockFileRestoreRequest?
-    var isPresentingRevertConfirmation = false
-    var isPresentingRemovalConfirmation = false
-    var isPresentingResolveConfirmation = false
-    var isPresentingIgnoreRecommendations = false
+    var isPresentingRevertConfirmation = false { didSet { interactionGate.signal() } }
+    var isPresentingRemovalConfirmation = false { didSet { interactionGate.signal() } }
+    var isPresentingResolveConfirmation = false { didSet { interactionGate.signal() } }
+    var isPresentingIgnoreRecommendations = false { didSet { interactionGate.signal() } }
     private(set) var ignoreRecommendationWorkingCopy: SvnDockWorkingCopy?
-    var isPresentingIgnoreConfirmation = false
-    var isPresentingIgnoreRemovalConfirmation = false
+    var isPresentingIgnoreConfirmation = false { didSet { interactionGate.signal() } }
+    var isPresentingIgnoreRemovalConfirmation = false { didSet { interactionGate.signal() } }
 
     private let service: any SvnDockServicing
     let transferProgress = SvnDockTransferProgressModel()
+    let operations = OperationCoordinator()
+    @ObservationIgnored private let interactionGate = AsyncConditionGate()
     @ObservationIgnored lazy var inspector = InspectorStore(workspace: self, service: service)
     let selection = SelectionStore()
     let statusListPresentation = StatusListPresentationModel()
@@ -215,10 +225,11 @@ final class SvnDockStore {
     private var finderConsumerLease: FinderCommandConsumerLease?
     @ObservationIgnored private nonisolated(unsafe) var finderHandoffObserver: NSObjectProtocol?
     private var didRecoverFinderClaims = false
-    private var isPreparingFinderQueue = false
+    private var isPreparingFinderQueue = false { didSet { interactionGate.signal() } }
     private var processingFinderCommandIDs: Set<UUID> = []
     private var finalizingFinderCommandIDs: Set<UUID> = [] {
         didSet {
+            interactionGate.signal()
             if finalizingFinderCommandIDs.isEmpty { startDifferenceClassificationIfNeeded() }
         }
     }
@@ -258,6 +269,7 @@ final class SvnDockStore {
     private(set) var commitWorkingCopy: SvnDockWorkingCopy?
     private var activeFinderCommandID: UUID? {
         didSet {
+            interactionGate.signal()
             if activeFinderCommandID == nil { startDifferenceClassificationIfNeeded() }
         }
     }
@@ -278,6 +290,7 @@ final class SvnDockStore {
                 self.finderIntegrationError = error.localizedDescription
             }
         }
+        self.operations.stateDidChange = { [weak self] in self?.interactionGate.signal() }
         self.finderHandoffObserver = DistributedNotificationCenter.default().addObserver(
             forName: Self.finderHandoffNotification,
             object: nil,
@@ -309,33 +322,34 @@ final class SvnDockStore {
     }
 
     func checkSelectedRemoteStatus() async {
-        guard !isInteractionBlocked, let copy = selectedWorkingCopy else { return }
+        guard !isInteractionBlocked, !selectedRemoteStatus.isChecking, let copy = selectedWorkingCopy else { return }
         let generation = UUID()
         remoteStatusGeneration[copy.id] = generation
         var state = remoteStatusByWorkingCopyID[copy.id] ?? SvnDockRemoteStatusState()
         state.isChecking = true
         state.lastError = nil
         remoteStatusByWorkingCopyID[copy.id] = state
-        activeOperation = SvnDockOperationState(kind: .checkingRemote, detail: copy.name)
-        do {
-            let snapshot = try await service.checkRemoteStatus(for: copy)
-            try Task.checkCancellation()
-            guard remoteStatusGeneration[copy.id] == generation,
-                  workingCopies.contains(where: { $0.id == copy.id && $0.rootURL == copy.rootURL }) else {
-                activeOperation = nil
-                return
+        let completed = await perform(kind: .checkingRemote, detail: copy.name, workingCopyIDs: [copy.id]) { [self] in
+            do {
+                let snapshot = try await service.checkRemoteStatus(for: copy)
+                try Task.checkCancellation()
+                guard remoteStatusGeneration[copy.id] == generation,
+                      workingCopies.contains(where: { $0.id == copy.id && $0.rootURL == copy.rootURL }) else { return }
+                state.snapshot = snapshot
+                state.isStale = false
+            } catch {
+                state.isStale = state.snapshot != nil
+                state.lastError = error is CancellationError ? "检查已取消。" : error.localizedDescription
             }
-            state.snapshot = snapshot
-            state.isStale = false
-        } catch {
-            state.isStale = state.snapshot != nil
-            state.lastError = error is CancellationError ? "检查已取消。" : error.localizedDescription
+            state.isChecking = false
+            if remoteStatusGeneration[copy.id] == generation { remoteStatusByWorkingCopyID[copy.id] = state }
         }
-        state.isChecking = false
-        if remoteStatusGeneration[copy.id] == generation {
+        if !completed, remoteStatusGeneration[copy.id] == generation {
+            state.isChecking = false
+            state.isStale = state.snapshot != nil
+            state.lastError = "检查已取消。"
             remoteStatusByWorkingCopyID[copy.id] = state
         }
-        activeOperation = nil
         await processPendingFinderCommands()
     }
 
@@ -390,32 +404,20 @@ final class SvnDockStore {
     /// sidebar navigable during those operations lets users leave a large
     /// working copy while SVN is still walking the disk.
     var isSidebarNavigationBlocked: Bool {
-        if hasBlockingPresentation
-            || activeFinderCommandID != nil
-            || !finalizingFinderCommandIDs.isEmpty {
-            return true
-        }
-        guard let kind = activeOperation?.kind else { return false }
-        switch kind {
-        case .refreshing, .checkingRemote:
-            return false
-        case .loading, .checkingOut, .updating, .committing, .adding, .unschedulingAdd, .deleting,
-             .reverting, .cleaning, .resolving, .ignoring, .unignoring:
-            return true
-        }
+        hasBlockingPresentation || activeFinderCommandID != nil || !finalizingFinderCommandIDs.isEmpty
     }
 
     var isBusy: Bool {
-        activeOperation != nil
-            || activeFinderCommandID != nil
-            || !finalizingFinderCommandIDs.isEmpty
+        activeOperation != nil || activeFinderCommandID != nil || !finalizingFinderCommandIDs.isEmpty
     }
 
     var isInteractionBlocked: Bool {
-        isBusy || hasBlockingPresentation
+        isSelectedWorkingCopyMutating || isReadOnlyInteractionBlocked
     }
 
-    var isReadOnlyInteractionBlocked: Bool { hasBlockingPresentation }
+    var isReadOnlyInteractionBlocked: Bool {
+        hasBlockingPresentation || activeFinderCommandID != nil || !finalizingFinderCommandIDs.isEmpty
+    }
 
     var finderQueueRecoveryNeedsRetry: Bool {
         isFinderQueueRecoveryPaused
@@ -543,13 +545,9 @@ final class SvnDockStore {
             return true
         }
         if isPreparingFinderQueue {
-            while isPreparingFinderQueue {
-                do {
-                    try await Task.sleep(for: .milliseconds(20))
-                } catch {
-                    return false
-                }
-            }
+            do {
+                try await interactionGate.wait { [self] in !isPreparingFinderQueue }
+            } catch { return false }
             return finderConsumerLease != nil && didRecoverFinderClaims
         }
 
@@ -838,7 +836,7 @@ final class SvnDockStore {
     }
 
     func confirmRemoval() {
-        guard let workingCopy = pendingRemoval, activeOperation == nil else {
+        guard let workingCopy = pendingRemoval, !isSelectedWorkingCopyMutating else {
             cancelRemoval()
             return
         }
@@ -856,6 +854,14 @@ final class SvnDockStore {
     }
 
     private func executeConfirmedRemoval(_ workingCopy: SvnDockWorkingCopy) async {
+        await operations.runCancellable(for: [workingCopy.id]) { [self] in
+            await SvnDockOperationContext.$workingCopyID.withValue(workingCopy.id) {
+                await executeConfirmedRemovalBody(workingCopy)
+            }
+        }
+    }
+
+    private func executeConfirmedRemovalBody(_ workingCopy: SvnDockWorkingCopy) async {
         var succeeded = false
         do {
             try await service.unregisterWorkingCopy(id: workingCopy.id)
@@ -927,6 +933,7 @@ final class SvnDockStore {
         let succeeded = await perform(
             kind: .updating,
             detail: detail,
+            workingCopyIDs: Set(copies.map(\.id)),
             allowDuringFinderRouting: allowDuringFinderRouting
         ) { [self] in
             let progressID = beginTransferProgress(kind: .updating, workingCopy: copies[0], totalWorkingCopies: copies.count)
@@ -1009,7 +1016,7 @@ final class SvnDockStore {
     /// button action returns. This closes the double-click/cancel window in
     /// which two Tasks could otherwise race the same awaiting-user claim.
     func commit(message: String, entryIDs: Set<SvnDockStatusEntry.ID>) {
-        guard activeOperation == nil else { return }
+        guard !isSelectedWorkingCopyMutating else { return }
         let selection: SvnDockCommitCommandRequest
         do { selection = try commitSelection(message: message, entryIDs: entryIDs, allowEmptyMessage: false) }
         catch { present(error, title: "无法提交"); return }
@@ -1036,7 +1043,7 @@ final class SvnDockStore {
     }
 
     func captureCommitCommandPreview(message: String, entryIDs: Set<SvnDockStatusEntry.ID>) throws -> SvnDockCommitCommandRequest {
-        guard isPresentingCommit, !isBusy else { throw CancellationError() }
+        guard isPresentingCommit, !isSelectedWorkingCopyMutating else { throw CancellationError() }
         return try commitSelection(message: message, entryIDs: entryIDs, allowEmptyMessage: true)
     }
 
@@ -1063,6 +1070,14 @@ final class SvnDockStore {
     }
 
     private func executeCommit(_ request: PendingCommitExecution, progressID: UUID) async {
+        await operations.runCancellable(for: [request.workingCopy.id]) { [self] in
+            await SvnDockOperationContext.$workingCopyID.withValue(request.workingCopy.id) {
+                await executeCommitBody(request, progressID: progressID)
+            }
+        }
+    }
+
+    private func executeCommitBody(_ request: PendingCommitExecution, progressID: UUID) async {
         defer { endTransferProgress(id: progressID) }
         let startedAt = Date()
         let executingClaim: FinderCommandClaim?
@@ -1299,7 +1314,7 @@ final class SvnDockStore {
     }
 
     func confirmMissingDeletion() {
-        guard let request = pendingMissingDeletion, activeOperation == nil else {
+        guard let request = pendingMissingDeletion, !isSelectedWorkingCopyMutating else {
             cancelMissingDeletionConfirmation()
             return
         }
@@ -1312,6 +1327,14 @@ final class SvnDockStore {
     }
 
     private func executeConfirmedMissingDeletion(_ request: PendingMissingDeletion) async {
+        await operations.runCancellable(for: [request.workingCopy.id]) { [self] in
+            await SvnDockOperationContext.$workingCopyID.withValue(request.workingCopy.id) {
+                await executeConfirmedMissingDeletionBody(request)
+            }
+        }
+    }
+
+    private func executeConfirmedMissingDeletionBody(_ request: PendingMissingDeletion) async {
         do {
             try Task.checkCancellation()
             try await service.scheduleMissingDeletion(relativePaths: request.relativePaths, in: request.workingCopy)
@@ -1351,7 +1374,7 @@ final class SvnDockStore {
     /// Captures the confirmed paths before closing the alert so Finder cannot
     /// replace the selection while cancellation is being scheduled.
     func confirmUnscheduleAdd() {
-        guard let request = pendingUnscheduleAdd, activeOperation == nil else {
+        guard let request = pendingUnscheduleAdd, !isSelectedWorkingCopyMutating else {
             cancelUnscheduleAddConfirmation()
             return
         }
@@ -1368,7 +1391,15 @@ final class SvnDockStore {
         }
     }
 
-    private func executeConfirmedUnscheduleAdd(
+    private func executeConfirmedUnscheduleAdd(_ request: PendingUnscheduleAdd) async {
+        await operations.runCancellable(for: [request.workingCopy.id]) { [self] in
+            await SvnDockOperationContext.$workingCopyID.withValue(request.workingCopy.id) {
+                await executeConfirmedUnscheduleAddBody(request)
+            }
+        }
+    }
+
+    private func executeConfirmedUnscheduleAddBody(
         _ request: PendingUnscheduleAdd
     ) async {
         let executingClaim: FinderCommandClaim?
@@ -1454,7 +1485,7 @@ final class SvnDockStore {
     /// then publishes the busy state synchronously. A waiting Finder request
     /// therefore cannot replace the selection before the revert starts.
     func confirmRevert() {
-        guard let request = pendingRevert, activeOperation == nil else {
+        guard let request = pendingRevert, !isSelectedWorkingCopyMutating else {
             cancelRevertConfirmation()
             return
         }
@@ -1472,6 +1503,14 @@ final class SvnDockStore {
     }
 
     private func executeConfirmedRevert(_ request: PendingRevert) async {
+        await operations.runCancellable(for: [request.workingCopy.id]) { [self] in
+            await SvnDockOperationContext.$workingCopyID.withValue(request.workingCopy.id) {
+                await executeConfirmedRevertBody(request)
+            }
+        }
+    }
+
+    private func executeConfirmedRevertBody(_ request: PendingRevert) async {
         let startedAt = Date()
         let executingClaim: FinderCommandClaim?
         do {
@@ -1664,7 +1703,7 @@ final class SvnDockStore {
     ) {
         guard reviewed, let request = pendingResolve,
               reviewID == request.review.id,
-              activeOperation == nil else { return }
+              !isSelectedWorkingCopyMutating else { return }
         let selectedIDs = selectedEntryIDs ?? Set(request.review.entries.map(\.id))
         let selectedEntries = request.review.entries.filter { selectedIDs.contains($0.id) }
         guard !selectedEntries.isEmpty, selectedEntries.count == selectedIDs.count,
@@ -1698,7 +1737,15 @@ final class SvnDockStore {
         }
     }
 
-    private func executeConfirmedResolve(
+    private func executeConfirmedResolve(_ request: PendingResolve, resolution: SvnDockConflictResolution) async {
+        await operations.runCancellable(for: [request.workingCopy.id]) { [self] in
+            await SvnDockOperationContext.$workingCopyID.withValue(request.workingCopy.id) {
+                await executeConfirmedResolveBody(request, resolution: resolution)
+            }
+        }
+    }
+
+    private func executeConfirmedResolveBody(
         _ request: PendingResolve,
         resolution: SvnDockConflictResolution
     ) async {
@@ -1858,13 +1905,13 @@ final class SvnDockStore {
               let workingCopy = selectedWorkingCopy,
               let currentEntry = ignoredEntryIndex[entry.id],
               currentEntry.workingCopyID == workingCopy.id else { return }
-        activeOperation = SvnDockOperationState(kind: .refreshing, detail: "正在核对忽略规则…")
+        let token = operations.begin(.refreshing, detail: "正在核对忽略规则…", for: [workingCopy.id])
+        defer { operations.finish(token) }
         do {
             let plan = try await service.prepareIgnoreRemoval(for: currentEntry, in: workingCopy)
             try Task.checkCancellation()
             guard selectedWorkingCopyID == workingCopy.id,
                   ignoredEntryIndex[entry.id] != nil else {
-                activeOperation = nil
                 return
             }
             pendingIgnoreRemoval = PendingIgnoreRemoval(workingCopy: workingCopy, plan: plan)
@@ -1874,7 +1921,6 @@ final class SvnDockStore {
                 present(error, title: "无法取消忽略")
             }
         }
-        activeOperation = nil
         await processPendingFinderCommands()
     }
 
@@ -1884,7 +1930,7 @@ final class SvnDockStore {
     }
 
     func confirmIgnoreRemoval() {
-        guard let request = pendingIgnoreRemoval, activeOperation == nil,
+        guard let request = pendingIgnoreRemoval, !isSelectedWorkingCopyMutating,
               selectedWorkingCopyID == request.workingCopy.id else {
             cancelIgnoreRemoval()
             return
@@ -1898,6 +1944,14 @@ final class SvnDockStore {
     }
 
     private func executeIgnoreRemoval(_ request: PendingIgnoreRemoval) async {
+        await operations.runCancellable(for: [request.workingCopy.id]) { [self] in
+            await SvnDockOperationContext.$workingCopyID.withValue(request.workingCopy.id) {
+                await executeIgnoreRemovalBody(request)
+            }
+        }
+    }
+
+    private func executeIgnoreRemovalBody(_ request: PendingIgnoreRemoval) async {
         let startedAt = Date()
         var removalError: Error?
         do {
@@ -1936,7 +1990,7 @@ final class SvnDockStore {
     }
 
     func prepareIgnoreRecommendations(in workingCopy: SvnDockWorkingCopy) async throws -> SvnDockIgnoreRecommendationPlan {
-        guard activeOperation == nil, workingCopy.id == selectedWorkingCopyID else { throw CancellationError() }
+        guard !isSelectedWorkingCopyMutating, workingCopy.id == selectedWorkingCopyID else { throw CancellationError() }
         let plan = try await service.prepareIgnoreRecommendations(in: workingCopy)
         try Task.checkCancellation()
         guard workingCopy.id == selectedWorkingCopyID, isPresentingIgnoreRecommendations else { throw CancellationError() }
@@ -1944,34 +1998,37 @@ final class SvnDockStore {
     }
 
     func confirmIgnoreRecommendations(_ plan: SvnDockIgnoreRecommendationPlan, selectedIDs: Set<String>) {
-        guard isPresentingIgnoreRecommendations, activeOperation == nil,
+        guard isPresentingIgnoreRecommendations, !isSelectedWorkingCopyMutating,
               plan.workingCopy.id == selectedWorkingCopyID,
               !selectedIDs.isEmpty, selectedIDs.isSubset(of: Set(plan.items.map(\.id))) else { return }
         activeOperation = .init(kind: .ignoring, detail: "添加 \(selectedIDs.count) 项推荐忽略规则")
         isPresentingIgnoreRecommendations = false
         Task { [weak self] in
             guard let self else { return }
-            let start = Date()
-            var failure: Error?
-            do { try await service.applyIgnoreRecommendations(plan, selectedIDs: selectedIDs) }
-            catch { failure = error }
-            let verification = await refreshAfterMutation(in: plan.workingCopy, operationTitle: "添加忽略规则")
-            let outcome: SvnDockOperationRecord.Outcome = verification != nil || failure is CancellationError
-                ? .uncertain : failure == nil ? .success : .failure
-            let detail = [failure?.localizedDescription, verification].compactMap { $0 }.joined(separator: "\n")
-            recordOperation(.init(workingCopy: plan.workingCopy, actionTitle: "添加推荐忽略项", startedAt: start,
-                outcome: outcome,
-                summary: outcome == .success ? "已添加 \(selectedIDs.count) 项规则，文件保留在本地，待提交属性变更"
-                    : "部分目录可能已经更新，请检查当前状态；未自动重试",
-                detail: detail.isEmpty ? nil : detail))
-            if !detail.isEmpty {
-                presentedError = .init(title: "推荐忽略项结果需要检查", message: detail)
+            await operations.runCancellable(for: [plan.workingCopy.id]) { [self] in
+                await SvnDockOperationContext.$workingCopyID.withValue(plan.workingCopy.id) {
+                    let start = Date()
+                    var failure: Error?
+                    do { try await service.applyIgnoreRecommendations(plan, selectedIDs: selectedIDs) }
+                    catch { failure = error }
+                    let verification = await refreshAfterMutation(in: plan.workingCopy, operationTitle: "添加忽略规则")
+                    let outcome: SvnDockOperationRecord.Outcome = verification != nil || failure is CancellationError
+                        ? .uncertain : failure == nil ? .success : .failure
+                    let detail = [failure?.localizedDescription, verification].compactMap { $0 }.joined(separator: "\n")
+                    recordOperation(.init(workingCopy: plan.workingCopy, actionTitle: "添加推荐忽略项", startedAt: start,
+                        outcome: outcome,
+                        summary: outcome == .success ? "已添加 \(selectedIDs.count) 项规则，文件保留在本地，待提交属性变更"
+                            : "部分目录可能已经更新，请检查当前状态；未自动重试",
+                        detail: detail.isEmpty ? nil : detail))
+                    if !detail.isEmpty {
+                        presentedError = .init(title: "推荐忽略项结果需要检查", message: detail)
+                    }
+                    activeOperation = nil
+                    await processPendingFinderCommands()
+                }
             }
-            activeOperation = nil
-            await processPendingFinderCommands()
         }
     }
-
     func requestIgnoreConfirmation(
         for entry: SvnDockStatusEntry,
         mode: SvnDockIgnoreMode,
@@ -2036,7 +2093,7 @@ final class SvnDockStore {
     }
 
     func confirmIgnore() {
-        guard let request = pendingIgnore, activeOperation == nil else {
+        guard let request = pendingIgnore, !isSelectedWorkingCopyMutating else {
             cancelIgnoreConfirmation()
             return
         }
@@ -2054,6 +2111,14 @@ final class SvnDockStore {
     }
 
     private func executeConfirmedIgnore(_ request: PendingIgnore) async {
+        await operations.runCancellable(for: [request.workingCopy.id]) { [self] in
+            await SvnDockOperationContext.$workingCopyID.withValue(request.workingCopy.id) {
+                await executeConfirmedIgnoreBody(request)
+            }
+        }
+    }
+
+    private func executeConfirmedIgnoreBody(_ request: PendingIgnore) async {
         let executingClaim: FinderCommandClaim?
         do {
             executingClaim = try await markFinderClaimExecuting(request.finderClaim)
@@ -2234,16 +2299,12 @@ final class SvnDockStore {
         // prevents simultaneous instructions, but it is re-entrant across
         // `await`, so a separate gate is required to keep different requests
         // from switching roots underneath one another.
-        while activeFinderCommandID != nil
-            || activeOperation != nil
-            || !finalizingFinderCommandIDs.isEmpty
-            || hasBlockingPresentation {
-            do {
-                try await Task.sleep(for: .milliseconds(50))
-            } catch {
-                return
+        do {
+            try await interactionGate.wait { [self] in
+                activeFinderCommandID == nil && !operations.hasAnyMutation
+                    && finalizingFinderCommandIDs.isEmpty && !hasBlockingPresentation
             }
-        }
+        } catch { return }
         activeFinderCommandID = requestID
         defer {
             if activeFinderCommandID == requestID {
@@ -2384,31 +2445,39 @@ final class SvnDockStore {
     private func perform(
         kind: SvnDockOperationKind,
         detail: String? = nil,
+        workingCopyIDs: Set<UUID>? = nil,
         allowDuringFinderRouting: Bool = false,
-        operation: @MainActor () async throws -> Void
+        operation: @escaping @MainActor () async throws -> Void
     ) async -> Bool {
-        while activeOperation != nil
-            || (!allowDuringFinderRouting && (
-                activeFinderCommandID != nil
-                    || hasBlockingPresentation
-            )) {
+        let ids = workingCopyIDs ?? (kind == .loading ? [] : Set(selectedWorkingCopyID.map { [$0] } ?? []))
+        do {
+            try await interactionGate.wait { [self] in
+                let available = ids.isEmpty ? !operations.hasAnyMutation
+                    : ids.allSatisfy { !operations.isMutating($0) }
+                return available && (allowDuringFinderRouting
+                    || (activeFinderCommandID == nil && !hasBlockingPresentation))
+            }
+        } catch { return false }
+        let token = operations.begin(kind, detail: detail, for: ids)
+        if kind.isMutation, ids.isEmpty || selectedWorkingCopyID.map(ids.contains) == true {
+            cancelDifferenceClassification(clearResults: true)
+            rebuildStatusPresentation(resetLimit: false, debounce: false)
+        }
+        defer {
+            operations.finish(token)
+            startDifferenceClassificationIfNeeded()
+        }
+        return await operations.runCancellable(for: ids) { [self] in
             do {
-                try await Task.sleep(for: .milliseconds(50))
+                try Task.checkCancellation()
+                try await operation()
+                return true
+            } catch is CancellationError {
+                return false
             } catch {
+                present(error, title: operationFailureTitle(for: kind))
                 return false
             }
-        }
-        activeOperation = SvnDockOperationState(kind: kind, detail: detail)
-        defer { activeOperation = nil }
-
-        do {
-            try await operation()
-            return true
-        } catch is CancellationError {
-            return false
-        } catch {
-            present(error, title: operationFailureTitle(for: kind))
-            return false
         }
     }
 
@@ -2760,11 +2829,11 @@ final class SvnDockStore {
             && differenceFilter != .all && hasLoadedStatus
             && differenceSnapshotWorkingCopyID == copy.id && selectedWorkingCopyID == copy.id
             && selectedWorkingCopy?.rootURL == copy.rootURL
-            && !isBusy && !isPresentingCommit
+            && !isSelectedWorkingCopyMutating && !isPresentingCommit
     }
 
     private func startDifferenceClassificationIfNeeded() {
-        guard differenceFilter != .all, hasLoadedStatus, !isBusy, !isPresentingCommit,
+        guard differenceFilter != .all, hasLoadedStatus, !isSelectedWorkingCopyMutating, !isPresentingCommit,
               differenceClassificationTask == nil, let copy = selectedWorkingCopy,
               differenceSnapshotWorkingCopyID == copy.id else { return }
         let candidates = entries.filter {
@@ -3063,16 +3132,12 @@ final class SvnDockStore {
     }
 
     func waitForFinderRoutingToFinish() async -> Bool {
-        while activeFinderCommandID != nil
-            || !finalizingFinderCommandIDs.isEmpty
-            || hasBlockingPresentation {
-            do {
-                try await Task.sleep(for: .milliseconds(50))
-            } catch {
-                return false
+        do {
+            try await interactionGate.wait { [self] in
+                activeFinderCommandID == nil && finalizingFinderCommandIDs.isEmpty && !hasBlockingPresentation
             }
-        }
-        return true
+            return true
+        } catch { return false }
     }
 
     private func routeFinderCommand(
@@ -3540,7 +3605,7 @@ extension SvnDockStore {
     func confirmFileRestore(_ plan: SvnDockFileRestorePlan, requestID: UUID) {
         guard let request = pendingFileRestore, request.id == requestID, isPresentingFileRestore,
               plan.workingCopy == request.workingCopy, plan.relativePath == request.entry.relativePath,
-              activeOperation == nil else { return }
+              !isSelectedWorkingCopyMutating else { return }
         activeOperation = .init(kind: .reverting, detail: "\(plan.relativePath) → r\(plan.targetRevision)")
         pendingFileRestore = nil
         isPresentingFileRestore = false
@@ -3550,6 +3615,14 @@ extension SvnDockStore {
     }
 
     private func executeFileRestore(_ plan: SvnDockFileRestorePlan, finderClaim: FinderCommandClaim?) async {
+        await operations.runCancellable(for: [plan.workingCopy.id]) { [self] in
+            await SvnDockOperationContext.$workingCopyID.withValue(plan.workingCopy.id) {
+                await executeFileRestoreBody(plan, finderClaim: finderClaim)
+            }
+        }
+    }
+
+    private func executeFileRestoreBody(_ plan: SvnDockFileRestorePlan, finderClaim: FinderCommandClaim?) async {
         let startedAt = Date()
         let executingClaim: FinderCommandClaim?
         do { executingClaim = try await markFinderClaimExecuting(finderClaim) }
@@ -3587,7 +3660,7 @@ extension SvnDockStore {
 
 
 extension SvnDockStore {
-    var isCheckingOut: Bool { activeOperation?.kind == .checkingOut }
+    var isCheckingOut: Bool { operations.globalOperation?.kind == .checkingOut }
 
     func requestCheckout() {
         guard !isInteractionBlocked else { return }
@@ -3611,13 +3684,13 @@ extension SvnDockStore {
     }
 
     func beginCheckout(repositoryAddress: String, localPath: String) {
-        guard isPresentingCheckout, activeOperation == nil, checkoutTask == nil else { return }
+        guard isPresentingCheckout, !isSelectedWorkingCopyMutating, checkoutTask == nil else { return }
         let request: SvnDockCheckoutRequest
         do { request = try .init(repositoryAddress: repositoryAddress, localPath: localPath) }
         catch { checkoutError = error.localizedDescription; return }
         checkoutError = nil
         isCancellingCheckout = false
-        activeOperation = .init(kind: .checkingOut, detail: request.destinationURL.lastPathComponent)
+        operations.setManualState(.init(kind: .checkingOut, detail: request.destinationURL.lastPathComponent), for: nil)
         checkoutTask = Task { [weak self] in await self?.executeCheckout(request) }
     }
 
@@ -3656,7 +3729,7 @@ extension SvnDockStore {
                 summary: cancelled ? "检出已取消" : "检出失败，未自动重试", detail: checkoutError))
         }
         endTransferProgress(id: progressID)
-        activeOperation = nil
+        operations.setManualState(nil, for: nil)
         checkoutTask = nil
         isCancellingCheckout = false
         await processPendingFinderCommands()

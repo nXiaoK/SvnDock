@@ -52,6 +52,11 @@ enum RemoteStoreRegressionChecks {
         try await waitUntil { await service.hasPendingCheck }
         try check(store.selectedRemoteStatus.isChecking, "a pending request is visibly checking")
         store.selectedWorkingCopyID = second.id
+        await store.selectedWorkingCopyDidChange(to: second.id)
+        try check(store.hasLoadedStatus && !store.isInteractionBlocked
+                    && store.operationsByWorkingCopyID[first.id]?.kind == .checkingRemote,
+                  "another copy loads immediately while the original server check remains pending")
+        try check(await service.hasPendingCheck, "browsing another copy does not finish the held server request")
         try check(store.selectedRemoteStatus.snapshot == nil && !store.selectedRemoteStatus.isChecking,
                   "switching copies cannot display the other copy's snapshot or checking state")
         await service.finishPendingCheck()
@@ -66,6 +71,15 @@ enum RemoteStoreRegressionChecks {
         try check(store.selectedRemoteStatus.snapshot?.entries.map(\.relativePath) == ["incoming.txt"]
                     && !store.selectedRemoteStatus.isChecking,
                   "returning to a working copy restores only its own completed result")
+        await service.holdNextCheck()
+        let cancelledCheck = Task { await store.checkSelectedRemoteStatus() }
+        try await waitUntil { await service.hasPendingCheck }
+        try check(store.canCancelActiveOperation(for: first.id), "remote checks retain a cancellable task")
+        store.cancelActiveOperation(for: first.id)
+        await service.finishPendingCheck()
+        await cancelledCheck.value
+        try check(!store.selectedRemoteStatus.isChecking && store.selectedRemoteStatus.lastError?.contains("取消") == true,
+                  "explicit remote cancellation releases state and retains an accurate failure reason")
     }
 
     private static func productionRemoteStatusMapping() async throws {
