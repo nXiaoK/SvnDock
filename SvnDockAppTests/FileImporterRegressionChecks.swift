@@ -65,6 +65,21 @@ enum FileImporterRegressionChecks {
         try check(store.isPresentingFileImporter && store.fileImportRequest?.selectsDirectories == true,
                   "Add remains usable after cancellation, history selection and errors")
         await store.completeFileImport(.success([]), requestID: store.fileImportRequest!.id)
+        let dropped = FileManager.default.temporaryDirectory.appendingPathComponent("svndock-drop-\(UUID())")
+        try FileManager.default.createDirectory(at: dropped, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: dropped) }
+        store.requestDirectoryImport()
+        await store.registerDroppedWorkingCopies(at: [dropped])
+        try check(!store.workingCopies.contains { $0.rootURL == dropped },
+                  "a folder drop cannot bypass an active modal")
+        await store.completeFileImport(.success([]), requestID: store.fileImportRequest!.id)
+        await store.registerDroppedWorkingCopies(at: [dropped])
+        try check(store.workingCopies.contains { $0.rootURL == dropped }, "a local directory drop reuses registration")
+        let invalid = dropped.appendingPathComponent("file.txt")
+        try Data().write(to: invalid)
+        await store.registerDroppedWorkingCopies(at: [invalid])
+        try check(store.presentedError != nil && !store.workingCopies.contains { $0.rootURL == invalid },
+                  "file drops report an error instead of registering a file as a working copy")
         print("File importer checks passed: shared purpose, native dismissal, cancellation, stale callbacks, batch registration and retry")
     }
 }

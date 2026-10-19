@@ -11,6 +11,7 @@ struct SvnDockWorkingCopy: Identifiable, Hashable, Sendable {
     var name: String
     var rootURL: URL
     var repositoryURL: URL?
+    var repositoryRootURL: URL?
     var repositoryUUID: String?
     var revision: Int?
     var lastRefreshedAt: Date?
@@ -21,6 +22,7 @@ struct SvnDockWorkingCopy: Identifiable, Hashable, Sendable {
         name: String,
         rootURL: URL,
         repositoryURL: URL? = nil,
+        repositoryRootURL: URL? = nil,
         repositoryUUID: String? = nil,
         revision: Int? = nil,
         lastRefreshedAt: Date? = nil,
@@ -30,10 +32,24 @@ struct SvnDockWorkingCopy: Identifiable, Hashable, Sendable {
         self.name = name
         self.rootURL = rootURL
         self.repositoryURL = repositoryURL
+        self.repositoryRootURL = repositoryRootURL
         self.repositoryUUID = repositoryUUID
         self.revision = revision
         self.lastRefreshedAt = lastRefreshedAt
         self.counts = counts
+    }
+
+    var branchDisplayName: String {
+        guard let repositoryURL else { return "仓库信息待刷新" }
+        let components = repositoryURL.pathComponents.filter { $0 != "/" }
+        if let repositoryRootURL {
+            let root = repositoryRootURL.pathComponents.filter { $0 != "/" }
+            if components.starts(with: root) {
+                let relative = components.dropFirst(root.count).joined(separator: "/")
+                return relative.isEmpty ? repositoryURL.lastPathComponent : relative
+            }
+        }
+        return components.suffix(2).joined(separator: "/")
     }
 }
 

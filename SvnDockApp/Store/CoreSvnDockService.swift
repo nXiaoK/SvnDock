@@ -1433,6 +1433,7 @@ actor CoreSvnDockService: SvnDockServicing {
             name: copy.name,
             rootURL: copy.localPath,
             repositoryURL: copy.repositoryURL,
+            repositoryRootURL: copy.repositoryRootURL,
             repositoryUUID: copy.repositoryUUID,
             revision: copy.revision
         )

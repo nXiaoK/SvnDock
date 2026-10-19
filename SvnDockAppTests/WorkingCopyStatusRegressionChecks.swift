@@ -29,6 +29,11 @@ enum WorkingCopyStatusRegressionChecks {
                   "a fresh successful check can be presented without a stale-result marker")
 
         var copy = SvnDockWorkingCopy(name: "fixture", rootURL: URL(fileURLWithPath: "/fixture"))
+        copy.repositoryURL = URL(string: "https://svn.example.test/repository/branches/feature-one")
+        copy.repositoryRootURL = URL(string: "https://svn.example.test/repository")
+        try check(copy.branchDisplayName == "branches/feature-one", "branch labels show the repository-relative location")
+        copy.repositoryURL = URL(string: "https://svn.example.test/repository/trunk")
+        try check(copy.branchDisplayName == "trunk", "trunk labels do not repeat the repository name")
         try check(copy.localStatusSummary != "本地：无修改",
                   "an unscanned working copy must not claim to have no local changes")
         copy.lastRefreshedAt = Date()

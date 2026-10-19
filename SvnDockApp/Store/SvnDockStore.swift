@@ -399,6 +399,8 @@ final class SvnDockStore {
         isBusy || hasBlockingPresentation
     }
 
+    var isReadOnlyInteractionBlocked: Bool { hasBlockingPresentation }
+
     var finderQueueRecoveryNeedsRetry: Bool {
         isFinderQueueRecoveryPaused
             && presentedError?.id == finderQueueRecoveryErrorID
@@ -767,6 +769,20 @@ final class SvnDockStore {
         }
 
         await reloadSelectedWorkingCopy(allowDuringFinderRouting: true)
+    }
+
+    func registerDroppedWorkingCopies(at urls: [URL]) async {
+        guard !isInteractionBlocked, !urls.isEmpty else { return }
+        let directories = urls.filter { url in
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            return url.isFileURL && (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+        }
+        guard directories.count == urls.count else {
+            present(SvnDockServiceError.unavailable("请拖入本地 SVN 工作副本文件夹。"), title: "无法登记工作副本")
+            return
+        }
+        await registerImportedWorkingCopies(at: directories)
     }
 
     func requestRemoval(of workingCopy: SvnDockWorkingCopy? = nil) {
@@ -1508,6 +1524,7 @@ final class SvnDockStore {
                 $0.id == workingCopy.id && $0.rootURL == workingCopy.rootURL
             }) else { return }
             workingCopies[index].repositoryURL = metadata.repositoryURL
+            workingCopies[index].repositoryRootURL = metadata.repositoryRootURL
             workingCopies[index].repositoryUUID = metadata.repositoryUUID
             workingCopies[index].revision = metadata.revision
             metadataWarningsByWorkingCopyID[workingCopy.id] = nil
