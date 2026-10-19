@@ -1,5 +1,9 @@
 # SvnDock 代码与 UI 审查报告（2026 年 10 月）
 
+> 本文保留原始审查基线。0.5.0 的逐项实施状态、用户延期和验证限制见
+> [实施结果](IMPLEMENTATION.md)，搜索输入的直接计数见
+> [UI 更新实测](UIBodyMeasurements.md)。
+
 - 审查基线：`e15011e`（`refactor(service): isolate process progress observation`），工作区干净。
 - 审查范围：`SvnDockApp`（视图、Store、服务、模型）、`SvnDockCore`、`FinderExtension`、
   `SvnDockAgent`、构建脚本、测试、CI 和文档；UI 部分结合了 3 张实际运行截图。

@@ -54,6 +54,8 @@ SvnDock 是一款原生 macOS SVN 客户端，专注多工作副本管理与 Fin
 - 冲突审阅页列出准确路径、内容／属性／结构类型和当前差异；混合选择保留其中的
   冲突范围，整文件替换需明确勾选确认。处理后重新核验所选节点，并记录未完成或
   待确认结果，不自动重试。[冲突处理说明](Docs/Conflict-Review.md)。
+- 在设置中配置 Beyond Compare 的 `bcomp` 路径，可在私有副本中处理普通文本冲突；
+  返回后先预览并明确应用结果，再单独标记冲突已解决。[使用步骤](Docs/Conflict-Review.md)。
 - 支持 Update、Commit、Add、Revert、Resolve、Cleanup，以及安全合并
   `svn:ignore` 规则。
 - 提交与更新实时显示当前阶段、文件路径、SVN 已报告项数和用时；批量更新还会显示
@@ -269,6 +271,8 @@ project.yml        XcodeGen 工程定义
   它尚未嵌入 App，也未通过
   `SMAppService` 注册；Finder 命令目前由前台 App 消费。
 - 没有内置凭据编辑器，认证行为由本机 SVN 客户端负责。
+- Beyond Compare 真实 GUI 的编辑／保存／返回完整流程尚未验证；结果审阅与写入边界
+  已由临时 SVN 仓库测试覆盖。
 - Finder 扩展的生命周期、菜单位置和角标优先级由 macOS 管理，其他 Finder
   扩展可能覆盖同一文件的角标。
 - 尚无可跨机器分发的 Developer ID 签名及公证版本。
