@@ -52,11 +52,13 @@ benchmark process, including its fixture. MB uses decimal units.
 | 60,000 commit targets under an existing root | 1.493 s | 1.218 s | 166.2 MB | 30.6 MB |
 
 [CoreBenchmark.swift](CoreBenchmark.swift) contains the fixtures;
-[core-results.json](core-results.json) records every measured run. Compile the
-benchmark with `Models.swift`, `SVNRevisionDetails.swift`,
-`SVNCommandBuilder.swift`, `ProcessRunner.swift`, `SVNXMLParser.swift` and
-`UnifiedDiffParser.swift` from the desired revision, then run it with `xml`,
-`diff` or `targets`. A writable `-module-cache-path` is needed in a sandbox.
+[core-results.json](core-results.json) records every historical measured run.
+The benchmark is now a SwiftPM executable target, so routine package builds
+check it against the current Core API. Run it with
+`swift run -c release SvnDockCoreBenchmark xml`, replacing `xml` with `diff` or
+`targets` as needed. Targets fixtures use a private temporary directory and
+require an installed SVN executable. The historical table above has not been
+remeasured by this build integration change.
 
 Separate App storage checks used 100,000 clean or modified statuses and 100,000
 paired replacement rows. They count unique array buffers as

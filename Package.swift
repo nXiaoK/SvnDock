@@ -12,7 +12,8 @@ let package = Package(
         .executable(name: "SvnDock", targets: ["SvnDockApp"]),
         .library(name: "SvnDockFinderExtension", targets: ["SvnDockFinderExtension"]),
         .executable(name: "SvnDockAgent", targets: ["SvnDockAgent"]),
-        .executable(name: "SvnDockCoreSmoke", targets: ["SvnDockCoreSmoke"])
+        .executable(name: "SvnDockCoreSmoke", targets: ["SvnDockCoreSmoke"]),
+        .executable(name: "SvnDockCoreBenchmark", targets: ["SvnDockCoreBenchmark"])
     ],
     targets: [
         .target(
@@ -69,6 +70,13 @@ let package = Package(
             name: "SvnDockCoreTests",
             dependencies: ["SvnDockCore"],
             path: "SvnDockCoreTests"
+        ),
+        .executableTarget(
+            name: "SvnDockCoreBenchmark",
+            dependencies: ["SvnDockCore"],
+            path: "Docs/Audit-2026-09",
+            exclude: ["README.md", "core-results.json"],
+            sources: ["CoreBenchmark.swift"]
         ),
         .testTarget(
             name: "SvnDockAppTests",
