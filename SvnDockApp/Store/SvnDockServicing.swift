@@ -6,6 +6,10 @@ import SvnDockCore
 /// A concrete implementation may use SvnDockCore, XPC, or a deterministic
 /// in-memory implementation for previews and UI tests.
 protocol SvnDockServicing: Sendable {
+    func prepareExternalMerge(relativePath: String, in workingCopy: SvnDockWorkingCopy) async throws -> SVNExternalMergeSession
+    func previewExternalMerge(id: UUID) async throws -> SVNExternalMergePreview
+    func applyExternalMerge(id: UUID) async throws
+    func cancelExternalMerge(id: UUID) async throws
     func finderCommandDiagnostics() async throws -> [FinderCommandDiagnostic]
     func dismissFinderCommandDiagnostic(id: String) async throws
     func pruneFinderCommandReceipts(olderThan cutoff: Date) async throws -> Int
@@ -95,6 +99,17 @@ protocol SvnDockServicing: Sendable {
 }
 
 extension SvnDockServicing {
+    func prepareExternalMerge(relativePath: String, in workingCopy: SvnDockWorkingCopy) async throws -> SVNExternalMergeSession {
+        throw SvnDockServiceError.unavailable("当前服务不支持外部合并。")
+    }
+    func previewExternalMerge(id: UUID) async throws -> SVNExternalMergePreview {
+        throw SvnDockServiceError.unavailable("当前服务不支持外部合并。")
+    }
+    func applyExternalMerge(id: UUID) async throws {
+        throw SvnDockServiceError.unavailable("当前服务不支持外部合并。")
+    }
+    func cancelExternalMerge(id: UUID) async throws { }
+
     func finderCommandDiagnostics() async throws -> [FinderCommandDiagnostic] { [] }
     func dismissFinderCommandDiagnostic(id: String) async throws { }
     func pruneFinderCommandReceipts(olderThan cutoff: Date) async throws -> Int { 0 }

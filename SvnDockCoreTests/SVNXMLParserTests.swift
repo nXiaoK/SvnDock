@@ -3,6 +3,23 @@ import XCTest
 @testable import SvnDockCore
 
 final class SVNXMLParserTests: XCTestCase {
+    func testInfoPreservesConflictArtifactSpellingAndDoesNotLeakIntoNextEntry() throws {
+        let base = "/tmp/wc/caf\u{e9}.txt.r1 "
+        let mine = "/tmp/wc/caf\u{e9}.txt.mine\t"
+        let theirs = "/tmp/wc/caf\u{e9}.txt.r2"
+        let xml = """
+        <info><entry path="café.txt" kind="file" revision="2"><conflict type="text">
+        <prev-base-file>\(base)</prev-base-file><prev-wc-file>\(mine)</prev-wc-file><cur-base-file>\(theirs)</cur-base-file>
+        </conflict></entry><entry path="other.txt" kind="file" revision="2"/></info>
+        """
+        let infos = try SVNXMLParser.parseInfos(Data(xml.utf8))
+        let artifacts = try XCTUnwrap(infos.first?.textConflictFiles)
+        XCTAssertEqual(Array(artifacts.basePath.utf8), Array(base.utf8))
+        XCTAssertEqual(Array(artifacts.minePath.utf8), Array(mine.utf8))
+        XCTAssertEqual(artifacts.theirsPath, theirs)
+        XCTAssertNil(infos.last?.textConflictFiles)
+    }
+
     func testNodeKindDescribesSymlinkInsteadOfItsDestination() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("SvnDock-kinds-\(UUID())")
         try FileManager.default.createDirectory(at: root.appendingPathComponent("directory"), withIntermediateDirectories: true)

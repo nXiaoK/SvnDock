@@ -258,6 +258,18 @@ public struct StatusEntry: Identifiable, Codable, Hashable, Sendable {
     }
 }
 
+public struct SVNTextConflictFiles: Codable, Hashable, Sendable {
+    public let basePath: String
+    public let minePath: String
+    public let theirsPath: String
+
+    public init(basePath: String, minePath: String, theirsPath: String) {
+        self.basePath = basePath
+        self.minePath = minePath
+        self.theirsPath = theirsPath
+    }
+}
+
 public struct SVNInfo: Codable, Hashable, Sendable {
     public let path: String
     public let kind: SVNNodeKind
@@ -269,6 +281,7 @@ public struct SVNInfo: Codable, Hashable, Sendable {
     public let schedule: String?
     public let depth: String?
     public let lastCommit: SVNCommitInfo?
+    public let textConflictFiles: SVNTextConflictFiles?
 
     public init(
         path: String,
@@ -280,7 +293,8 @@ public struct SVNInfo: Codable, Hashable, Sendable {
         workingCopyRootURL: URL?,
         schedule: String?,
         depth: String?,
-        lastCommit: SVNCommitInfo?
+        lastCommit: SVNCommitInfo?,
+        textConflictFiles: SVNTextConflictFiles? = nil
     ) {
         self.path = path
         self.kind = kind
@@ -292,6 +306,7 @@ public struct SVNInfo: Codable, Hashable, Sendable {
         self.schedule = schedule
         self.depth = depth
         self.lastCommit = lastCommit
+        self.textConflictFiles = textConflictFiles
     }
 }
 

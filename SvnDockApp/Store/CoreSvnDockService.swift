@@ -11,6 +11,16 @@ actor CoreSvnDockService: SvnDockServicing {
     private let scheduler: WorkingCopyOperationScheduler
     private let crossProcessLock: CrossProcessWorkingCopyLock
 
+    private struct ExternalMergeState: Sendable {
+        let session: SVNExternalMergeSession
+        let workingCopy: SvnDockWorkingCopy
+        var preview: SVNExternalMergePreview?
+    }
+    private var externalMergeSessions: [UUID: ExternalMergeState] = [:]
+    private var externalMergeBusyIDs = Set<UUID>()
+    private var externalMergeApplyingIDs = Set<UUID>()
+    private var externalMergeDiscardAfterPreviewIDs = Set<UUID>()
+
     private var coreWorkingCopies: [UUID: SvnDockCore.WorkingCopy] = [:]
     private var retiredWorkingCopyIDs: Set<UUID> = []
     private var registrationGeneration = 0
@@ -32,6 +42,108 @@ actor CoreSvnDockService: SvnDockServicing {
         self.crossProcessLock = try CrossProcessWorkingCopyLock(
             baseDirectoryURL: sharedStore.directoryURL
         )
+    }
+
+    func prepareExternalMerge(relativePath: String, in workingCopy: SvnDockWorkingCopy) async throws -> SVNExternalMergeSession {
+        let copy = try coreWorkingCopy(for: workingCopy)
+        let builder = try SVNCommandBuilder(executableURL: executableLocator.locate())
+        let target = try builder.normalizedLocalPaths([relativePath], in: copy, command: "external merge")[0]
+        let runner = processRunner
+        let operationLock = crossProcessLock
+        let session = try await scheduler.enqueue(for: copy.id) {
+            try await operationLock.withLock(for: copy.id) {
+                let snapshot = try await Self.externalMergeSnapshot(target: target, copy: copy, builder: builder, runner: runner)
+                return try await SVNExternalMerge.prepare(relativePath: target, in: copy,
+                    status: snapshot.0, info: snapshot.1, rootInfo: snapshot.2, mimeType: snapshot.3)
+            }
+        }
+        do {
+            _ = try coreWorkingCopy(for: workingCopy)
+            externalMergeSessions[session.id] = .init(session: session, workingCopy: workingCopy, preview: nil)
+            return session
+        } catch { SVNExternalMerge.discard(session); throw error }
+    }
+
+    func previewExternalMerge(id: UUID) async throws -> SVNExternalMergePreview {
+        guard let state = externalMergeSessions[id], !externalMergeBusyIDs.contains(id) else {
+            throw SVNExternalMergeError.changed
+        }
+        externalMergeBusyIDs.insert(id)
+        defer {
+            externalMergeBusyIDs.remove(id)
+            if externalMergeDiscardAfterPreviewIDs.remove(id) != nil,
+               let discarded = externalMergeSessions.removeValue(forKey: id) {
+                SVNExternalMerge.discard(discarded.session)
+            }
+        }
+        externalMergeSessions[id]?.preview = nil
+        let preview = try await SVNExternalMerge.preview(state.session)
+        guard !externalMergeDiscardAfterPreviewIDs.contains(id) else { throw CancellationError() }
+        guard var current = externalMergeSessions[id] else { throw SVNExternalMergeError.changed }
+        current.preview = preview
+        externalMergeSessions[id] = current
+        return preview
+    }
+
+    func applyExternalMerge(id: UUID) async throws {
+        guard let state = externalMergeSessions[id], !externalMergeBusyIDs.contains(id) else { throw SVNExternalMergeError.changed }
+        guard let preview = state.preview else { throw SVNExternalMergeError.previewRequired }
+        let copy = try coreWorkingCopy(for: state.workingCopy)
+        externalMergeBusyIDs.insert(id)
+        externalMergeApplyingIDs.insert(id)
+        defer { externalMergeBusyIDs.remove(id); externalMergeApplyingIDs.remove(id) }
+        let builder = try SVNCommandBuilder(executableURL: executableLocator.locate())
+        let runner = processRunner
+        let operationLock = crossProcessLock
+        let registration = sharedStore
+        do {
+            try await scheduler.enqueue(for: copy.id) {
+                try await operationLock.withLock(for: copy.id) {
+                    try await registration.withRegisteredWorkingCopy(id: copy.id, root: copy.localPath) {
+                        let snapshot = try await Self.externalMergeSnapshot(target: state.session.relativePath,
+                            copy: copy, builder: builder, runner: runner)
+                        try await SVNExternalMerge.apply(state.session, reviewed: preview,
+                            status: snapshot.0, info: snapshot.1, rootInfo: snapshot.2, mimeType: snapshot.3)
+                    }
+                }
+            }
+            externalMergeSessions.removeValue(forKey: id)
+            SVNExternalMerge.discard(state.session)
+        } catch {
+            if var current = externalMergeSessions[id] { current.preview = nil; externalMergeSessions[id] = current }
+            throw error
+        }
+    }
+
+    func cancelExternalMerge(id: UUID) async throws {
+        guard !externalMergeApplyingIDs.contains(id) else {
+            throw SvnDockServiceError.unavailable("合并文件正在保存，请等待当前操作完成。")
+        }
+        if externalMergeBusyIDs.contains(id) { externalMergeDiscardAfterPreviewIDs.insert(id); return }
+        if let state = externalMergeSessions.removeValue(forKey: id) { SVNExternalMerge.discard(state.session) }
+    }
+
+    private static func externalMergeSnapshot(target: String, copy: SvnDockCore.WorkingCopy,
+                                              builder: SVNCommandBuilder, runner: any ProcessRunning) async throws -> (SvnDockCore.StatusEntry, SVNInfo, SVNInfo, String?) {
+        let statusResult = try await runner.run(builder.makeInvocation(
+            for: .status(.init(depth: .empty, paths: [target])), in: copy))
+        guard statusResult.succeeded else { throw SVNProcessFailure(result: statusResult) }
+        let statuses = try SVNXMLParser.parseStatus(statusResult.standardOutput, workingCopyURL: copy.localPath, resolveNodeKinds: false)
+        guard let status = Self.statusEntry(for: target, entries: statuses, in: copy) else { throw SVNExternalMergeError.notTextConflict }
+        let infoResult = try await runner.run(builder.makeInvocation(for: .infoTargets(paths: [target]), in: copy))
+        let rootResult = try await runner.run(builder.makeInvocation(for: .info, in: copy))
+        guard infoResult.succeeded else { throw SVNProcessFailure(result: infoResult) }
+        guard rootResult.succeeded else { throw SVNProcessFailure(result: rootResult) }
+        let infos = try SVNXMLParser.parseInfos(infoResult.standardOutput)
+        guard let info = infos.first(where: { Self.absoluteURL(for: $0.path, in: copy) == Self.absoluteURL(for: target, in: copy) }) else {
+            throw SVNExternalMergeError.changed
+        }
+        let propertyResult = try await runner.run(builder.makeInvocation(for: .properties(paths: [target]), in: copy))
+        guard propertyResult.succeeded else { throw SVNProcessFailure(result: propertyResult) }
+        let properties = try SVNXMLParser.parseProperties(propertyResult.standardOutput, including: ["svn:mime-type"])
+        let mimeType = properties.first(where: { Self.absoluteURL(for: $0.path, in: copy) == Self.absoluteURL(for: target, in: copy) })?
+            .value(forProperty: "svn:mime-type")
+        return (status, info, try SVNXMLParser.parseInfo(rootResult.standardOutput), mimeType)
     }
 
     func finderCommandDiagnostics() async throws -> [FinderCommandDiagnostic] {

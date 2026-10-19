@@ -4,6 +4,37 @@ import XCTest
 @testable import SvnDockCore
 
 final class AsyncSharedLockTests: XCTestCase {
+    func testRegistrationFenceHoldsOwnershipAcrossSuspensionAndRejectsRetiredID() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("SvnDock-merge-fence-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try FinderSharedStore(directoryURL: directory)
+        let otherProcess = try FinderSharedStore(directoryURL: directory)
+        let copy = WorkingCopy(localPath: directory.appendingPathComponent("wc"))
+        try await store.writeRegisteredRoots([copy])
+        let entered = AsyncStream<Void>.makeStream()
+        let release = AsyncStream<Void>.makeStream()
+        defer { release.continuation.yield(); release.continuation.finish() }
+        let saving = Task {
+            try await store.withRegisteredWorkingCopy(id: copy.id, root: copy.localPath) {
+                entered.continuation.yield()
+                for await _ in release.stream { break }
+            }
+        }
+        for await _ in entered.stream { break }
+        XCTAssertThrowsError(try TestFileLease(url: directory.appendingPathComponent("badge-snapshot.lock")))
+        let unregister = Task { try await otherProcess.unregister(id: copy.id) }
+        let whileSaving = try await otherProcess.loadRegisteredRoots()
+        XCTAssertEqual(whileSaving.roots.map(\.id), [copy.id])
+        release.continuation.yield()
+        try await saving.value
+        let retired = try await unregister.value
+        XCTAssertTrue(retired.roots.isEmpty)
+        do {
+            _ = try await store.withRegisteredWorkingCopy(id: copy.id, root: copy.localPath) { true }
+            XCTFail("A retired working copy must not pass the final write fence")
+        } catch is FinderSharedStoreError { }
+    }
+
     func testBadgeLockWaitYieldsActorAndCancellationPreservesRegistry() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("SvnDock-badge-lock-\(UUID())")
         defer { try? FileManager.default.removeItem(at: directory) }

@@ -27,8 +27,10 @@ public struct ProcessInvocation: Hashable, Sendable {
     public let executableURL: URL
     public let arguments: [String]
     public let currentDirectoryURL: URL?
-    /// Values are merged over the app's inherited environment.
+    /// Values are merged over the inherited environment unless inheritance is
+    /// explicitly disabled for an external tool.
     public let environment: [String: String]
+    public let inheritsEnvironment: Bool
     public var standardInput: Data?
     public let argumentFiles: [ProcessArgumentFile]
     /// Optional per-stream output bound. Excess output is drained and discarded,
@@ -46,12 +48,14 @@ public struct ProcessInvocation: Hashable, Sendable {
         standardInput: Data? = nil,
         argumentFiles: [ProcessArgumentFile] = [],
         outputByteLimit: Int? = nil,
-        outputRetention: ProcessOutputRetention = .all
+        outputRetention: ProcessOutputRetention = .all,
+        inheritsEnvironment: Bool = true
     ) {
         self.executableURL = executableURL
         self.arguments = arguments
         self.currentDirectoryURL = currentDirectoryURL
         self.environment = environment
+        self.inheritsEnvironment = inheritsEnvironment
         self.standardInput = standardInput
         self.argumentFiles = argumentFiles
         self.outputByteLimit = outputByteLimit
@@ -289,7 +293,7 @@ public struct ProcessRunner: ProcessRunning, Sendable {
             }
         }
 
-        let environment = ProcessInfo.processInfo.environment.merging(
+        let environment = (invocation.inheritsEnvironment ? ProcessInfo.processInfo.environment : [:]).merging(
             invocation.environment,
             uniquingKeysWith: { _, newValue in newValue }
         )

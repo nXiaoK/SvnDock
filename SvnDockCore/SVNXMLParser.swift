@@ -459,6 +459,9 @@ private final class InfoXMLDelegate: NSObject, XMLParserDelegate {
         var workingCopyRootURL: URL?
         var schedule: String?
         var depth: String?
+        var conflictBasePath: String?
+        var conflictMinePath: String?
+        var conflictTheirsPath: String?
         var commitRevision: Int?
         var commitAuthor: String?
         var commitDate: Date?
@@ -520,6 +523,12 @@ private final class InfoXMLDelegate: NSObject, XMLParserDelegate {
             if !text.isEmpty {
                 currentInfo?.workingCopyRootURL = URL(fileURLWithPath: text, isDirectory: true)
             }
+        case "prev-base-file":
+            currentInfo?.conflictBasePath = text.isEmpty ? nil : text
+        case "prev-wc-file":
+            currentInfo?.conflictMinePath = text.isEmpty ? nil : text
+        case "cur-base-file":
+            currentInfo?.conflictTheirsPath = text.isEmpty ? nil : text
         case "schedule":
             currentInfo?.schedule = value.nilIfEmpty
         case "depth":
@@ -541,6 +550,13 @@ private final class InfoXMLDelegate: NSObject, XMLParserDelegate {
                     commit = nil
                 }
 
+                let conflictFiles: SVNTextConflictFiles?
+                if let base = pending.conflictBasePath, let mine = pending.conflictMinePath,
+                   let theirs = pending.conflictTheirsPath {
+                    conflictFiles = SVNTextConflictFiles(basePath: base, minePath: mine, theirsPath: theirs)
+                } else {
+                    conflictFiles = nil
+                }
                 infos.append(SVNInfo(
                     path: pending.path,
                     kind: pending.kind,
@@ -551,7 +567,8 @@ private final class InfoXMLDelegate: NSObject, XMLParserDelegate {
                     workingCopyRootURL: pending.workingCopyRootURL,
                     schedule: pending.schedule,
                     depth: pending.depth,
-                    lastCommit: commit
+                    lastCommit: commit,
+                    textConflictFiles: conflictFiles
                 ))
             }
             currentInfo = nil

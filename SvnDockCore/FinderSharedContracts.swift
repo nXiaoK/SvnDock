@@ -318,6 +318,22 @@ public actor FinderSharedStore {
         }
     }
 
+    /// Hold registration ownership across a final filesystem write. The
+    /// operation must not recursively call shared-store methods that take this
+    /// same lock. Working-copy leases are acquired before this registry fence.
+    public func withRegisteredWorkingCopy<Value: Sendable>(
+        id: UUID, root: URL, operation: @Sendable () async throws -> Value
+    ) async throws -> Value {
+        try ensureBaseDirectory()
+        return try await withBadgeSnapshotLock {
+            let path = root.standardizedFileURL.path
+            guard try loadRegisteredRootsUnlocked().roots.contains(where: { $0.enabled && $0.id == id && $0.path == path }) else {
+                throw FinderSharedStoreError.badgeRootNotRegistered(path)
+            }
+            return try await operation()
+        }
+    }
+
     public func loadRegisteredRoots() throws -> RegisteredRootsDocument {
         try loadRegisteredRootsUnlocked()
     }
@@ -901,7 +917,7 @@ public actor FinderSharedStore {
         }
     }
 
-    private func withBadgeSnapshotLock<Result>(_ operation: () throws -> Result) async throws -> Result {
+    private func withBadgeSnapshotLock<Result>(_ operation: () async throws -> Result) async throws -> Result {
         let descriptor = open(
             badgeSnapshotLockURL.path,
             O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW,
@@ -931,7 +947,7 @@ public actor FinderSharedStore {
         }
         defer { _ = svnDockFlock(descriptor, LOCK_UN) }
         try Task.checkCancellation()
-        return try operation()
+        return try await operation()
     }
 
     private static func path(_ candidate: String, isInside root: String) -> Bool {

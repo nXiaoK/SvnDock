@@ -3,6 +3,14 @@ import XCTest
 @testable import SvnDockCore
 
 final class ProcessRunnerTests: XCTestCase {
+    func testExternalToolCanUseOnlyExplicitEnvironment() async throws {
+        let result = try await ProcessRunner().run(ProcessInvocation(
+            executableURL: URL(fileURLWithPath: "/usr/bin/env"), arguments: [],
+            environment: ["SVNDOCK_TOOL_FIXTURE": "minimal"], inheritsEnvironment: false))
+        XCTAssertTrue(result.succeeded)
+        XCTAssertEqual(result.standardOutputString, "SVNDOCK_TOOL_FIXTURE=minimal\n")
+    }
+
     func testArgumentsPreserveOriginalUnicodeBytes() async throws {
         let text = "caf\u{e9} \u{d55c}\u{ae00} \u{30ac}"
         let result = try await ProcessRunner().run(ProcessInvocation(
