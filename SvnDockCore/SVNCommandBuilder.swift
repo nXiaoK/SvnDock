@@ -82,7 +82,7 @@ public struct SVNCommandBuilder: Sendable {
     /// files. An empty message is allowed only for inspecting an unfinished draft.
     public func makeCommitPreview(paths: [String], message: String, in workingCopy: WorkingCopy) throws -> ProcessInvocation {
         try makeInvocation(for: .commit(paths: paths, message: message, keepLocks: false, depth: .empty),
-                           in: workingCopy, allowEmptyCommitMessage: true)
+                           in: workingCopy, allowEmptyCommitMessage: true, outputRetention: .standardError)
     }
 
     private func makeInvocation(
