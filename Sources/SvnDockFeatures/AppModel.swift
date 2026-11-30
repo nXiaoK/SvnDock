@@ -20,6 +20,7 @@ public final class AppModel {
     private let store: WorkingCopyStateStore
     private let slots = RefreshSlots()
     private let makeReader: (RegisteredWorkingCopy, ClassificationCache?) -> any CopyReader
+    private let localCommitAuthor: String?
     private let orderTask = LatestTask()
     private let preferencesTask = LatestTask()
     private let columnWidthsTask = LatestTask()
@@ -27,12 +28,12 @@ public final class AppModel {
 
     public static func standard() -> AppModel { AppModel(paths: .standard()) }
 
-    public convenience init(paths: AppPaths, svnConfigDirectory: URL? = nil) {
+    public convenience init(paths: AppPaths, svnConfigDirectory: URL? = nil, localCommitAuthor: String? = nil) {
         let subsystem = Bundle.main.bundleIdentifier ?? "com.svndock.app.preview"
         let log = ActivityInvocationLog(sink: DefaultSvnLog(directory: paths.logs, subsystem: subsystem))
         let config = svnConfigDirectory ?? paths.state.appendingPathComponent("svn-config", isDirectory: true)
         let directory = config.deletingLastPathComponent()
-        self.init(paths: paths, log: log, session: SvnSession {
+        self.init(paths: paths, log: log, localCommitAuthor: localCommitAuthor, session: SvnSession {
             if svnConfigDirectory == nil {
                 try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true,
                                                         attributes: [.posixPermissions: 0o700])
@@ -42,22 +43,24 @@ public final class AppModel {
     }
 
     convenience init(paths: AppPaths, client: SvnClient) {
-        self.init(paths: paths, log: ActivityInvocationLog(), session: SvnSession { client })
+        self.init(paths: paths, log: ActivityInvocationLog(), localCommitAuthor: nil, session: SvnSession { client })
     }
 
-    private convenience init(paths: AppPaths, log: ActivityInvocationLog, session: SvnSession) {
-        self.init(paths: paths, log: log) { registration, cache in
+    private convenience init(paths: AppPaths, log: ActivityInvocationLog, localCommitAuthor: String?, session: SvnSession) {
+        self.init(paths: paths, log: log, localCommitAuthor: localCommitAuthor) { registration, cache in
             EngineReader(root: URL(fileURLWithPath: registration.path, isDirectory: true), id: registration.id,
-                         session: session, cache: cache)
+                         session: session, cache: cache,
+                         journalDirectory: paths.state.appendingPathComponent("eol-journal", isDirectory: true))
         }
     }
 
-    init(paths: AppPaths, log: ActivityInvocationLog = ActivityInvocationLog(),
+    init(paths: AppPaths, log: ActivityInvocationLog = ActivityInvocationLog(), localCommitAuthor: String? = nil,
          makeReader: @escaping (RegisteredWorkingCopy, ClassificationCache?)
          -> any CopyReader) {
         registry = WorkingCopyRegistry(location: .init(paths: paths))
         store = WorkingCopyStateStore(paths: paths)
         activity = ActivityCenter(store: store, log: log)
+        self.localCommitAuthor = localCommitAuthor
         self.makeReader = makeReader
     }
 
@@ -75,7 +78,8 @@ public final class AppModel {
             workingCopies = restored.map { copy in
                 let reader = makeReader(copy.registration, copy.state.snapshot?.classification.cache)
                 return WorkingCopyModel(restored: copy, reader: reader, store: store, slots: slots,
-                                        activity: activity.scope(copyID: copy.registration.id, name: copy.registration.name))
+                                        activity: activity.scope(copyID: copy.registration.id, name: copy.registration.name),
+                                        localCommitAuthor: localCommitAuthor)
             }
             selectedID = workingCopies.first?.id
             selected?.setSelected(true, comparisonOptions: comparisonOptions)

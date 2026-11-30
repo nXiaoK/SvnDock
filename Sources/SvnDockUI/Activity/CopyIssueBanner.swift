@@ -34,9 +34,10 @@ struct CopyIssueBanner: View {
     private func banner(_ issue: CopyIssue) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: DesignMetrics.small) {
-                Banner(.error, IssueCopy.message(issue), actionTitle: issue.recovery.map(IssueCopy.recovery),
+                Banner(.error, IssueCopy.message(issue), compactMessage: IssueCopy.compactMessage(issue),
+                       actionTitle: issue.recovery.map(IssueCopy.recovery),
                        action: { copy.retry(issue, receivePatch: WorkspaceCopy.copyToPasteboard) },
-                       actionEnabled: issue.recovery == .retry, tintsBackground: false)
+                       actionEnabled: copy.canRecover(issue), tintsBackground: false)
                 Button(details.contains(issue.id) ? "收起" : "详情") { toggle(issue.id) }
                     .buttonStyle(.link).fixedSize()
                 Button { copy.dismissIssue(issue) } label: { DesignIcon("xmark", label: "关闭问题") }
@@ -71,6 +72,10 @@ struct CopyIssueBanner: View {
 }
 
 enum IssueCopy {
+    static func compactMessage(_ issue: CopyIssue) -> String? {
+        issue.reason == .outOfDate ? "仓库中有更新版本" : nil
+    }
+
     static func message(_ issue: CopyIssue) -> String {
         switch issue.reason {
         case .outOfDate: "这些文件在仓库里有更新的版本"
@@ -86,6 +91,7 @@ enum IssueCopy {
         case .workingCopyUnavailable: "工作副本目录不可用"
         case .fileUnavailable: "无法读取所选文件"
         case .changedOnDisk: "文件或工作副本已在磁盘上更改"
+        case .lineEndingRecovery: "原文件的换行符未能恢复，已保留备份"
         case .executableMissing: "未找到 SVN，需要 1.10 或更高版本"
         case .unsupportedVersion:
             issue.detail.isEmpty ? "需要 SVN 1.10 或更高版本" : "需要 SVN 1.10 或更高版本（检测到 \(issue.detail)）"

@@ -98,7 +98,7 @@ struct MainWindow: View {
             Button { changes?.requestCommitFocus() } label: {
                 Label(WorkspaceCopy.commit, systemImage: "arrow.up").labelStyle(.titleAndIcon)
             }
-                .disabled(changes == nil)
+                .disabled(changes?.acceptsDraftEdits != true)
                 .help(WorkspaceCopy.commit)
         }
         ToolbarItemGroup(placement: .primaryAction) {
@@ -179,13 +179,17 @@ private struct WorkspaceDetail: View {
     var body: some View {
         if let copy = model.selected {
             if copy.mode == .changes {
-                switch copy.changes.selection.count {
-                case 0:
-                    OverviewPane(copy: copy, activity: model.activity)
-                case 1:
-                    ComparePane(copy: copy, app: model).id(copy.id)
-                default:
-                    MultiSelectionPane(count: copy.changes.selection.count, summary: copy.changes.selectionSummary)
+                if let summary = copy.shownCommitSummary {
+                    CommitResultPane(copy: copy, summary: summary)
+                } else {
+                    switch copy.changes.selection.count {
+                    case 0:
+                        OverviewPane(copy: copy, activity: model.activity)
+                    case 1:
+                        ComparePane(copy: copy, app: model).id(copy.id)
+                    default:
+                        MultiSelectionPane(count: copy.changes.selection.count, summary: copy.changes.selectionSummary)
+                    }
                 }
             } else {
                 EmptyState("选择修订以查看详情", symbol: "clock")

@@ -68,10 +68,12 @@ struct WorkspaceCommands: Commands {
                 .disabled(search == nil)
             Button(WorkspaceCopy.activity) { model.activity.setPanelPresented(!model.activity.isPanelPresented) }
             Divider()
-            disabled(WorkspaceCopy.commit, key: .return)
+            Button(WorkspaceCopy.commit) { model.selected?.commit() }
+                .keyboardShortcut(.return)
+                .disabled(changes == nil || model.selected?.canCommit != true)
             Button("聚焦提交说明") { changes?.requestCommitFocus() }
                 .keyboardShortcut(.return, modifiers: [.command, .shift])
-                .disabled(changes == nil)
+                .disabled(changes?.acceptsDraftEdits != true)
             Button("勾选或取消勾选所选") { toggleSelection?() }
                 .keyboardShortcut(.space, modifiers: [])
                 .disabled(toggleSelection == nil)

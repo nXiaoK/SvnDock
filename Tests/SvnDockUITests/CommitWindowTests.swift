@@ -82,8 +82,96 @@ struct CommitWindowTests {
                 changes.rememberComposerEditorHeight(Double(height) + 32)
                 await window.layout()
                 #expect(scroll.frame.height == height + 32)
+                window.window.makeFirstResponder(nil)
+                await window.layoutContent()
             }
         }
+        await app.flushDrafts()
+        #expect(FileManager.default.fileExists(atPath: sandbox.root.path))
+    }
+
+    @Test(arguments: [false, true])
+    func capturesCommitProgressAndSuccess(dark: Bool) async throws {
+        let appearance: WindowSnapshot.Appearance = dark ? .dark : .light
+        let sandbox = try Sandbox()
+        let fixture = try await sandbox.fixture(.eolNoise, small: true)
+        let app = try await appWithFixtures([fixture])
+        let copy = try #require(app.selected)
+        let changes = copy.changes
+        let message = "保留仓库换行符，提交服务校验"
+        changes.setCommitMessage(message)
+        #expect(copy.lineEndingPreview.eligibleCount == 3)
+        #expect(changes.keepsRepositoryLineEndings)
+
+        let gate = try CommitHookGate(fixture, phase: .beforeCommit)
+        let ready = gate.observe()
+        defer { ready.task.cancel() }
+        let window = WindowSnapshot(MainWindow(model: app), appearance: appearance)
+        defer { window.close() }
+        await window.layout()
+        let content = try #require(window.window.contentView)
+        let editor = try #require(content.descendants(of: CommitMessageTextView.self).first)
+        #expect(editor.isEditable)
+        let write = try #require(copy.commit())
+        defer { copy.stopWrite() }
+        _ = try await firstEvent(in: ready.events)
+        while copy.operation?.stage != .awaitingServer {
+            let (updated, announce) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            withObservationTracking { _ = copy.operation } onChange: { announce.yield(true) }
+            _ = try await firstEvent(in: updated)
+        }
+        try await window.save("commit-progress", milestone: "M2")
+        #expect(copy.operation?.processed == 4)
+        #expect(copy.operation?.total == 4)
+        #expect(copy.operation?.canStop == true)
+        #expect(editor.string == message)
+        #expect(!editor.isEditable)
+        let outline = try #require(content.descendants(of: ChangesOutlineTable.self).first)
+        #expect(outline.isEnabled)
+        let boxes = outline.descendants(of: NSButton.self).filter { $0.accessibilityLabel() == "纳入提交" }
+        #expect(!boxes.isEmpty)
+        #expect(boxes.allSatisfy { !$0.isEnabled })
+        #expect(app.activity.running.contains { $0.action == .commit && $0.write?.total == 4 })
+
+        try await gate.allowCommit()
+        await write.value
+        try await window.save("commit-success", milestone: "M2")
+        let summary = try #require(copy.shownCommitSummary)
+        #expect(summary.revision == 2)
+        #expect(summary.count == 4)
+        #expect(CommitResultPane(copy: copy, summary: summary).title == "已提交为 r2")
+        #expect(editor.isEditable)
+        #expect(editor.string.isEmpty)
+        #expect(changes.recentCommitMessages == [message])
+        #expect(copy.counts?.lineEndings == 100)
+        #expect(copy.lineEndingPreview.eligibleCount == 0)
+        await app.flushDrafts()
+        #expect(FileManager.default.fileExists(atPath: sandbox.root.path))
+    }
+
+    @Test(arguments: [false, true])
+    func capturesRecoverableOutOfDateCommit(dark: Bool) async throws {
+        let appearance: WindowSnapshot.Appearance = dark ? .dark : .light
+        let sandbox = try Sandbox()
+        let fixture = try await sandbox.fixture(.incoming)
+        let app = try await appWithFixtures([fixture])
+        let copy = try #require(app.selected)
+        await copy.changes.onlyCommitPaths([ChangePath("docs/page0.md")])?.value
+        copy.changes.didFocusCommitMessage(try #require(copy.changes.commitFocusRequest))
+        copy.changes.setCommitMessage("修改页面标题")
+        await copy.commit()?.value
+        let issue = try #require(copy.issues.first)
+        #expect(issue.reason == .outOfDate)
+        #expect(copy.canRecover(issue))
+        #expect(issue.recovery.map(IssueCopy.recovery) == "更新后重试")
+        #expect(copy.changes.checkedCount == 1)
+        let window = WindowSnapshot(MainWindow(model: app), appearance: appearance)
+        defer { window.close() }
+        try await window.save("commit-out-of-date", milestone: "M2")
+        let editor = try #require(window.window.contentView?.descendants(of: CommitMessageTextView.self).first)
+        #expect(editor.string == "修改页面标题")
+        #expect(editor.isEditable)
+        #expect(copy.lastCommitResult == .notCommitted(verified: false))
         await app.flushDrafts()
         #expect(FileManager.default.fileExists(atPath: sandbox.root.path))
     }

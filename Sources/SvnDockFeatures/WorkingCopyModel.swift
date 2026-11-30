@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import SvnDockShared
+import SvnKit
 
 @MainActor
 @Observable
@@ -22,18 +23,51 @@ public final class WorkingCopyModel: Identifiable {
     public private(set) var incoming: IncomingStatus?
     public private(set) var isCheckingServer = false
     public private(set) var issues: [CopyIssue] = []
+    public var operation: CopyWriteProgress? { write.progress }
+    public var canCommit: Bool {
+        committer != nil && changes.commitBlock == nil && !hasUnconfirmedDraft
+    }
+    public private(set) var lastCommitResult: CommitResult?
+    public private(set) var shownCommitSummary: CommitSummary?
+    public var lineEndingPreview: CommitLineEndingPreview {
+        preview.restricted(to: changes.outline.commitScope.lineEndingCandidates)
+    }
+    public var hasUnconfirmedDraft: Bool {
+        guard let unconfirmed else { return false }
+        return changes.commitMessage == unconfirmed.originalMessage
+            && changes.outline.commitScope.paths == unconfirmed.paths
+    }
 
     private let reader: any IncomingReading
+    private let committer: (any Committing)?
+    private let updater: (any Updating)?
+    private let localCommitAuthor: String?
     private let store: WorkingCopyStateStore
     private let activity: CopyActivity
     private let incomingTask = LatestTask()
     private let saveTask = LatestTask()
     private let draftSaveTask = LatestTask()
+    private let previewTask = LatestTask()
+    private let write = CopyWriteOperation()
     private var persistedDraft: CommitDraft
     private var selected = false
+    private var preview = CommitLineEndingPreview.empty
+    @ObservationIgnored private var previewKey: (date: Date?, paths: Set<ChangePath>)?
+    @ObservationIgnored private var didRecoverJournal = false
+    private var failedCommit: (issue: UUID, intent: CommitIntent)?
+    private var unconfirmed: CommitIntent?
+
+    private struct CommitIntent: Sendable {
+        let request: CommitRequest
+        let paths: Set<ChangePath>
+        let noise: Set<ChangePath>
+        let originalMessage: String
+        let count: Int
+        let base: Int
+    }
 
     init(restored: RestoredCopy, reader: any CopyReader, store: WorkingCopyStateStore, slots: RefreshSlots,
-         activity: CopyActivity) {
+         activity: CopyActivity, localCommitAuthor: String? = nil) {
         id = restored.registration.id
         name = restored.registration.name
         localPath = restored.registration.path
@@ -42,11 +76,20 @@ public final class WorkingCopyModel: Identifiable {
         persistedDraft = restored.state.draft ?? .init()
         changes = ChangesModel(restored: restored, reader: reader, slots: slots, activity: activity)
         self.reader = reader
+        committer = reader as? any Committing
+        updater = reader as? any Updating
+        self.localCommitAuthor = localCommitAuthor
         self.store = store
         self.activity = activity
         changes.onStateChanged = { [weak self] in self?.saveState() }
         changes.onDraftChanged = { [weak self] in self?.saveDraftAfterDebounce() }
-        changes.onRefreshFinished = { [weak self] result in self?.operationFinished(.refresh, result: result) }
+        changes.onCommitScopeChanged = { [weak self] in self?.refreshLineEndingPreview() }
+        changes.onSelectionChanged = { [weak self] in self?.dismissCommitSummary() }
+        changes.canEditDraft = { [weak self] in self?.operation == nil }
+        changes.onRefreshFinished = { [weak self] result in
+            self?.operationFinished(.refresh, result: result)
+            self?.refreshLineEndingPreview()
+        }
         changes.compare.onFinished = { [weak self] action, path, result in
             self?.operationFinished(action, path: path, result: result)
         }
@@ -66,7 +109,16 @@ public final class WorkingCopyModel: Identifiable {
     }
 
     public func refresh() async {
+        if let committer, !didRecoverJournal {
+            didRecoverJournal = true
+            do {
+                for recovery in try await committer.recoverLineEndings() { handleLineEndingRecovery(recovery) }
+            } catch {
+                operationFinished(.commit, result: .failure(error))
+            }
+        }
         await changes.refresh().value
+        await waitForCommitOptions()
         await waitForSavedState()
     }
 
@@ -85,13 +137,67 @@ public final class WorkingCopyModel: Identifiable {
 
     public func dismissIssue(_ issue: CopyIssue) { issues.removeAll { $0.id == issue.id } }
 
+    public func dismissCommitSummary() { shownCommitSummary = nil }
+
+    public func dismissCommitNotice() {
+        if shownCommitSummary == nil { lastCommitResult = nil }
+    }
+
+    public func stopWrite() { write.stop() }
+
+    public func waitForCommitOptions() async { await previewTask.wait() }
+
+    @discardableResult
+    public func commit() -> Task<Void, Never>? {
+        guard canCommit, let committer else { return nil }
+        let scope = changes.outline.commitScope
+        let paths = scope.paths.subtracting(scope.requiredParents)
+        // The engine also validates these targets and adds any required parents in its write lane.
+        guard let targets = try? paths.map({ try RelativePath($0.value) }), !targets.isEmpty else { return nil }
+        let message = changes.commitMessage
+        let author = info?.repositoryURL?.isFileURL == true ? localCommitAuthor : nil
+        let request = CommitRequest(paths: targets, message: message, author: author,
+                                    keepRepositoryLineEndings: changes.keepsRepositoryLineEndings)
+        let noise = changes.commitCandidates?.noise.intersection(paths) ?? []
+        let intent = CommitIntent(request: request, paths: scope.paths, noise: noise, originalMessage: message,
+                                  count: scope.count, base: info?.revision ?? 0)
+        return startWrite(.commit, total: scope.paths.count) { await self.performCommit(intent, committer: committer) }
+    }
+
+    public func canRecover(_ issue: CopyIssue) -> Bool {
+        switch issue.recovery {
+        case .retry where issue.action == .commit:
+            operation == nil && failedCommit?.issue == issue.id
+        case .retry where issue.action == .update:
+            operation == nil && updater != nil
+        case .retry: true
+        case .updateAndRetry: operation == nil && updater != nil && failedCommit?.issue == issue.id
+        default: false
+        }
+    }
+
     @discardableResult
     public func retry(_ issue: CopyIssue, receivePatch: (@MainActor (String) -> Void)? = nil) -> Task<Void, Never>? {
-        guard issue.recovery == .retry, issues.contains(where: { $0.id == issue.id }) else { return nil }
+        guard canRecover(issue), issues.contains(where: { $0.id == issue.id }) else { return nil }
         dismissIssue(issue)
         switch issue.action {
         case .refresh: return changes.refresh()
         case .checkServer: return checkServer()
+        case .commit:
+            guard let failedCommit, let committer else { return nil }
+            let intent = failedCommit.intent
+            if issue.recovery == .updateAndRetry, let updater {
+                return startWrite(.update) {
+                    if await self.updateForRetry(updater), self.canRetry(intent) {
+                        self.write.prepare(.commit, total: intent.paths.count)
+                        await self.performCommit(intent, committer: committer)
+                    }
+                }
+            }
+            return startWrite(.commit, total: intent.paths.count) { await self.performCommit(intent, committer: committer) }
+        case .update:
+            guard let updater else { return nil }
+            return startWrite(.update) { _ = await self.updateForRetry(updater) }
         case .compare, .copyPatch:
             guard let path = issue.path else { return nil }
             setMode(.changes)
@@ -100,6 +206,144 @@ public final class WorkingCopyModel: Identifiable {
             if issue.action == .compare { return changes.compare.retry() }
             if let receivePatch { changes.compare.copyPatch(receivePatch) }
             return nil
+        }
+    }
+
+    @discardableResult
+    public func recheckCommit() -> Task<Void, Never>? {
+        guard let unconfirmed, let committer else { return nil }
+        return startWrite(.commit, total: unconfirmed.paths.count) {
+            await self.confirmCommit(unconfirmed, committer: committer)
+        }
+    }
+
+    private func startWrite(_ action: ActivityAction, total: Int? = nil,
+                            run: @escaping @MainActor () async -> Void) -> Task<Void, Never>? {
+        guard operation == nil else { return nil }
+        previewTask.cancel()
+        previewKey = nil
+        return write.start(action, total: total, run: run, didFinish: { [weak self] in self?.refreshLineEndingPreview() })
+    }
+
+    private func performCommit(_ intent: CommitIntent, committer: any Committing) async {
+        guard let progress = operation else { return }
+        lastCommitResult = nil
+        shownCommitSummary = nil
+        failedCommit = nil
+        await activity.recordWrite(progress, stop: stopWrite) {
+            let outcome = await write.transfer(activity: activity, onLineEndings: handleLineEndingRecovery) { events in
+                await committer.commit(intent.request, events: events)
+            }
+            switch outcome {
+            case .committed(let revision):
+                let summary = await completeCommit(intent, revision: revision, verified: false)
+                return (.succeeded, summary)
+            case .failed(let error):
+                lastCommitResult = .notCommitted(verified: false)
+                if error is CancellationError || (error as? SvnError)?.kind == .cancelled { return (.cancelled, nil) }
+                operationFinished(.commit, result: .failure(error))
+                if let issue = issues.first { failedCommit = (issue.id, intent) }
+                return (.failed, nil)
+            case .uncertain(let error):
+                unconfirmed = intent
+                return await verifyCommit(intent, committer: committer, cancelled: error.kind == .cancelled)
+            }
+        }
+    }
+
+    private func confirmCommit(_ intent: CommitIntent, committer: any Committing) async {
+        write.setStage(.verifyingCommit)
+        guard let progress = operation else { return }
+        await activity.recordWrite(progress, stop: stopWrite) {
+            await verifyCommit(intent, committer: committer, cancelled: false)
+        }
+    }
+
+    private func verifyCommit(_ intent: CommitIntent, committer: any Committing, cancelled: Bool)
+        async -> (ActivityResult, CommitSummary?) {
+        write.setStage(.verifyingCommit, activity: activity)
+        switch await committer.verify(intent.request, since: intent.base) {
+        case .committed(let revision):
+            return (.succeeded, await completeCommit(intent, revision: revision, verified: true))
+        case .notCommitted:
+            unconfirmed = nil
+            lastCommitResult = .notCommitted(verified: true)
+            return (cancelled ? .cancelled : .failed, nil)
+        case .unknown:
+            lastCommitResult = .uncertain
+            return (.failed, nil)
+        }
+    }
+
+    private func completeCommit(_ intent: CommitIntent, revision: Int, verified: Bool) async -> CommitSummary {
+        if unconfirmed?.request.id == intent.request.id { unconfirmed = nil }
+        let summary = CommitSummary(revision: revision, count: intent.count, verified: verified)
+        operationFinished(.commit, result: .success(()))
+        changes.recordSuccessfulCommit(intent.request.message, submittedFrom: intent.originalMessage)
+        write.setStage(.refreshingAfterWrite, activity: activity)
+        await changes.refresh().value
+        await flushDraft()
+        lastCommitResult = .committed(summary)
+        shownCommitSummary = summary
+        return summary
+    }
+
+    private func updateForRetry(_ updater: any Updating) async -> Bool {
+        guard let progress = operation else { return false }
+        var updated = false
+        await activity.recordWrite(progress, stop: stopWrite) {
+            let result: Result<UpdateResult, any Error> = await write.transfer(activity: activity) { events in
+                do { return .success(try await updater.update(to: nil, events: events)) }
+                catch { return .failure(error) }
+            }
+            operationFinished(.update, result: result.map { _ in () })
+            if case .success = result {
+                updated = operation?.stage != .stopping
+                return (.succeeded, nil)
+            }
+            if case .failure(let error) = result, (error as? SvnError)?.kind == .cancelled {
+                return (.cancelled, nil)
+            }
+            return (.failed, nil)
+        }
+        write.setStage(.refreshingAfterWrite)
+        await changes.refresh().value
+        return updated && changes.phase == .idle
+    }
+
+    private func canRetry(_ intent: CommitIntent) -> Bool {
+        guard let candidates = changes.commitCandidates else { return false }
+        let conflicts = candidates.conflicts.intersection(intent.paths)
+        let ready = intent.paths.subtracting(intent.noise).isSubset(of: candidates.actual)
+            && intent.noise.isSubset(of: candidates.noise.union(candidates.actual))
+        guard conflicts.isEmpty, ready else {
+            let reason: CopyIssue.Reason = conflicts.isEmpty ? .changedOnDisk : .conflicted(max(conflicts.count, counts?.conflicts ?? 0))
+            issues.insert(CopyIssue(action: .commit, reason: reason), at: 0)
+            return false
+        }
+        return true
+    }
+
+    private func handleLineEndingRecovery(_ recovery: LineEndingRecovery) {
+        guard recovery.outcome == .backupRetained || recovery.outcome == .deferred else { return }
+        issues.insert(CopyIssue(recovery: recovery), at: 0)
+    }
+
+    private func refreshLineEndingPreview() {
+        guard operation == nil, let committer else { return }
+        let paths = changes.outline.commitScope.lineEndingCandidates
+        let date = changes.lastRefreshed
+        if let previewKey, previewKey.date == date, previewKey.paths == paths { return }
+        previewKey = (date, paths)
+        if paths.isEmpty {
+            previewTask.cancel()
+            preview = .empty
+            return
+        }
+        previewTask.start { [weak self] in
+            let result = try? await committer.previewLineEndings(paths)
+            guard !Task.isCancelled else { return }
+            self?.preview = result ?? .empty
         }
     }
 
@@ -147,8 +391,8 @@ public final class WorkingCopyModel: Identifiable {
     private func operationFinished(_ action: ActivityAction, path: ChangePath? = nil, result: Result<Void, any Error>) {
         switch result {
         case .success:
-            if issues.contains(where: { $0.action == action && $0.path == path }) {
-                issues.removeAll { $0.action == action && $0.path == path }
+            if issues.contains(where: { $0.action == action && $0.path == path && $0.reason != .lineEndingRecovery }) {
+                issues.removeAll { $0.action == action && $0.path == path && $0.reason != .lineEndingRecovery }
             }
         case .failure(let error):
             guard let issue = CopyIssue(error: error, action: action, path: path,

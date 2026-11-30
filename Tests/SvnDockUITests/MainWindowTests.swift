@@ -255,7 +255,7 @@ func appWithFixtures(_ fixtures: [Fixture], start: Bool = true) async throws -> 
     try await registry.save(fixtures.enumerated().map { index, fixture in
         .init(id: UUID(), path: fixture.workingCopy.path, name: fixture.root.lastPathComponent, order: index)
     })
-    let app = AppModel(paths: sandbox.paths, svnConfigDirectory: sandbox.configDirectory)
+    let app = AppModel(paths: sandbox.paths, svnConfigDirectory: sandbox.configDirectory, localCommitAuthor: "fixture")
     if start { await app.start() }
     return app
 }

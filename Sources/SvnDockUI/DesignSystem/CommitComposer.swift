@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import SvnDockFeatures
 
 struct CommitComposer: View {
     @Binding var message: String
@@ -7,6 +8,11 @@ struct CommitComposer: View {
     var disabledReason: String?
     var recentMessages: [String] = []
     var requiredParentCount = 0
+    var lineEndingPreview: CommitLineEndingPreview?
+    var keepLineEndings = Binding.constant(true)
+    var isEditable = true
+    var progress: CopyWriteProgress?
+    var stop: (() -> Void)?
     var editorHeight = DesignMetrics.messageHeight
     var resize: ((CGFloat) -> Void)?
     var focusRequest: UUID?
@@ -26,7 +32,12 @@ struct CommitComposer: View {
                         .font(DesignType.secondary)
                         .foregroundStyle(.secondary)
                 }
-                controls
+                lineEndings
+                if let progress, let stop {
+                    transfer(progress, stop: stop)
+                } else {
+                    controls
+                }
             }
             .padding(.horizontal, DesignMetrics.normal)
             .padding(.top, resize == nil ? DesignMetrics.normal : 0)
@@ -40,7 +51,8 @@ struct CommitComposer: View {
 
     private var editor: some View {
         ZStack(alignment: .topLeading) {
-            CommitMessageEditor(message: $message, focused: $editorFocused, focusRequest: focusRequest, didFocus: didFocus)
+            CommitMessageEditor(message: $message, focused: $editorFocused, editable: isEditable,
+                                focusRequest: focusRequest, didFocus: didFocus)
             if message.isEmpty {
                 Text("提交说明")
                     .foregroundStyle(.tertiary)
@@ -57,6 +69,47 @@ struct CommitComposer: View {
                 .strokeBorder(editorFocused ? Color.accentColor : DesignColor.separator)
                 .allowsHitTesting(false)
         }
+    }
+
+    @ViewBuilder
+    private var lineEndings: some View {
+        if let lineEndingPreview {
+            if lineEndingPreview.eligibleCount > 0 {
+                Toggle("保持仓库换行符（\(DesignFormat.count(lineEndingPreview.eligibleCount)) 个文件）",
+                       isOn: keepLineEndings)
+                    .toggleStyle(.checkbox)
+                    .font(DesignType.secondary)
+                    .disabled(!isEditable)
+                    .accessibilityIdentifier("preserve-line-endings")
+            }
+            if lineEndingPreview.skippedCount > 0 {
+                Text("另有 \(DesignFormat.count(lineEndingPreview.skippedCount)) 个文件的换行符由 SVN 处理")
+                    .font(DesignType.secondary)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func transfer(_ progress: CopyWriteProgress, stop: @escaping () -> Void) -> some View {
+        HStack(spacing: DesignMetrics.small) {
+            OperationSpinner(running: true)
+                .frame(width: DesignMetrics.pillHeight, height: DesignMetrics.pillHeight)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: DesignMetrics.groupSpacing) {
+                Text(ActivityCopy.stage(progress.stage)).font(DesignType.secondaryHeading)
+                if let path = progress.path {
+                    Text(path).font(DesignType.secondary).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.middle).help(path)
+                }
+            }
+            Spacer(minLength: 0)
+            Text(ActivityCopy.count(progress)).font(DesignType.secondary.monospacedDigit())
+                .foregroundStyle(.secondary).fixedSize()
+            Button("停止", action: stop)
+                .controlSize(.small)
+                .disabled(!progress.canStop)
+        }
+        .accessibilityIdentifier("commit-progress")
     }
 
     private func grabber(_ resize: @escaping (CGFloat) -> Void) -> some View {
@@ -110,7 +163,7 @@ struct CommitComposer: View {
         }
         .controlSize(.small)
         .fixedSize()
-        .disabled(recentMessages.isEmpty)
+        .disabled(!isEditable || recentMessages.isEmpty)
     }
 
     private var checked: some View {
@@ -130,6 +183,7 @@ struct CommitComposer: View {
             }
         }
         .buttonStyle(.borderedProminent)
+        .tint(.accentColor)
         .fixedSize()
         .disabled(disabledReason != nil)
         .accessibilityLabel(title)
@@ -144,6 +198,7 @@ struct CommitComposer: View {
 private struct CommitMessageEditor: NSViewRepresentable {
     @Binding var message: String
     @Binding var focused: Bool
+    let editable: Bool
     let focusRequest: UUID?
     let didFocus: ((UUID) -> Void)?
 
@@ -192,6 +247,7 @@ private struct CommitMessageEditor: NSViewRepresentable {
         let coordinator = context.coordinator
         coordinator.editor = self
         view.onFocus = { [weak coordinator] focused in coordinator?.editor.focused = focused }
+        view.isEditable = editable
         if view.string != message { view.string = message }
         if let focusRequest, focusRequest != coordinator.lastRequest {
             coordinator.lastRequest = focusRequest

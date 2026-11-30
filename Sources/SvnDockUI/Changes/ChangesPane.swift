@@ -10,21 +10,34 @@ struct ChangesPane: View {
         VStack(spacing: 0) {
             PaneHeader(WorkspaceCopy.changes, subtitle: summary) { options }
             CopyIssueBanner(copy: copy)
+            CommitNotice(copy: copy)
             if model.outline.roots.isEmpty {
                 empty
             } else {
                 ChangesOutline(model: model, projection: model.outline, phase: model.phase,
                                selection: model.selection, expansion: model.expansion,
                                sectionReveal: model.pendingSectionReveal, workingCopyURL: copy.localURL,
+                               checksEnabled: model.acceptsDraftEdits,
                                onFocusChanged: onOutlineFocus)
             }
             CommitComposer(message: Binding(get: { model.commitMessage }, set: model.setCommitMessage),
-                           checkedCount: model.checkedCount, disabledReason: model.commitBlock?.title,
+                           checkedCount: model.checkedCount, disabledReason: commitDisabledReason,
                            recentMessages: model.recentCommitMessages, requiredParentCount: model.requiredParentCount,
+                           lineEndingPreview: copy.lineEndingPreview,
+                           keepLineEndings: Binding(get: { model.keepsRepositoryLineEndings },
+                                                    set: model.setKeepsRepositoryLineEndings),
+                           isEditable: model.acceptsDraftEdits,
+                           progress: copy.operation?.action == .commit ? copy.operation : nil, stop: copy.stopWrite,
                            editorHeight: model.composerEditorHeight ?? DesignMetrics.messageHeight,
                            resize: { model.rememberComposerEditorHeight(Double($0)) }, focusRequest: model.commitFocusRequest,
-                           didFocus: model.didFocusCommitMessage, commit: {})
+                           didFocus: model.didFocusCommitMessage, commit: { copy.commit() })
         }
+    }
+
+    private var commitDisabledReason: String? {
+        if let block = model.commitBlock { return block.title }
+        if copy.hasUnconfirmedDraft { return "请先核对上次提交" }
+        return copy.canCommit ? nil : "暂时无法提交"
     }
 
     private var summary: String? {
@@ -79,6 +92,7 @@ private extension CommitBlock {
         case .nothingChecked: "没有勾选任何文件"
         case .missingMessage: "请填写提交说明"
         case .operationRunning: "正在执行其它操作"
+        case .scopeUpdating: "正在更新勾选范围"
         }
     }
 }

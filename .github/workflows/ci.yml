@@ -41,7 +41,7 @@ jobs:
 
       - name: Run tests
         id: tests
-        run: Scripts/test.sh -c release --skip 'fullFixtureMeetsBudgetAndInvalidatesOnlyTheEditedFile|fullFixturePreservesChangesAndMeetsRefreshBudget|sidebarWithFixtureCounts|CompareWindowTests'
+        run: Scripts/test.sh -c release --skip 'fullFixtureMeetsBudgetAndInvalidatesOnlyTheEditedFile|fullFixturePreservesChangesAndMeetsRefreshBudget|sidebarWithFixtureCounts|CompareWindowTests|CommitWindowTests'
 
       - name: Measure classification without other fixture workloads
         run: Scripts/test.sh -c release --skip-build --filter fullFixtureMeetsBudgetAndInvalidatesOnlyTheEditedFile
@@ -89,6 +89,15 @@ jobs:
       - name: Verify comparison snapshots and long-document scrolling
         if: ${{ !cancelled() && steps.tests.outcome == 'success' }}
         run: Scripts/test.sh -c release --skip-build --filter 'comparisonSnapshotsUseFixtureContent|scrollsAFullTenThousandLineDocumentDrawingOnlyVisibleRows'
+
+      - name: Verify commit snapshots in fresh window test processes
+        shell: bash
+        run: |
+          for test in composerSnapshotsAndNativeCommitRangeControls capturesCommitProgressAndSuccess capturesRecoverableOutOfDateCommit; do
+            output="$RUNNER_TEMP/svndock-$test.txt"
+            Scripts/test.sh -c release --skip-build --filter "$test" | tee "$output"
+            grep -F "Test $test" "$output" | grep -F 'with 2 test cases passed'
+          done
 
       - name: Build the ad-hoc application
         id: application

@@ -90,11 +90,16 @@ struct ActivityPanel: View {
             ProgressView().controlSize(.small).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: DesignMetrics.groupSpacing) {
                 Text(ActivityCopy.title(activity.action)).font(DesignType.paneTitle)
-                Text(ActivityCopy.context(activity.copyName, detail: activity.detail) + " · " + ActivityCopy.stage(activity.stage))
+                Text(ActivityCopy.context(activity.copyName, detail: activity.write?.path ?? activity.detail) + " · "
+                     + ActivityCopy.stage(activity.stage))
                     .font(DesignType.secondary).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
+            if let write = activity.write {
+                Text(ActivityCopy.count(write)).font(DesignType.secondary.monospacedDigit()).foregroundStyle(.secondary)
+            }
             Button("停止") { center.stop(activity.id) }.controlSize(.small)
+                .disabled(activity.write?.canStop == false)
         }
     }
 
@@ -138,7 +143,7 @@ struct ActivityRecordLabel: View {
         HStack(spacing: DesignMetrics.small) {
             Image(systemName: ActivityCopy.icon(record.result)).foregroundStyle(.secondary).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: DesignMetrics.groupSpacing) {
-                Text(ActivityCopy.title(record.action)).font(DesignType.rowTitle)
+                Text(ActivityCopy.label(record)).font(DesignType.rowTitle)
                 if includeCopy || record.detail != nil {
                     Text(ActivityCopy.context(includeCopy ? record.copyName : nil, detail: record.detail))
                         .font(DesignType.secondary).foregroundStyle(.secondary).lineLimit(1)
@@ -161,6 +166,8 @@ enum ActivityCopy {
         case .checkServer: WorkspaceCopy.checkServer
         case .compare: "读取比较"
         case .copyPatch: "复制补丁"
+        case .commit: WorkspaceCopy.commit
+        case .update: WorkspaceCopy.update
         }
     }
 
@@ -172,7 +179,28 @@ enum ActivityCopy {
         case .readingFile: "读取文件内容"
         case .comparing: "计算差异"
         case .readingPatch: "读取补丁"
+        case .preparingCommit: "准备提交"
+        case .preparingUpdate: "准备更新"
+        case .sendingFiles: "正在发送文件"
+        case .updatingFiles: "正在更新文件"
+        case .transferring: "正在传输数据"
+        case .awaitingServer: "等待服务器"
+        case .stopping: "正在停止"
+        case .verifyingCommit: "正在核对提交结果"
+        case .refreshingAfterWrite: "正在刷新变更"
         }
+    }
+
+    static func label(_ record: ActivityRecord) -> String {
+        guard let commit = record.commit else { return title(record.action) }
+        let revision = DesignFormat.revision(commit.revision)
+        return commit.verified ? "已确认提交为 \(revision)" : "提交 \(revision)"
+    }
+
+    static func count(_ write: CopyWriteProgress) -> String {
+        let processed = DesignFormat.count(write.processed)
+        if let total = write.total { return "\(processed) / \(DesignFormat.count(total))" }
+        return "\(processed) 个文件"
     }
 
     static func result(_ value: ActivityResult) -> String {
@@ -210,7 +238,7 @@ enum ActivityCopy {
     }
 
     static func details(_ record: ActivityRecord) -> String {
-        let heading = [title(record.action), context(record.copyName, detail: record.detail), result(record.result),
+        let heading = [label(record), context(record.copyName, detail: record.detail), result(record.result),
                        duration(record.duration)].joined(separator: " · ")
         let commands = record.commands.map { item in
             [command(item), item.outputTail].filter { !$0.isEmpty }.joined(separator: "\n")

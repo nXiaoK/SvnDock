@@ -5,15 +5,24 @@ struct CommitDraft: Codable, Equatable, Sendable {
     var excluded: Set<ChangePath> = []
     var includedNoise: Set<ChangePath> = []
     var recentMessages: [String] = []
+    var keepRepositoryLineEndings: Bool?
+
+    mutating func recordSuccess(_ message: String, submittedFrom original: String) {
+        if self.message == original { self.message = "" }
+        recentMessages.removeAll { $0 == message }
+        recentMessages.insert(message, at: 0)
+        if recentMessages.count > 20 { recentMessages.removeLast(recentMessages.count - 20) }
+    }
 }
 
 public enum CommitBlock: Equatable, Sendable {
-    case nothingChecked, missingMessage, operationRunning
+    case nothingChecked, missingMessage, operationRunning, scopeUpdating
 }
 
 struct CommitScope: Equatable, Sendable {
     var paths: Set<ChangePath> = []
     var requiredParents: Set<ChangePath> = []
+    var lineEndingCandidates: Set<ChangePath> = []
     var count: Int { paths.count - requiredParents.count }
 }
 
@@ -23,11 +32,13 @@ struct CommitCandidates: Sendable {
     let conflicts: Set<ChangePath>
     private let addedDirectories: Set<ChangePath>
     private let additions: Set<ChangePath>
+    private let modifiedFiles: Set<ChangePath>
 
     init(_ sections: [ChangeSection]) {
         let rows = sections.first { $0.kind == .changes }?.rows ?? []
         let added = rows.filter { $0.status == .added }
         actual = Set(rows.map(\.path))
+        modifiedFiles = Set(rows.lazy.filter { $0.status == .modified && !$0.isDirectory }.map(\.path))
         noise = Set(sections.first { $0.kind == .lineEndings }?.rows.map(\.path) ?? [])
         conflicts = Set(sections.first { $0.kind == .conflicts }?.rows.map(\.path) ?? [])
         addedDirectories = Set(added.filter(\.isDirectory).map(\.path))
@@ -45,7 +56,7 @@ struct CommitCandidates: Sendable {
             }
         }
         paths.formUnion(required)
-        return CommitScope(paths: paths, requiredParents: required)
+        return CommitScope(paths: paths, requiredParents: required, lineEndingCandidates: modifiedFiles.intersection(paths))
     }
 
     func prune(_ draft: inout CommitDraft) {

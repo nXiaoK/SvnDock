@@ -6,6 +6,18 @@ import TestSupport
 
 @MainActor
 struct CommitDraftTests {
+    @Test func recentMessagesKeepTwentyUniqueEntriesInUseOrder() {
+        var draft = CommitDraft()
+        for number in 0..<21 { draft.recordSuccess("Message \(number)", submittedFrom: "") }
+        draft.message = "new unsent draft"
+        draft.recordSuccess("Message 2", submittedFrom: "previously submitted draft")
+        #expect(draft.message == "new unsent draft")
+        #expect(draft.recentMessages.count == 20)
+        #expect(draft.recentMessages.first == "Message 2")
+        #expect(draft.recentMessages.last == "Message 1")
+        #expect(!draft.recentMessages.contains("Message 0"))
+    }
+
     @Test func keepsExclusionsAndDraftAcrossRefreshAndRestartAndPrunesCleanPaths() async throws {
         let sandbox = try Sandbox()
         let fixture = try await sandbox.fixture(.eolNoise, small: true)

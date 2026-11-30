@@ -5,7 +5,7 @@ public struct CopyIssue: Identifiable, Sendable {
     public enum Reason: Sendable, Equatable {
         case outOfDate, conflicted(Int), authentication, forbidden, untrustedCertificate, network, timeout
         case workingCopyLocked, hookRejected, lockedByOther, workingCopyUnavailable, fileUnavailable
-        case changedOnDisk, executableMissing, unsupportedVersion, workingCopyFormat, other
+        case changedOnDisk, lineEndingRecovery, executableMissing, unsupportedVersion, workingCopyFormat, other
     }
 
     public enum Recovery: Sendable, Equatable {
@@ -28,6 +28,7 @@ public struct CopyIssue: Identifiable, Sendable {
         case .forbidden: .switchAccount
         case .untrustedCertificate: .certificateHelp
         case .network, .timeout, .workingCopyUnavailable, .fileUnavailable, .changedOnDisk: .retry
+        case .lineEndingRecovery: nil
         case .workingCopyLocked: .cleanupAndRetry
         case .hookRejected: .editAndRetry
         case .lockedByOther: nil
@@ -35,6 +36,18 @@ public struct CopyIssue: Identifiable, Sendable {
         case .workingCopyFormat: .upgradeWorkingCopy
         case .other: .copyDetails
         }
+    }
+
+    init(recovery: LineEndingRecovery) {
+        self.init(action: .commit, reason: .lineEndingRecovery, path: ChangePath(recovery.path.value), detail: recovery.backup?.path ?? "")
+    }
+
+    init(action: ActivityAction, reason: Reason, path: ChangePath? = nil, detail: String = "") {
+        self.action = action
+        self.reason = reason
+        self.path = path
+        self.detail = detail
+        codes = []
     }
 
     init?(error: any Error, action: ActivityAction, path: ChangePath? = nil, conflictCount: Int = 0) {

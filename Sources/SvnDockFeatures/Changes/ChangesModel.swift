@@ -19,10 +19,14 @@ public final class ChangesModel {
     public var showIgnored: Bool { options.showIgnored }
     public var commitMessage: String { draft.message }
     public var recentCommitMessages: [String] { draft.recentMessages }
+    public var keepsRepositoryLineEndings: Bool { draft.keepRepositoryLineEndings ?? true }
+    public var acceptsDraftEdits: Bool { canEditDraft?() ?? true }
     public var checkedCount: Int { outline.commitScope.count }
     public var requiredParentCount: Int { outline.commitScope.requiredParents.count }
     public var composerEditorHeight: Double? { options.composerEditorHeight }
     public var commitBlock: CommitBlock? {
+        if !acceptsDraftEdits { return .operationRunning }
+        if isProjectingCommitScope { return .scopeUpdating }
         if checkedCount == 0 { return .nothingChecked }
         if draft.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .missingMessage }
         return nil
@@ -46,6 +50,9 @@ public final class ChangesModel {
 
     @ObservationIgnored var onStateChanged: (() -> Void)?
     @ObservationIgnored var onDraftChanged: (() -> Void)?
+    @ObservationIgnored var onCommitScopeChanged: (() -> Void)?
+    @ObservationIgnored var onSelectionChanged: (() -> Void)?
+    @ObservationIgnored var canEditDraft: (() -> Bool)?
     @ObservationIgnored var onRefreshFinished: ((Result<Void, any Error>) -> Void)?
     @ObservationIgnored private(set) var cached: ClassifiedScan?
     @ObservationIgnored private var savedAnchor: ChangeScrollAnchor?
@@ -53,6 +60,7 @@ public final class ChangesModel {
     @ObservationIgnored private var revealedSectionID: UUID?
     private var options: ChangesOptions
     private(set) var draft: CommitDraft
+    private var isProjectingCommitScope = false
     private var filteredExpansion: [ChangeNodeID: Bool] = [:]
     private var appliedFilter: String
     private var sectionReveal: ChangeSectionReveal?
@@ -103,16 +111,31 @@ public final class ChangesModel {
     public func waitForRefresh() async { await refreshTask.wait() }
 
     public func setCommitMessage(_ message: String) {
-        guard draft.message != message else { return }
+        guard acceptsDraftEdits, draft.message != message else { return }
         draft.message = message
         onDraftChanged?()
     }
 
-    public func requestCommitFocus() { commitFocusRequest = UUID() }
+    public func requestCommitFocus() {
+        if acceptsDraftEdits { commitFocusRequest = UUID() }
+    }
 
     public func didFocusCommitMessage(_ request: UUID) {
         if commitFocusRequest == request { commitFocusRequest = nil }
     }
+
+    public func setKeepsRepositoryLineEndings(_ keeps: Bool) {
+        guard acceptsDraftEdits, keeps != keepsRepositoryLineEndings else { return }
+        draft.keepRepositoryLineEndings = keeps
+        onDraftChanged?()
+    }
+
+    func recordSuccessfulCommit(_ message: String, submittedFrom original: String) {
+        draft.recordSuccess(message, submittedFrom: original)
+        onDraftChanged?()
+    }
+
+    var commitCandidates: CommitCandidates? { data?.commitCandidates }
 
     public func rememberComposerEditorHeight(_ height: Double) {
         guard height.isFinite, height > 0, height != options.composerEditorHeight else { return }
@@ -123,7 +146,7 @@ public final class ChangesModel {
     public var toggleIncludesSelected: Bool? { toggleIncludes(selection) }
 
     public func toggleIncludes(_ paths: Set<ChangePath>) -> Bool? {
-        guard let candidates = data?.commitCandidates else { return nil }
+        guard acceptsDraftEdits, let candidates = data?.commitCandidates else { return nil }
         let eligible = candidates.eligible(paths)
         guard !eligible.isEmpty else { return nil }
         return candidates.shouldInclude(eligible, draft: draft)
@@ -131,23 +154,25 @@ public final class ChangesModel {
 
     @discardableResult
     public func toggleCommitPaths(_ paths: Set<ChangePath>) -> Task<Void, Never>? {
-        guard let candidates = data?.commitCandidates else { return nil }
+        guard acceptsDraftEdits, let candidates = data?.commitCandidates else { return nil }
         let eligible = candidates.eligible(paths)
         guard !eligible.isEmpty else { return nil }
         let included = candidates.shouldInclude(eligible, draft: draft)
         candidates.setIncluded(included, paths: eligible, draft: &draft)
         onDraftChanged?()
+        isProjectingCommitScope = true
         return rebuildProjection()
     }
 
     @discardableResult
     public func onlyCommitPaths(_ paths: Set<ChangePath>) -> Task<Void, Never>? {
-        guard let candidates = data?.commitCandidates else { return nil }
+        guard acceptsDraftEdits, let candidates = data?.commitCandidates else { return nil }
         let eligible = candidates.eligible(paths)
         guard !eligible.isEmpty else { return nil }
         candidates.includeOnly(eligible, draft: &draft)
         onDraftChanged?()
         requestCommitFocus()
+        isProjectingCommitScope = true
         return rebuildProjection()
     }
 
@@ -192,6 +217,7 @@ public final class ChangesModel {
 
     public func setSelection(_ paths: Set<ChangePath>) {
         let selection = paths.intersection(data?.paths ?? [])
+        onSelectionChanged?()
         guard selection != self.selection else { return }
         self.selection = selection
         updateComparison()
@@ -277,6 +303,7 @@ public final class ChangesModel {
         try Task.checkCancellation()
         cached = ClassifiedScan(scan: scan, classification: classification)
         data = settled
+        isProjectingCommitScope = true
         var pruned = draft
         settled.commitCandidates.prune(&pruned)
         if pruned != draft {
@@ -307,8 +334,13 @@ public final class ChangesModel {
     private func rebuildProjection() -> Task<Void, Never> {
         projectionTask.start { [weak self, data, options, draft, appliedFilter, outline] in
             let projection = await Self.project(data, options: options, draft: draft, filter: appliedFilter, previous: outline)
-            guard let self, !Task.isCancelled, projection.id != self.outline.id else { return }
-            self.outline = projection
+            guard let self, !Task.isCancelled else { return }
+            isProjectingCommitScope = false
+            if projection.id != self.outline.id {
+                let changed = projection.commitScope.lineEndingCandidates != self.outline.commitScope.lineEndingCandidates
+                self.outline = projection
+                if changed { onCommitScopeChanged?() }
+            }
         }
     }
 

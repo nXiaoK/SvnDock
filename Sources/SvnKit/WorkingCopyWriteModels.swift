@@ -30,6 +30,11 @@ public enum CommitVerification: Sendable, Equatable {
     case unknown
 }
 
+public struct LineEndingPreservationPreview: Sendable {
+    public var eligible: Set<RelativePath> = []
+    public var skipped: Set<RelativePath> = []
+}
+
 public enum TransferEvent: Sendable {
     case progress(SVNProgressSnapshot)
     case lineEndings(LineEndingRecovery)

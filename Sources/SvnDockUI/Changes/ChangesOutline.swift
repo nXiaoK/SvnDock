@@ -10,6 +10,7 @@ struct ChangesOutline: NSViewRepresentable {
     let expansion: [ChangeNodeID: Bool]
     let sectionReveal: ChangeSectionReveal?
     let workingCopyURL: URL
+    var checksEnabled = true
     var onFocusChanged: (Bool) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model, workingCopyURL: workingCopyURL) }
@@ -18,7 +19,8 @@ struct ChangesOutline: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.update(projection, phase: phase, selection: selection, expansion: expansion,
-                                   tree: model.style == .tree, sectionReveal: sectionReveal, onFocusChanged: onFocusChanged)
+                                   tree: model.style == .tree, sectionReveal: sectionReveal, checksEnabled: checksEnabled,
+                                   onFocusChanged: onFocusChanged)
     }
 
     static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
@@ -68,6 +70,7 @@ struct ChangesOutline: NSViewRepresentable {
         private var projectionID: UUID?
         private var currentFilter = ""
         private var phase: ChangesModel.Phase = .idle
+        private var checksEnabled = true
         private var appliedSelection: Set<ChangePath> = []
         private var appliedExpansion: [ChangeNodeID: Bool] = [:]
         private var updating = false
@@ -128,7 +131,7 @@ struct ChangesOutline: NSViewRepresentable {
 
         func update(_ projection: ChangesProjection, phase: ChangesModel.Phase,
                     selection: Set<ChangePath>, expansion: [ChangeNodeID: Bool], tree: Bool,
-                    sectionReveal: ChangeSectionReveal?, onFocusChanged: @escaping (Bool) -> Void) {
+                    sectionReveal: ChangeSectionReveal?, checksEnabled: Bool, onFocusChanged: @escaping (Bool) -> Void) {
             guard let outline else { return }
             outline.onFocusChanged = onFocusChanged
             updating = true
@@ -141,11 +144,24 @@ struct ChangesOutline: NSViewRepresentable {
             if indentationChanged { outline.indentationPerLevel = indentation }
 
             let classificationChanged = (self.phase == .classifying) != (phase == .classifying)
+            let checksChanged = self.checksEnabled != checksEnabled
+            self.checksEnabled = checksEnabled
             self.phase = phase
             let projectionChanged = projectionID != projection.id
             if projectionChanged {
                 apply(projection.roots, to: outline)
                 projectionID = projection.id
+            }
+            if checksChanged {
+                let rows = outline.rows(in: outline.visibleRect)
+                if rows.length > 0 {
+                    for index in rows.location..<(rows.location + rows.length) {
+                        if let item = outline.item(atRow: index) as? Item,
+                           let cell = outline.view(atColumn: 0, row: index, makeIfNecessary: false) as? OutlineCellView {
+                            cell.render(cellContent(item, selected: outline.isRowSelected(index), flat: indentation == 0))
+                        }
+                    }
+                }
             }
             if classificationChanged, let changes = items[.section(.changes)] {
                 let row = outline.row(forItem: changes)
@@ -312,7 +328,7 @@ struct ChangesOutline: NSViewRepresentable {
 
         private func cellContent(_ item: Item, selected: Bool, flat: Bool) -> OutlineCellContent {
             let toggle: (() -> Void)?
-            if model.outline.provisional || isRequiredLeaf(item) {
+            if !checksEnabled || model.outline.provisional || isRequiredLeaf(item) {
                 toggle = nil
             } else {
                 toggle = { [weak self, weak item] in

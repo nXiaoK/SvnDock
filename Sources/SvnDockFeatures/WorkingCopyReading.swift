@@ -71,18 +71,20 @@ protocol IncomingReading: Sendable {
 
 typealias CopyReader = StatusReading & ChangeClassifying & IncomingReading
 
-actor EngineReader: CopyReader, ContentReading {
+actor EngineReader: CopyReader, ContentReading, Committing, Updating {
     private let root: URL
     private let id: UUID
     private let session: SvnSession
     private let cache: ClassificationCache?
+    private let journalDirectory: URL
     private var engine: WorkingCopyEngine?
 
-    init(root: URL, id: UUID, session: SvnSession, cache: ClassificationCache?) {
+    init(root: URL, id: UUID, session: SvnSession, cache: ClassificationCache?, journalDirectory: URL) {
         self.root = root
         self.id = id
         self.session = session
         self.cache = cache
+        self.journalDirectory = journalDirectory
     }
 
     func readStatus(includeIgnored: Bool) async throws -> CopyScan {
@@ -156,7 +158,8 @@ actor EngineReader: CopyReader, ContentReading {
         if let engine { return engine }
         let client = try await session.client()
         if let engine { return engine }
-        let newEngine = WorkingCopyEngine(root: root, id: id, client: client, classificationCache: cache)
+        let newEngine = WorkingCopyEngine(root: root, id: id, client: client, journalDirectory: journalDirectory,
+                                          classificationCache: cache)
         engine = newEngine
         return newEngine
     }
@@ -168,6 +171,41 @@ actor EngineReader: CopyReader, ContentReading {
         let rootComponents = root.split(separator: "/")
         guard components.starts(with: rootComponents) else { return "" }
         return components.dropFirst(rootComponents.count).joined(separator: "/")
+    }
+}
+
+extension EngineReader {
+    func previewLineEndings(_ paths: Set<ChangePath>) async throws -> CommitLineEndingPreview {
+        let preview = try await workingCopyEngine().previewLineEndingPreservation(paths.map { try RelativePath($0.value) })
+        return .init(eligible: Set(preview.eligible.map { ChangePath($0.value) }),
+                     skipped: Set(preview.skipped.map { ChangePath($0.value) }))
+    }
+
+    func commit(_ request: CommitRequest, events: @escaping @Sendable (TransferEvent) -> Void) async -> CommitAttempt {
+        do {
+            let engine = try await workingCopyEngine()
+            switch await engine.commit(request, events: events) {
+            case .committed(let revision): return .committed(revision: revision)
+            case .failed(let error): return .failed(error)
+            case .uncertain(let error): return .uncertain(error)
+            }
+        } catch {
+            return .failed(error)
+        }
+    }
+
+    func verify(_ request: CommitRequest, since base: Int) async -> CommitVerification {
+        guard let engine = try? await workingCopyEngine() else { return .unknown }
+        return await engine.verifyUncertainCommit(request, since: base)
+    }
+
+    func recoverLineEndings() async throws -> [LineEndingRecovery] {
+        guard FileManager.default.fileExists(atPath: journalDirectory.path) else { return [] }
+        return try await workingCopyEngine().recoverLineEndings()
+    }
+
+    func update(to revision: Int?, events: @escaping @Sendable (TransferEvent) -> Void) async throws -> UpdateResult {
+        try await workingCopyEngine().update(to: revision.map(RevisionSpec.number) ?? .head, events: events)
     }
 }
 

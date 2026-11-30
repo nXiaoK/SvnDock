@@ -33,7 +33,25 @@ extension WorkingCopyEngine {
     }
 
     public func recoverLineEndings() async throws -> [LineEndingRecovery] {
-        try await withWrite { root in try self.lineEndingJournal(for: root)?.recover() ?? [] }
+        guard let journalDirectory, FileManager.default.fileExists(atPath: journalDirectory.path) else { return [] }
+        return try await withWrite { root in try self.lineEndingJournal(for: root)?.recover() ?? [] }
+    }
+
+    public func previewLineEndingPreservation(_ paths: [RelativePath]) async throws -> LineEndingPreservationPreview {
+        guard !paths.isEmpty else { return .init() }
+        return try await lane.withRead {
+            _ = try await self.validateRoot()
+            var preview = LineEndingPreservationPreview()
+            for path in paths {
+                try Task.checkCancellation()
+                switch try await self.lineEndingEdit(path) {
+                case .none: break
+                case .skipped: preview.skipped.insert(path)
+                case .eligible: preview.eligible.insert(path)
+                }
+            }
+            return preview
+        }
     }
 
     private func commitWithinLease(_ request: CommitRequest, root: SVNInfo,
@@ -68,8 +86,9 @@ extension WorkingCopyEngine {
                 return try Self.repositoryPath(item, in: repository)
             })
             let knownUsername = await client.session.username(for: repository)
+            let fileUsername = repository.isFileURL ? request.author ?? NSUserName() : nil
             pending = CommitVerificationPlan(repository: repository, previousHead: head, paths: logPaths,
-                                             author: knownUsername ?? request.author)
+                                             author: knownUsername ?? fileUsername ?? request.author)
             if request.keepRepositoryLineEndings {
                 for path in selection.paths where selection.entries[path]?.status == .modified
                     && selection.infos[path]?.kind == .file {
@@ -82,7 +101,7 @@ extension WorkingCopyEngine {
             let result = try await client.run(
                 .commit(paths: selection.paths.map(\.value), message: request.message, keepLocks: false, depth: .empty),
                 in: copy, paths: selection.paths, network: true, credentials: credentials,
-                username: repository.isFileURL ? request.author : nil, onOutput: { progress.consume($0) }
+                username: fileUsername, onOutput: { progress.consume($0) }
             )
             progress.finish()
             guard let revision = Self.committedRevision(in: result.process.standardOutputString) else {
@@ -144,14 +163,23 @@ extension WorkingCopyEngine {
     }
 
     private func prepareLineEndingEdit(_ path: RelativePath, journal: LineEndingJournal?) async throws -> LineEndingJournal.Entry? {
-        let properties = try await client.properties(of: [path], in: copy, names: ["svn:eol-style", "svn:mime-type"]).first
-        if properties?.value(forProperty: "svn:eol-style") != nil { return nil }
-        if let mime = properties?.value(forProperty: "svn:mime-type"), !mime.hasPrefix("text/") { return nil }
-        guard let working = try? SafeFileWriter.read(path, in: copy.localPath) else { return nil }
-        let base = try await client.baseContent(of: path, in: copy)
-        guard let replacement = LineEndingConversion.preserving(base: base, working: working) else { return nil }
+        guard case let .eligible(working, replacement) = try await lineEndingEdit(path) else { return nil }
         guard let journal else { throw SvnError(kind: .other, paths: [path], detail: "line-ending journal directory is required") }
         return try journal.prepare(path: path, original: working, replacement: replacement)
+    }
+
+    private enum LineEndingEdit: Sendable {
+        case none, skipped, eligible(original: Data, replacement: Data)
+    }
+
+    private func lineEndingEdit(_ path: RelativePath) async throws -> LineEndingEdit {
+        let properties = try await client.properties(of: [path], in: copy, names: ["svn:eol-style", "svn:mime-type"]).first
+        if let mime = properties?.value(forProperty: "svn:mime-type"), !mime.hasPrefix("text/") { return .none }
+        guard let working = try? SafeFileWriter.read(path, in: copy.localPath) else { return .none }
+        let base = try await client.baseContent(of: path, in: copy)
+        guard let replacement = LineEndingConversion.preserving(base: base, working: working) else { return .none }
+        if properties?.value(forProperty: "svn:eol-style") != nil { return .skipped }
+        return .eligible(original: working, replacement: replacement)
     }
 
     private nonisolated func lineEndingJournal(for root: SVNInfo) -> LineEndingJournal? {

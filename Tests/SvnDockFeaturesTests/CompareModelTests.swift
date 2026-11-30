@@ -68,7 +68,8 @@ struct CompareModelTests {
         let entry = RegisteredWorkingCopy(id: UUID(), path: fixture.workingCopy.path, name: "eol-noise", order: 0)
         try await WorkingCopyRegistry(location: .init(paths: sandbox.paths)).save([entry])
         let client = try makeClient(sandbox, log: TestSvnLog())
-        let engine = EngineReader(root: fixture.workingCopy, id: entry.id, session: SvnSession { client }, cache: nil)
+        let engine = EngineReader(root: fixture.workingCopy, id: entry.id, session: SvnSession { client }, cache: nil,
+                                  journalDirectory: sandbox.paths.state.appendingPathComponent("eol-journal"))
         let (starts, started) = AsyncStream<ChangePath>.makeStream()
         let (cancellations, cancelled) = AsyncStream<ChangePath>.makeStream()
         let probe = SelectionReader(engine: engine, started: started, cancelled: cancelled)

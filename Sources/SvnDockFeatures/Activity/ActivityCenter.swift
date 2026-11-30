@@ -2,8 +2,12 @@ import Foundation
 import Observation
 import SvnKit
 
-public enum ActivityAction: String, Codable, Sendable { case refresh, checkServer, compare, copyPatch }
-public enum ActivityStage: Sendable { case readingStatus, classifying, checkingServer, readingFile, comparing, readingPatch }
+public enum ActivityAction: String, Codable, Sendable { case refresh, checkServer, compare, copyPatch, commit, update }
+public enum ActivityStage: Equatable, Sendable {
+    case readingStatus, classifying, checkingServer, readingFile, comparing, readingPatch
+    case preparingCommit, preparingUpdate, sendingFiles, updatingFiles, transferring, awaitingServer
+    case stopping, verifyingCommit, refreshingAfterWrite
+}
 public enum ActivityResult: String, Codable, Sendable { case succeeded, failed, cancelled }
 
 public struct ActivityProgress: Identifiable, Sendable {
@@ -14,6 +18,7 @@ public struct ActivityProgress: Identifiable, Sendable {
     public let detail: String?
     public let startedAt: Date
     public fileprivate(set) var stage: ActivityStage
+    public fileprivate(set) var write: CopyWriteProgress?
 }
 
 public struct ActivityCommand: Identifiable, Codable, Sendable {
@@ -46,6 +51,7 @@ public struct ActivityRecord: Identifiable, Codable, Sendable {
     public let duration: TimeInterval
     public let result: ActivityResult
     public let commands: [ActivityCommand]
+    public var commit: CommitSummary?
 }
 
 struct ActivitySnapshot: Codable, Sendable {
@@ -75,8 +81,8 @@ actor ActivityInvocationLog: SvnLog {
 @MainActor
 struct CopyActivity {
     let begin: (ActivityAction, ActivityStage, String?, @escaping @MainActor () -> Void) async -> UUID
-    let advance: (UUID, ActivityStage) -> Void
-    let finish: (UUID, ActivityResult) async -> Void
+    let advance: (UUID, ActivityStage, CopyWriteProgress?) -> Void
+    let finish: (UUID, ActivityResult, CommitSummary?) async -> Void
 
     func perform<Value: Sendable>(_ action: ActivityAction, stage: ActivityStage, detail: String? = nil,
                                   stop: @escaping @MainActor () -> Void,
@@ -88,17 +94,30 @@ struct CopyActivity {
             let scoped: nonisolated(nonsending) () async throws -> Value = { try await operation() }
             let value = try await SvnActivityScope.$id.withValue(id, operation: scoped)
             try Task.checkCancellation()
-            await finish(id, .succeeded)
+            await finish(id, .succeeded, nil)
             return value
         } catch {
             let cancelled = Task.isCancelled || error is CancellationError || (error as? SvnError)?.kind == .cancelled
-            await finish(id, cancelled ? .cancelled : .failed)
+            await finish(id, cancelled ? .cancelled : .failed, nil)
             throw error
         }
     }
 
+    func recordWrite(_ progress: CopyWriteProgress, stop: @escaping @MainActor () -> Void,
+                     perform: @MainActor () async -> (ActivityResult, CommitSummary?)) async {
+        let id = await begin(progress.action, progress.stage, nil, stop)
+        advance(id, progress.stage, progress)
+        let scoped: nonisolated(nonsending) () async -> (ActivityResult, CommitSummary?) = { await perform() }
+        let (result, summary) = await SvnActivityScope.$id.withValue(id, operation: scoped)
+        await finish(id, result, summary)
+    }
+
     func setStage(_ stage: ActivityStage) {
-        if let id = SvnActivityScope.id { advance(id, stage) }
+        if let id = SvnActivityScope.id { advance(id, stage, nil) }
+    }
+
+    func setProgress(_ progress: CopyWriteProgress) {
+        if let id = SvnActivityScope.id { advance(id, progress.stage, progress) }
     }
 }
 
@@ -161,16 +180,17 @@ public final class ActivityCenter {
                 await log.begin(id)
             }
             return id
-        } advance: { [weak self] id, stage in
+        } advance: { [weak self] id, stage, write in
             if let self, let index = running.firstIndex(where: { $0.id == id }) {
                 running[index].stage = stage
+                running[index].write = write
             }
-        } finish: { [weak self] id, result in
-            await self?.finish(id, result: result)
+        } finish: { [weak self] id, result, commit in
+            await self?.finish(id, result: result, commit: commit)
         }
     }
 
-    private func finish(_ id: UUID, result: ActivityResult) async {
+    private func finish(_ id: UUID, result: ActivityResult, commit: CommitSummary?) async {
         let finishedAt = Date.now
         let commands = await log.finish(id)
         guard let index = running.firstIndex(where: { $0.id == id }) else { return }
@@ -180,7 +200,7 @@ public final class ActivityCenter {
         let record = ActivityRecord(id: id, copyID: operation.copyID, copyName: operation.copyName, action: operation.action,
                                     detail: operation.detail, finishedAt: finishedAt,
                                     duration: max(0, finishedAt.timeIntervalSince(operation.startedAt)),
-                                    result: result, commands: commands)
+                                    result: result, commands: commands, commit: commit)
         records.insert(record, at: records.firstIndex { $0.finishedAt <= finishedAt } ?? records.endIndex)
         if result == .failed, !isPanelPresented { unread.insert(id) }
         if records.count > 50 {

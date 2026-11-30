@@ -1,0 +1,179 @@
+import Foundation
+import SvnDockShared
+@testable import SvnDockFeatures
+import SvnKit
+import Testing
+import TestSupport
+
+@MainActor
+struct CommitExecutionTests {
+    @Test func commitsExactlyTheDefaultScopeAndPreservesRepositoryLineEndings() async throws {
+        struct Expected: Decodable { let contentChanged: [String]; let added: [String] }
+        let fixture = try await Sandbox().fixture(.eolNoise)
+        let expected: Expected = try fixture.expected()
+        let app = try await commitFixtureApp([fixture])
+        let copy = try #require(app.selected)
+        let path = try #require(expected.contentChanged.first)
+        let file = fixture.workingCopy.appendingPathComponent(path)
+        let original = try Data(contentsOf: file)
+        #expect(copy.changes.selection.isEmpty)
+        #expect(copy.changes.checkedCount == 5)
+        #expect(copy.changes.counts?.lineEndings == 1_970)
+        #expect(copy.lineEndingPreview.eligibleCount == 4)
+        #expect(copy.changes.keepsRepositoryLineEndings)
+        copy.changes.setCommitMessage("  保持仓库的 CRLF\n\n只提交真正的修改  ")
+        let commit = try #require(copy.commit())
+        await commit.value
+
+        #expect(copy.lastCommitResult == .committed(.init(revision: 2, count: 5, verified: false)))
+        #expect(copy.changes.commitMessage.isEmpty)
+        #expect(copy.changes.recentCommitMessages == ["保持仓库的 CRLF\n\n只提交真正的修改"])
+        #expect(copy.changes.counts?.changes == 0)
+        #expect(copy.changes.counts?.lineEndings == 1_974)
+        #expect(copy.lineEndingPreview.eligibleCount == 0)
+        #expect(copy.changes.sections.first { $0.kind == .lineEndings }?.rows.contains { $0.path.value == path } == true)
+        #expect(try await changedPaths(fixture, revision: 2) == Set(expected.contentChanged + expected.added))
+        #expect(try Data(contentsOf: file) == original)
+        let repositoryBytes = try await fixture.svn(["cat", "-r", "2", "--", path]).standardOutput
+        #expect(String(decoding: repositoryBytes, as: UTF8.self).replacingOccurrences(of: "\r\n", with: "\n")
+                == String(decoding: original, as: UTF8.self))
+        #expect(repositoryBytes.indices.filter { repositoryBytes[$0] == 0x0a }.allSatisfy {
+            $0 > repositoryBytes.startIndex && repositoryBytes[$0 - 1] == 0x0d
+        })
+        let patch = try await fixture.svn(["diff", "--internal-diff", "-x", "-u", "-c", "2", "--", path]).standardOutput
+        let lines = String(decoding: patch, as: UTF8.self).split(whereSeparator: \.isNewline)
+        #expect(lines.count { $0.hasPrefix("+") && !$0.hasPrefix("+++") } == 1)
+        #expect(lines.count { $0.hasPrefix("-") && !$0.hasPrefix("---") } == 1)
+
+        let reopened = AppModel(paths: fixture.sandbox.paths, svnConfigDirectory: fixture.sandbox.configDirectory)
+        await reopened.start()
+        #expect(reopened.selected?.changes.recentCommitMessages == copy.changes.recentCommitMessages)
+        #expect(reopened.selected?.changes.commitMessage.isEmpty == true)
+        print("M2 default commit: revision r2 includes 4 modifications and 1 addition; 1,970 EOL-only files excluded")
+    }
+
+    @Test func commitsOnlyTwoSelectedFilesAndCanSendWorkingLineEndings() async throws {
+        let fixture = try await Sandbox().fixture(.eolNoise, small: true)
+        let app = try await commitFixtureApp([fixture])
+        let copy = try #require(app.selected)
+        let paths = Set(try #require(copy.changes.sections.first?.rows.prefix(2)).map(\.path))
+        copy.changes.setSelection(paths)
+        await copy.changes.onlyCommitPaths(paths)?.value
+        await copy.waitForCommitOptions()
+        #expect(copy.changes.checkedCount == 2)
+        #expect(copy.lineEndingPreview.eligibleCount == 1)
+        copy.changes.setKeepsRepositoryLineEndings(false)
+        copy.changes.setCommitMessage("提交所选的示例文件")
+        await copy.commit()?.value
+        #expect(try await changedPaths(fixture, revision: 2) == Set(paths.map(\.value)))
+        #expect(copy.changes.counts?.changes == 2)
+        let modified = try #require(paths.first { $0.name != "NewFeature.java" })
+        #expect(!(try await fixture.svn(["cat", "-r", "2", "--", modified.value]).standardOutput.contains(0x0d)))
+    }
+
+    @Test(arguments: [false, true])
+    func stoppedTransactionConfirmsOutcomeAndPreservesOtherCopyReads(committed: Bool) async throws {
+        let sandbox = try Sandbox()
+        async let target = sandbox.fixture(.unicode)
+        async let other = sandbox.fixture(.incoming)
+        let (fixture, incoming) = try await (target, other)
+        let app = try await commitFixtureApp([fixture, incoming])
+        let copy = try #require(app.selected)
+        let stoppedPath = ChangePath("at@sign.txt")
+        let siblingPath = ChangePath("semi;colon.txt")
+        copy.changes.setSelection([siblingPath])
+        await copy.changes.compare.waitForContent()
+        let initialDisplay = try #require(copy.changes.compare.display)
+
+        let gate = try CommitHookGate(fixture, phase: committed ? .afterCommit : .beforeCommit)
+        let ready = gate.observe()
+        defer { ready.task.cancel() }
+        await copy.changes.onlyCommitPaths([stoppedPath])?.value
+        copy.changes.setCommitMessage("测试停止事务")
+        let commit = try #require(copy.commit())
+        defer { copy.stopWrite() }
+        _ = try await firstEvent(in: ready.events)
+        #expect(copy.operation?.action == .commit)
+        #expect(!copy.changes.acceptsDraftEdits)
+        #expect(copy.changes.compare.display?.id == initialDisplay.id)
+        var options = app.comparisonOptions
+        options.sideBySide.toggle()
+        app.setComparisonOptions(options)
+        await copy.changes.compare.waitForContent()
+        #expect(copy.changes.compare.display?.id != initialDisplay.id)
+
+        let otherCopy = try #require(app.workingCopies.last)
+        app.select(otherCopy.id)
+        await otherCopy.refresh()
+        otherCopy.changes.setSelection([ChangePath("docs/page1.md")])
+        await otherCopy.changes.compare.waitForContent()
+        #expect(otherCopy.changes.compare.display != nil)
+        #expect(otherCopy.changes.acceptsDraftEdits)
+        #expect(copy.operation != nil)
+        copy.changes.setSelection([stoppedPath])
+        #expect(copy.changes.selection == [stoppedPath])
+
+        copy.stopWrite()
+        await commit.value
+        if committed {
+            #expect(copy.lastCommitResult == .committed(.init(revision: 2, count: 1, verified: true)))
+            #expect(copy.changes.commitMessage.isEmpty)
+            #expect(try await changedPaths(fixture, revision: 2) == [stoppedPath.value])
+        } else {
+            #expect(copy.lastCommitResult == .notCommitted(verified: true))
+            #expect(copy.changes.commitMessage == "测试停止事务")
+            #expect((try await fixture.svn(["info", "--show-item", "revision", "-r", "HEAD", "--", fixture.repository.absoluteString]))
+                .standardOutputString.trimmingCharacters(in: .whitespacesAndNewlines) == "1")
+        }
+        #expect(copy.operation == nil)
+    }
+
+    @Test func updatesAndRetriesTheFailedSelectionAndHoldsForConflicts() async throws {
+        for canMerge in [true, false] {
+            let fixture = try await Sandbox().fixture(.incoming)
+            let local = "docs/page0.md"
+            if canMerge {
+                let file = fixture.workingCopy.appendingPathComponent(local)
+                try Data("# page 0 (local)\n\nline\n".utf8).write(to: file)
+            }
+            let app = try await commitFixtureApp([fixture])
+            let copy = try #require(app.selected)
+            await copy.changes.onlyCommitPaths([ChangePath(local)])?.value
+            copy.changes.setCommitMessage("重试过期的文件")
+            await copy.commit()?.value
+            let stale = try #require(copy.issues.first)
+            #expect(stale.reason == .outOfDate)
+            #expect(copy.canRecover(stale))
+            let retry = try #require(copy.retry(stale))
+            await retry.value
+            #expect(!copy.issues.contains { $0.id == stale.id })
+            if canMerge {
+                #expect(copy.lastCommitResult == .committed(.init(revision: 3, count: 1, verified: false)))
+                #expect(try await changedPaths(fixture, revision: 3) == [local])
+                #expect(copy.changes.commitMessage.isEmpty)
+            } else {
+                #expect(copy.issues.contains { $0.reason == .conflicted(1) })
+                #expect(copy.changes.commitMessage == "重试过期的文件")
+            }
+        }
+    }
+
+    private func changedPaths(_ fixture: Fixture, revision: Int) async throws -> Set<String> {
+        let output = try await fixture.svn(["log", "--xml", "--verbose", "-r", String(revision),
+                                            "--", fixture.repository.absoluteString]).standardOutput
+        let history = try SVNXMLParser.parseLog(output)
+        let entry = try #require(history.first)
+        return Set(entry.changedPaths.map { String($0.path.dropFirst()) })
+    }
+}
+
+@MainActor
+private func commitFixtureApp(_ fixtures: [Fixture]) async throws -> AppModel {
+    let sandbox = try #require(fixtures.first?.sandbox)
+    try await WorkingCopyRegistry(location: .init(paths: sandbox.paths)).save(fixtures.enumerated().map { index, fixture in
+        .init(id: UUID(), path: fixture.workingCopy.path, name: fixture.root.lastPathComponent, order: index)
+    })
+    let app = AppModel(paths: sandbox.paths, svnConfigDirectory: sandbox.configDirectory, localCommitAuthor: "fixture")
+    await app.start()
+    return app
+}

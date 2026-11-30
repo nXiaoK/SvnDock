@@ -110,7 +110,7 @@ private struct WorkingCopyRow: View {
     }
 
     private var changesPill: some View {
-        let busy = copy.isRefreshing || copy.isCheckingServer
+        let busy = copy.isRefreshing || copy.isCheckingServer || copy.operation != nil
         let count = copy.counts.map { CountPill.Kind.count($0.changes) } ?? .unread
         return ZStack(alignment: .trailing) {
             CountPill(count).opacity(busy ? 0 : 1).accessibilityHidden(busy)
