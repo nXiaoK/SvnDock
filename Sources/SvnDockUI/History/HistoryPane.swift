@@ -50,13 +50,23 @@ struct HistoryPane: View {
             } else {
                 HistoryList(model: history, items: history.items, listID: history.listID, selection: history.selection,
                             reveal: history.pendingReveal)
-                if history.isLoading { progress.frame(height: DesignMetrics.toolbarHeight) }
-                if history.canRetryPage, !copy.issues.contains(where: { $0.action == .history }) {
-                    Button("重试") { history.retryPage() }
-                        .buttonStyle(.link)
-                        .frame(height: DesignMetrics.toolbarHeight)
-                }
+                    .overlay(alignment: .bottomTrailing) { pageStatus }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var pageStatus: some View {
+        if history.isLoading {
+            progress.padding(DesignMetrics.small)
+                .background(.regularMaterial, in: .rect(cornerRadius: DesignMetrics.controlRadius))
+                .padding(DesignMetrics.small)
+                .allowsHitTesting(false)
+        } else if history.canRetryPage, !copy.issues.contains(where: { $0.action == .history }) {
+            Button("重试") { history.retryPage() }
+                .padding(DesignMetrics.small)
+                .background(.regularMaterial, in: .rect(cornerRadius: DesignMetrics.controlRadius))
+                .padding(DesignMetrics.small)
         }
     }
 

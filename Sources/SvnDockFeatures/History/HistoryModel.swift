@@ -82,6 +82,7 @@ struct HistoryPageRequest: Equatable, Sendable {
     var resetsSelection = false
     var scope: HistoryScope?
     var selectsFirst = false
+    var retainingRevision: Int?
 }
 
 struct HistoryPage: Sendable {
@@ -160,8 +161,11 @@ public final class HistoryModel {
     @discardableResult
     public func refresh() -> Task<Void, Never>? {
         let limit = min(10_000, max(HistoryPageRequest.pageSize, didLoad ? revisions.count : restoredCount))
+        let anchorRevision: Int? = if case let .revision(revision) = scrollAnchor?.item { revision } else { nil }
+        let loaded = min(anchorRevision ?? Int.max, selection.min() ?? Int.max)
         return load(.init(limit: limit, startingRevision: startingRevision, search: activeSearch, filters: filters,
-                          locatesRevision: missingRevision != nil, scope: scope))
+                          locatesRevision: missingRevision != nil, scope: scope,
+                          retainingRevision: didLoad && loaded != Int.max ? loaded : nil))
     }
 
     @discardableResult
@@ -348,7 +352,7 @@ public final class HistoryModel {
                 let page = try await activity.perform(.history, stage: .readingHistory, stop: stop) {
                     let markerBase = request.scope == nil && request.search.isEmpty && request.filters.isEmpty
                         && request.startingRevision == nil && request.beforeRevision == nil ? base : nil
-                    return try await reader.readHistoryPage(request, workingRevision: markerBase)
+                    return try await Self.readPage(request, from: reader, workingRevision: markerBase)
                 }
                 try Task.checkCancellation()
                 if request.locatesRevision, page.rows.first?.number != request.startingRevision {
@@ -386,6 +390,25 @@ public final class HistoryModel {
                 onFinished?(.history, .failure(error))
             }
         }
+    }
+
+    @concurrent
+    private static func readPage(_ request: HistoryPageRequest, from reader: any HistoryReading,
+                                 workingRevision: Int?) async throws -> HistoryPage {
+        let first = try await reader.readHistoryPage(request, workingRevision: workingRevision)
+        guard let retained = request.retainingRevision else { return first }
+        var rows = first.rows
+        var next = first.nextBeforeRevision
+        while let cursor = next, cursor > retained {
+            try Task.checkCancellation()
+            let page = try await reader.readHistoryPage(
+                .init(beforeRevision: cursor, search: request.search, filters: request.filters, scope: request.scope),
+                workingRevision: nil
+            )
+            rows.append(contentsOf: page.rows.filter { $0.number < cursor })
+            next = page.nextBeforeRevision.flatMap { $0 < cursor ? $0 : nil }
+        }
+        return .init(rows: rows, nextBeforeRevision: next, incomingCount: first.incomingCount)
     }
 
     private func updateList() {

@@ -7,6 +7,32 @@ import TestSupport
 
 @MainActor
 struct HistoryListTests {
+    @Test func refreshKeepsTheLastLoadedAnchorWhenTheServerAddsRevisions() async throws {
+        let fixture = try await Sandbox().fixture(.history, small: true)
+        let expected: HistoryFixtureExpected = try fixture.expected()
+        let app = try await writeFixtureApp([fixture])
+        let copy = try #require(app.selected)
+        copy.setMode(.history)
+        let history = copy.history
+        await history.waitForPage()
+        let oldest = try #require(history.revisions.last?.number)
+        let anchor = HistoryScrollAnchor(item: .revision(oldest), offset: 7)
+        history.rememberScroll(anchor)
+        history.setSelection([oldest])
+
+        let outside = fixture.repository.appendingPathComponent("outside-the-checkout").absoluteString
+        let inside = fixture.repository.appendingPathComponent("trunk/new-directory").absoluteString
+        _ = try await fixture.svn(["mkdir", "-m", "outside checkout scope", "--", outside])
+        _ = try await fixture.svn(["mkdir", "-m", "new scoped revision", "--", inside])
+        await history.refresh()?.value
+        #expect(history.revisions.first?.number == expected.head + 2)
+        #expect(!history.revisions.contains { $0.number == expected.head + 1 })
+        #expect(history.incomingCount == 4)
+        #expect(history.revisions.contains { $0.number == oldest })
+        #expect(history.scrollAnchor == anchor)
+        #expect(history.selection == [oldest])
+    }
+
     @Test func paginatesOneThousandFixtureRevisionsAndRetriesTheSameCursor() async throws {
         let fixture = try await Sandbox().fixture(.history)
         let expected: HistoryFixtureExpected = try fixture.expected()
