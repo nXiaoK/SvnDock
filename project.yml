@@ -8,10 +8,16 @@ settings:
     SWIFT_VERSION: '6.0'
     SWIFT_STRICT_CONCURRENCY: complete
     SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
+packages:
+  SvnDockModules:
+    path: .
 targets:
   SvnDock:
     type: application
     platform: macOS
+    dependencies:
+      - package: SvnDockModules
+        product: SvnDockUI
     sources:
       - path: App/SvnDock
         excludes: [Info.plist]

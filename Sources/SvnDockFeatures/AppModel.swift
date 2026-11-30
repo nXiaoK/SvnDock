@@ -16,7 +16,8 @@ public final class AppModel {
     private let registry: WorkingCopyRegistry
     private let store: WorkingCopyStateStore
     private let slots = RefreshSlots()
-    private let makeReader: (RegisteredWorkingCopy, ClassificationCache?) -> any StatusReading & ChangeClassifying
+    private let makeReader: (RegisteredWorkingCopy, ClassificationCache?) -> any CopyReader
+    private let orderTask = LatestTask()
     private var starting = false
 
     public static func standard() -> AppModel { AppModel(paths: .standard()) }
@@ -41,7 +42,7 @@ public final class AppModel {
     }
 
     init(paths: AppPaths, makeReader: @escaping (RegisteredWorkingCopy, ClassificationCache?)
-         -> any StatusReading & ChangeClassifying) {
+         -> any CopyReader) {
         registry = WorkingCopyRegistry(location: .init(paths: paths))
         store = WorkingCopyStateStore(paths: paths)
         self.makeReader = makeReader
@@ -76,5 +77,43 @@ public final class AppModel {
         guard id != selectedID, id == nil || workingCopies.contains(where: { $0.id == id }) else { return }
         selectedID = id
         if !starting { selected?.refreshIfStale() }
+    }
+
+    public func selectNeighbor(_ direction: Int) {
+        if let copy = neighbor(direction) { select(copy.id) }
+    }
+
+    public func canSelectNeighbor(_ direction: Int) -> Bool { neighbor(direction) != nil }
+
+    public func move(_ source: IndexSet, to destination: Int, among visibleIDs: [UUID]) {
+        let visible = Set(visibleIDs)
+        let rows = workingCopies.filter { visible.contains($0.id) }
+        guard !source.isEmpty, (0...rows.count).contains(destination),
+              source.allSatisfy(rows.indices.contains) else { return }
+
+        let moved = source.map { rows[$0] }
+        var reordered = rows.enumerated().filter { !source.contains($0.offset) }.map(\.element)
+        let offset = destination - source.count { $0 < destination }
+        reordered.insert(contentsOf: moved, at: offset)
+        var iterator = reordered.makeIterator()
+        let copies = workingCopies.map { copy in
+            visible.contains(copy.id) ? (iterator.next() ?? copy) : copy
+        }
+        guard copies.map(\.id) != workingCopies.map(\.id) else { return }
+
+        workingCopies = copies
+        let entries = copies.enumerated().map { order, copy in
+            RegisteredWorkingCopy(id: copy.id, path: copy.localPath, name: copy.name, order: order)
+        }
+        orderTask.start { [registry] in try? await registry.save(entries) }
+    }
+
+    func waitForSavedOrder() async { await orderTask.wait() }
+
+    private func neighbor(_ direction: Int) -> WorkingCopyModel? {
+        guard let selectedID, let index = workingCopies.firstIndex(where: { $0.id == selectedID }),
+              let target = workingCopies.index(index, offsetBy: direction, limitedBy: direction < 0 ? 0 : workingCopies.endIndex),
+              workingCopies.indices.contains(target) else { return nil }
+        return workingCopies[target]
     }
 }

@@ -61,6 +61,7 @@ public actor WorkingCopyRegistry {
     }
 
     public func save(_ entries: [RegisteredWorkingCopy]) throws {
+        try Task.checkCancellation()
         guard Self.valid(entries) else { throw Error.invalidEntries }
         try FileManager.default.createDirectory(at: location.directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])

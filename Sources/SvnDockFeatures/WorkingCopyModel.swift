@@ -18,22 +18,26 @@ public final class WorkingCopyModel: Identifiable {
     public private(set) var counts: CopyCounts?
     public private(set) var lastRefreshed: Date?
     public private(set) var mode: Mode
+    public private(set) var incoming: IncomingStatus?
+    public private(set) var isCheckingServer = false
     public var isRefreshing: Bool { phase == .refreshing || phase == .classifying }
 
     private var state: WorkingCopyState
-    private let reader: any StatusReading & ChangeClassifying
+    private let reader: any CopyReader
     private let store: WorkingCopyStateStore
     private let slots: RefreshSlots
     private let refreshTask = LatestTask()
+    private let incomingTask = LatestTask()
     private let saveTask = LatestTask()
 
-    init(restored: RestoredCopy, reader: any StatusReading & ChangeClassifying,
+    init(restored: RestoredCopy, reader: any CopyReader,
          store: WorkingCopyStateStore, slots: RefreshSlots) {
         id = restored.registration.id
         name = restored.registration.name
         localPath = restored.registration.path
         state = restored.state
         mode = restored.state.mode
+        incoming = restored.state.incoming
         info = restored.state.snapshot?.scan.info
         lastRefreshed = restored.state.snapshot?.scan.status.scannedAt
         counts = restored.counts
@@ -50,6 +54,14 @@ public final class WorkingCopyModel: Identifiable {
     }
 
     public func refresh() async { await beginRefresh().value }
+
+    public func requestRefresh() { beginRefresh() }
+
+    @discardableResult
+    public func checkServer() -> Task<Void, Never> {
+        isCheckingServer = true
+        return incomingTask.start { [weak self] in await self?.readIncoming() }
+    }
 
     func refreshIfStale() {
         guard !isRefreshing, lastRefreshed.map({ Date.now.timeIntervalSince($0) > 15 }) ?? true else { return }
@@ -89,6 +101,16 @@ public final class WorkingCopyModel: Identifiable {
 
     @concurrent
     private static func summarize(_ snapshot: ClassifiedScan) async -> CopyCounts { snapshot.counts() }
+
+    private func readIncoming() async {
+        defer { if !Task.isCancelled { isCheckingServer = false } }
+
+        guard let incoming = try? await reader.readIncoming(), !Task.isCancelled else { return }
+        self.incoming = incoming
+        state.incoming = incoming
+        saveState()
+        await waitForSavedState()
+    }
 
     private func saveState() {
         saveTask.start { [store, state, id] in

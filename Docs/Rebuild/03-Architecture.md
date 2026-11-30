@@ -290,6 +290,7 @@ BASE 的行尾符全部是同一种 X；工作文件的行尾符全部是另一�
   Hardened Runtime）。应用不带 App Group 权利；扩展使用沙盒加
   `com.apple.security.temporary-exception.files.home-relative-path.read-write = /Library/Application Support/SvnDock/`。
   Release 构建不得带 `get-task-allow`。构建在隔离环境中运行，禁止 Launch Services 登记与执行策略例外。
+  本地包清单和 Swift 宏均继承脚本的外层沙盒，由脚本关闭工具链的嵌套沙盒。
   若 Xcode 把唯一受到阻止的登记步骤报告为错误，脚本在核验产物签名和内嵌修订后仍输出构建路径。
 - `Scripts/package.sh`：只从干净的已提交源码构建，输出 `dist/SvnDock-<version>-<rev>-<arch>/`
   （`SvnDock.app`、`ditto` 生成的 ZIP、`SHA256SUMS`、`package.json`），并校验架构、签名、内嵌修订号、解压后的签名。

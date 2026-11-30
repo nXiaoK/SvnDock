@@ -6,6 +6,7 @@ struct WorkingCopyState: Codable, Sendable {
     let path: String
     var snapshot: ClassifiedScan?
     var mode: WorkingCopyModel.Mode = .changes
+    var incoming: IncomingStatus?
 }
 
 actor WorkingCopyStateStore {

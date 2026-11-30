@@ -1,0 +1,86 @@
+import SwiftUI
+import SvnDockFeatures
+
+private struct SearchCommandKey: FocusedValueKey {
+    typealias Value = @MainActor () -> Void
+}
+
+extension FocusedValues {
+    var svndockSearch: (@MainActor () -> Void)? {
+        get { self[SearchCommandKey.self] }
+        set { self[SearchCommandKey.self] = newValue }
+    }
+}
+
+struct WorkspaceCommands: Commands {
+    let model: AppModel
+    @FocusedValue(\.svndockSearch) private var search
+
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            disabled(WorkspaceCopy.add, key: "o")
+            disabled(WorkspaceCopy.checkout, key: "n")
+        }
+        CommandMenu("工作副本") {
+            Button(WorkspaceCopy.changes) { model.selected?.setMode(.changes) }
+                .keyboardShortcut("1")
+                .disabled(model.selected == nil)
+            Button(WorkspaceCopy.history) { model.selected?.setMode(.history) }
+                .keyboardShortcut("2")
+                .disabled(model.selected == nil)
+            Divider()
+            Button(WorkspaceCopy.refresh) { model.selected?.requestRefresh() }
+                .keyboardShortcut("r")
+                .disabled(model.selected == nil)
+            Button(WorkspaceCopy.checkServer) { model.selected?.checkServer() }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .disabled(model.selected == nil)
+            disabled(WorkspaceCopy.update, key: "u")
+            disabled(WorkspaceCopy.updateAll, key: "u", modifiers: [.command, .shift])
+            disabled("更新到指定修订…")
+            disabled("清理工作副本")
+            if let copy = model.selected {
+                CopyLocationActions(copy: copy, includeLocalPath: true)
+            }
+            disabled("重命名显示名称…")
+            disabled("停止管理…")
+            Divider()
+            Button("上一个工作副本") { model.selectNeighbor(-1) }
+                .keyboardShortcut("[", modifiers: [.option, .command])
+                .disabled(!model.canSelectNeighbor(-1))
+            Button("下一个工作副本") { model.selectNeighbor(1) }
+                .keyboardShortcut("]", modifiers: [.option, .command])
+                .disabled(!model.canSelectNeighbor(1))
+        }
+        CommandMenu("变更") {
+            Button("搜索或筛选") { search?() }
+                .keyboardShortcut("f")
+                .disabled(search == nil)
+            disabled(WorkspaceCopy.activity)
+            Divider()
+            disabled(WorkspaceCopy.commit, key: .return)
+            disabled("聚焦提交说明", key: .return, modifiers: [.command, .shift])
+            disabled("勾选或取消勾选所选", key: .space, modifiers: [])
+            disabled("添加所选", key: "a", modifiers: [.option, .command])
+            disabled("还原所选…", key: .delete)
+            disabled("查看所选的历史", key: "y")
+        }
+        CommandMenu("比较") {
+            disabled("下一处更改", key: .downArrow, modifiers: [.option, .command])
+            disabled("上一处更改", key: .upArrow, modifiers: [.option, .command])
+            disabled("下一个文件", key: .downArrow, modifiers: [.control, .command])
+            disabled("上一个文件", key: .upArrow, modifiers: [.control, .command])
+            Divider()
+            disabled("放大比较字号", key: "+")
+            disabled("缩小比较字号", key: "-")
+            disabled("重置比较字号", key: "0")
+        }
+    }
+
+    private func disabled(_ title: String, key: KeyEquivalent? = nil,
+                          modifiers: EventModifiers = .command) -> some View {
+        Button(title) {}
+            .keyboardShortcut(key.map { KeyboardShortcut($0, modifiers: modifiers) })
+            .disabled(true)
+    }
+}

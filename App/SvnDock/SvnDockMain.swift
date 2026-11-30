@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import SwiftUI
+import SvnDockUI
 
 @main
 struct SvnDockMain {
@@ -40,9 +41,5 @@ struct SvnDockMain {
 }
 
 private struct SvnDockShell: App {
-    var body: some Scene {
-        WindowGroup("SvnDock") {
-            Color.clear.frame(minWidth: 480, minHeight: 320)
-        }
-    }
+    var body: some Scene { SvnDockScene() }
 }

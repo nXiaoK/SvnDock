@@ -1,0 +1,69 @@
+import AppKit
+import SwiftUI
+import SvnDockFeatures
+
+enum WorkspaceCopy {
+    static let changes = "变更"
+    static let history = "历史"
+    static let add = "添加已有工作副本…"
+    static let checkout = "从仓库检出…"
+    static let refresh = "刷新"
+    static let checkServer = "检查服务器"
+    static let update = "更新"
+    static let updateAll = "全部更新"
+    static let commit = "提交"
+    static let activity = "活动"
+    static let more = "更多"
+    static let filter = "筛选文件"
+    static let searchHistory = "搜索历史"
+
+    static func mode(_ mode: WorkingCopyModel.Mode) -> String {
+        mode == .changes ? changes : history
+    }
+
+    static func branch(_ info: CopyInfo?) -> String {
+        guard let branch = info?.branch else { return "—" }
+        return branch.isEmpty ? "仓库根目录" : branch
+    }
+
+    @MainActor static func subtitle(_ copy: WorkingCopyModel) -> String {
+        var parts = [branch(copy.info)]
+        if let revision = copy.info?.revision { parts.append(DesignFormat.revision(revision)) }
+        if copy.isRefreshing {
+            parts.append("正在刷新…")
+        } else if let date = copy.lastRefreshed {
+            parts.append(Date.now.timeIntervalSince(date) < 60 ? "刚刚刷新" :
+                         "刷新于 " + date.formatted(.dateTime.hour().minute()))
+        }
+        return parts.joined(separator: " · ")
+    }
+}
+
+struct CopyLocationActions: View {
+    let copy: WorkingCopyModel
+    var includeLocalPath = false
+
+    var body: some View {
+        Button("在 Finder 中显示") {
+            NSWorkspace.shared.activateFileViewerSelecting([copy.localURL])
+        }
+        Button("在终端中打开") {
+            let workspace = NSWorkspace.shared
+            if let terminal = workspace.urlForApplication(withBundleIdentifier: "com.apple.Terminal") {
+                workspace.open([copy.localURL], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration(), completionHandler: nil)
+            }
+        }
+        if includeLocalPath {
+            Button("复制本地路径") { copyToPasteboard(copy.localPath) }
+        }
+        Button("复制仓库地址") {
+            if let url = copy.info?.repositoryURL { copyToPasteboard(url.absoluteString) }
+        }
+        .disabled(copy.info?.repositoryURL == nil)
+    }
+
+    private func copyToPasteboard(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+}

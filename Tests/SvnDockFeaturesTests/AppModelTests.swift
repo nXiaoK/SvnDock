@@ -105,6 +105,30 @@ struct AppModelTests {
         #expect(await WorkingCopyStateStore(paths: sandbox.paths).load(id: id, path: sandbox.root.path)?.snapshot != nil)
     }
 
+    @Test func movesFilteredSidebarRowsAndRestoresTheOrder() async throws {
+        let sandbox = try Sandbox()
+        let entries = (0..<4).map { index in
+            RegisteredWorkingCopy(id: UUID(), path: sandbox.root.appendingPathComponent("wc-\(index)").path,
+                                  name: "Copy \(index)", order: index)
+        }
+        let registry = WorkingCopyRegistry(location: .init(paths: sandbox.paths))
+        try await registry.save(entries)
+        let (_, started) = AsyncStream<Int>.makeStream()
+        let probe = ScanProbe(scan: makeScan(), started: started)
+        await probe.open()
+        let app = AppModel(paths: sandbox.paths) { _, _ in probe }
+        await app.start()
+
+        app.move(IndexSet(integer: 2), to: 0, among: [entries[0].id, entries[2].id, entries[3].id])
+        #expect(app.selectedID == entries[0].id)
+        app.selectNeighbor(-1)
+        #expect(app.selectedID == entries[1].id)
+        await app.waitForSavedOrder()
+        let expected = [3, 1, 0, 2].map { entries[$0].id }
+        #expect(app.workingCopies.map(\.id) == expected)
+        #expect(try await registry.load().map(\.id) == expected)
+    }
+
     private func makeScan() -> CopyScan {
         .init(info: .init(branch: "trunk", revision: 3, repositoryURL: nil),
               status: .init(entries: [.init(path: "file.txt", kind: .file, status: .added)], scannedAt: Date()))
@@ -120,7 +144,7 @@ func makeClient(_ sandbox: Sandbox, log: any SvnLog) throws -> SvnClient {
     try SvnClient(executableURL: SVNExecutableLocator().locate(), configDirectory: sandbox.configDirectory, log: log)
 }
 
-private actor ScanProbe: StatusReading, ChangeClassifying {
+private actor ScanProbe: CopyReader {
     private let scan: CopyScan
     private let started: AsyncStream<Int>.Continuation
     private var waiting: [CheckedContinuation<Void, Never>] = []
@@ -145,6 +169,8 @@ private actor ScanProbe: StatusReading, ChangeClassifying {
     }
 
     func classify(_ scan: CopyScan) async throws -> CopyClassification { .init(natures: [:], cache: .init()) }
+
+    func readIncoming() async throws -> IncomingStatus { .init(count: 0, checkedAt: .now) }
 
     func open() {
         opened = true

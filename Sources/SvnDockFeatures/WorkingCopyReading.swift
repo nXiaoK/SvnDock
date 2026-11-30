@@ -14,6 +14,11 @@ public struct CopyCounts: Equatable, Sendable {
     public var unversioned = 0
 }
 
+public struct IncomingStatus: Codable, Equatable, Sendable {
+    public let count: Int
+    public let checkedAt: Date
+}
+
 struct CopyScan: Codable, Sendable {
     let info: CopyInfo
     let status: StatusSnapshot
@@ -71,7 +76,13 @@ protocol ChangeClassifying: Sendable {
     func classify(_ scan: CopyScan) async throws -> CopyClassification
 }
 
-actor EngineReader: StatusReading, ChangeClassifying {
+protocol IncomingReading: Sendable {
+    func readIncoming() async throws -> IncomingStatus
+}
+
+typealias CopyReader = StatusReading & ChangeClassifying & IncomingReading
+
+actor EngineReader: CopyReader {
     private let root: URL
     private let id: UUID
     private let session: SvnSession
@@ -102,6 +113,11 @@ actor EngineReader: StatusReading, ChangeClassifying {
         let paths = scan.status.entries.lazy.filter(\.needsClassification).compactMap(\.relativePath)
         let result = try await workingCopyEngine().classify(Array(paths), observing: scan.status.scannedAt)
         return .init(natures: result.natures.filter { $0.value != .unknown }, cache: result.cache)
+    }
+
+    func readIncoming() async throws -> IncomingStatus {
+        let summary = try await workingCopyEngine().incoming()
+        return IncomingStatus(count: summary.entries.count, checkedAt: .now)
     }
 
     private func workingCopyEngine() async throws -> WorkingCopyEngine {

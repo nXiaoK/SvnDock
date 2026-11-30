@@ -17,9 +17,12 @@ svndock_isolated /bin/bash -euo pipefail -c '
   xcodegen generate --spec project.yml
   log="$(mktemp "$TMPDIR/svndock-xcodebuild.XXXXXXXX")"
   result=0
-  LC_ALL=en_US.UTF-8 xcodebuild build -project SvnDock.xcodeproj -scheme SvnDock -configuration Release \
+  # Keep manifest evaluation and Swift macro expansion inside the outer
+  # sandbox. macOS cannot apply nested sandboxes to those subprocesses.
+  LC_ALL=en_US.UTF-8 xcodebuild -IDEPackageSupportDisableManifestSandbox=YES build -project SvnDock.xcodeproj -scheme SvnDock -configuration Release \
     -destination "platform=macOS,arch=$arch" -derivedDataPath "$derived" \
     ARCHS="$arch" ONLY_ACTIVE_ARCH=YES CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= \
+    OTHER_SWIFT_FLAGS="\$(inherited) -Xfrontend -disable-sandbox" \
     CURRENT_PROJECT_VERSION="$build" SVNDOCK_SOURCE_REVISION="$revision" > "$log" 2>&1 || result=$?
   cat "$log"
   if (( result != 0 )); then
