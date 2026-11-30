@@ -104,9 +104,12 @@ func moveHistoryViewport(in scroll: NSScrollView, to y: CGFloat) {
 @MainActor
 func assertHistoryPNG(_ url: URL) throws {
     let image = try #require(NSBitmapImageRep(data: Data(contentsOf: url)))
-    #expect(image.pixelsWide == 2880)
-    #expect(image.pixelsHigh == 1800)
-    for (x, y) in [(1440, 2), (1440, 1797), (2, 900), (2877, 900)] {
+    // A 1440 by 900 point window fills the image at the display's whole-number scale.
+    let (width, height) = (image.pixelsWide, image.pixelsHigh)
+    let scale = width / 1440
+    #expect(scale >= 1 && width == 1440 * scale)
+    #expect(height == 900 * scale)
+    for (x, y) in [(width / 2, 2), (width / 2, height - 3), (2, height / 2), (width - 3, height / 2)] {
         #expect(image.colorAt(x: x, y: y)?.alphaComponent == 1)
     }
 }
