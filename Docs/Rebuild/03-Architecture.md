@@ -302,7 +302,7 @@ BASE 的行尾符全部是同一种 X；工作文件的行尾符全部是另一�
 - `Scripts/package.sh`：只从干净的已提交源码构建，输出 `dist/SvnDock-<version>-<rev>-<arch>/`
   （`SvnDock.app`、`ditto` 生成的 ZIP、`SHA256SUMS`、`package.json`），并校验架构、签名、内嵌修订号、解压后的签名。
   不安装、不覆盖已有包。
-- `Scripts/test.sh`：设置 `DEVELOPER_DIR`（Xcode 27.2）后运行 `swift test`；这是本机和 CI 唯一的测试入口。
+- `Scripts/test.sh`：设置 `DEVELOPER_DIR`（Xcode 27.2）后运行普通测试与隔离验证轮次；这是本机和 CI 唯一的测试入口。
 - M0 应用壳的 `--self-check` 打印 App 版本、构建号与检测到的 svn 可执行路径，不启动 svn、窗口或共享存储。
 - 标识分两个阶段。**预览期（M1–M4）**：Bundle ID 为 `com.svndock.app.preview`，显示名称“SvnDock Preview”，
   不声明任何 URL scheme，不内嵌 Finder 扩展。这样预览版可以与维护者已安装的 0.5.0 并存，不会抢走 `svndock://`，
@@ -324,7 +324,7 @@ BASE 的行尾符全部是同一种 X；工作文件的行尾符全部是另一�
 | SvnDockFeatures | 用内存替身的模型测试；少量接真实引擎与夹具的端到端测试 |
 | SvnDockUI | 界面快照（见下）与结构断言 |
 
-- 测试框架：新测试可用 Swift Testing 或 XCTest，旧 Core 测试保持 XCTest；一个 `swift test` 全部运行。
+- 测试框架：新测试可用 Swift Testing 或 XCTest，旧 Core 测试保持 XCTest；一个 `Scripts/test.sh` 全部运行。
 - 隔离：`TestSupport.Sandbox` 提供临时根目录、`AppPaths`、私有 `svn --config-dir`；测试不依赖执行顺序，
   不依赖真实时间之外的等待（需要等待时等待事件，不轮询）。`Scripts/test.sh` 用 macOS 沙盒拒绝测试及
   其子进程访问真实应用数据、偏好、svn 配置和钥匙串，并用临时探针自检读写拦截，避免检查真实文件本身。
@@ -334,7 +334,8 @@ BASE 的行尾符全部是同一种 X；工作文件的行尾符全部是另一�
   数据来自夹具），等待模型就绪事件后用 `CGWindowListCreateImage` 抓取窗口本身，写入
   `.build/snapshots/<里程碑>/<名称>-<light|dark>.png`。每个界面切片规定必须产出的快照。
   快照测试同时做结构断言（例如并排两栏的行数相等、第 i 行的纵坐标一致、文本容器不裁切）。
-- 性能预算使用 Apple Silicon 的 Release 构建。CI 单独运行全量分类、变更列表和比较窗口基准，避免同时生成其他夹具干扰计时。
+- 普通测试轮次记录耗时，隔离轮次为每个基准启动独立进程、串行执行并断言预算。比较打开和行比较耗时预算使用 Apple Silicon 的
+  Release 构建。可用 `Scripts/test.sh --performance --filter <名称>` 单独重测。
   变更列表基准在不分配屏幕缓冲的原生窗口挂载真实变更窗格，完成启动刷新和布局后开始计时。
   比较基准在独立测试进程的定宽原生窗口中直接挂载产品使用的 AppKit 对齐文本网格，并通过变更模型切换夹具文件。
   测试窗口延迟创建屏幕缓冲，不触发显示刷新。测试调用产品的网格安装路径，计时止于布局完成事件。

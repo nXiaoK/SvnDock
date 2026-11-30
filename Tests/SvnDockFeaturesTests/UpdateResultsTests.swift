@@ -31,7 +31,7 @@ struct UpdateResultsTests {
         copy.showUpdateResult(report)
         try await assertPageZeroComparison(copy)
         let gap = try #require(await heartbeat.stop())
-        #expect(gap <= .milliseconds(50))
+        if PerformanceBudget.isIsolated { #expect(gap <= .milliseconds(50)) }
         print("M2 update and comparison: longest main-actor gap \(gap)")
         let added = ChangePath("docs/page9.md")
         copy.updateResults.select(added)

@@ -87,7 +87,7 @@ struct MainWindowTests {
         await refresh.value
         await window.layoutContent()
         let maxGap = try #require(await heartbeat.stop())
-        #expect(maxGap <= .milliseconds(50))
+        if PerformanceBudget.isIsolated { #expect(maxGap <= .milliseconds(50)) }
         #expect(scroll.documentVisibleRect.origin == origin)
         print("M1 native outline during refresh: longest main-actor gap \(maxGap)")
     }

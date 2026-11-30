@@ -26,7 +26,7 @@ struct CommitExecutionTests {
         let commit = try #require(copy.commit())
         await commit.value
         let gap = try #require(await heartbeat.stop())
-        #expect(gap <= .milliseconds(50))
+        if PerformanceBudget.isIsolated { #expect(gap <= .milliseconds(50)) }
         print("M2 commit and refresh: longest main-actor gap \(gap)")
 
         #expect(copy.lastCommitResult == .committed(.init(revision: 2, count: 5, verified: false)))

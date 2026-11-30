@@ -180,10 +180,10 @@ struct CompareWindowTests {
         #expect(grid.panes.allSatisfy { $0.textView.logicalRowCount > 0 && $0.frame.width > 0 })
         #expect(zip(grid.panes, mountedPanes).allSatisfy { current, mounted in current === mounted })
         #expect(grid.panes.last?.textView.string.contains("修改") == true)
-        #if !DEBUG
-        #expect(timeToOpen <= .milliseconds(50))
-        #expect(longestGap <= .milliseconds(50))
-        #endif
+        if PerformanceBudget.usesOptimizedBuild {
+            #expect(timeToOpen <= .milliseconds(50))
+            #expect(longestGap <= .milliseconds(50))
+        }
         print("M1 2,000 comparison: model \(modelTime); bytes through native layout \(timeToOpen); longest main-actor gap \(longestGap)")
         await model.waitForContent()
 
@@ -237,9 +237,7 @@ struct CompareWindowTests {
             #expect(grid.firstVisibleRow == visible)
         }
         let refreshGap = try #require(await refreshHeartbeat.stop())
-        #if !DEBUG
-        #expect(refreshGap <= .milliseconds(50))
-        #endif
+        if PerformanceBudget.isIsolated { #expect(refreshGap <= .milliseconds(50)) }
         print("M1 3 refreshes during comparison: first visible row \(visible + 1); longest main-actor gap \(refreshGap)")
 
         options.sideBySide = false

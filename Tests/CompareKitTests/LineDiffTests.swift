@@ -1,5 +1,6 @@
 import CompareKit
 import Testing
+import TestSupport
 
 struct LineDiffTests {
     @Test func reconstructsTheRightSideWithAMinimalScript() throws {
@@ -91,7 +92,7 @@ struct LineDiffTests {
         #expect(LineDiff.compare(beforeIndent, afterIndent) == [.init(left: 1..<1, right: 1..<3)])
     }
 
-    @Test(.enabled(if: usePerformanceBudget, "The time budget applies to Apple Silicon Release builds"))
+    @Test
     func comparesFiftyThousandLinesWithinBudget() throws {
         let original = (0..<50_000).map { "    return value_\($0);" }
         var updated = original
@@ -110,15 +111,7 @@ struct LineDiffTests {
 
         #expect(changes.count == 500)
         #expect(changes.allSatisfy { $0.left.count == 1 && $0.right.count == 1 })
-        #expect(elapsed <= .milliseconds(150))
-    }
-
-    private static var usePerformanceBudget: Bool {
-        #if DEBUG || !arch(arm64)
-        false
-        #else
-        true
-        #endif
+        if PerformanceBudget.usesOptimizedBuild { #expect(elapsed <= .milliseconds(150)) }
     }
 
     private func minimumEditCount(_ left: [String], _ right: [String]) -> Int {
