@@ -35,15 +35,44 @@ public struct HistoryScrollAnchor: Equatable, Codable, Sendable {
     }
 }
 
+public struct HistoryFilters: Equatable, Codable, Sendable {
+    public let author: String?
+    public let from: Date?
+    public let before: Date?
+
+    public init(author: String? = nil, from: Date? = nil, before: Date? = nil) {
+        let author = author?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.author = author?.isEmpty == false ? author : nil
+        self.from = from
+        self.before = before
+    }
+
+    public var isEmpty: Bool { author == nil && from == nil && before == nil }
+}
+
+public struct HistoryReveal: Sendable {
+    public let id = UUID()
+    public let revision: Int
+}
+
 struct HistoryPreferences: Codable, Sendable {
     var selection: Set<Int> = []
     var anchor: HistoryScrollAnchor?
     var loadedCount = 0
+    var search: String?
+    var filters: HistoryFilters?
+    var startingRevision: Int?
 }
 
 struct HistoryPageRequest: Equatable, Sendable {
-    var limit = 100
+    static let pageSize = 100
+    var limit = Self.pageSize
     var beforeRevision: Int?
+    var startingRevision: Int?
+    var search = ""
+    var filters = HistoryFilters()
+    var locatesRevision = false
+    var resetsSelection = false
 }
 
 struct HistoryPage: Sendable {
@@ -66,6 +95,12 @@ public final class HistoryModel {
     public private(set) var scrollAnchor: HistoryScrollAnchor?
     public private(set) var incomingCount: Int?
     public private(set) var isLoading = false
+    public private(set) var searchText: String
+    public private(set) var activeSearch: String
+    public private(set) var filters: HistoryFilters
+    public private(set) var startingRevision: Int?
+    public private(set) var missingRevision: Int?
+    public private(set) var pendingReveal: HistoryReveal?
     public var hasMore: Bool { nextBeforeRevision != nil }
     public var canRetryPage: Bool { failedPage != nil && !isLoading }
     public var isAvailable: Bool { reader != nil }
@@ -90,10 +125,16 @@ public final class HistoryModel {
         selection = Set(preferences.selection.sorted().suffix(2))
         scrollAnchor = preferences.anchor
         restoredCount = preferences.loadedCount
+        let search = preferences.search ?? ""
+        activeSearch = search
+        searchText = search
+        filters = preferences.filters ?? .init()
+        startingRevision = preferences.startingRevision
     }
 
     var preferences: HistoryPreferences {
-        .init(selection: selection, anchor: scrollAnchor, loadedCount: didLoad ? revisions.count : restoredCount)
+        .init(selection: selection, anchor: scrollAnchor, loadedCount: didLoad ? revisions.count : restoredCount,
+              search: activeSearch, filters: filters, startingRevision: startingRevision)
     }
 
     func loadIfNeeded() {
@@ -102,13 +143,15 @@ public final class HistoryModel {
 
     @discardableResult
     public func refresh() -> Task<Void, Never>? {
-        load(.init(limit: min(10_000, max(100, didLoad ? revisions.count : restoredCount))))
+        let limit = min(10_000, max(HistoryPageRequest.pageSize, didLoad ? revisions.count : restoredCount))
+        return load(.init(limit: limit, startingRevision: startingRevision, search: activeSearch, filters: filters,
+                          locatesRevision: missingRevision != nil))
     }
 
     @discardableResult
     public func loadNextPage() -> Task<Void, Never>? {
         guard !isLoading, failedPage == nil, let nextBeforeRevision else { return nil }
-        return load(.init(beforeRevision: nextBeforeRevision))
+        return load(.init(beforeRevision: nextBeforeRevision, search: activeSearch, filters: filters))
     }
 
     @discardableResult
@@ -118,6 +161,78 @@ public final class HistoryModel {
     }
 
     public func waitForPage() async { await pageTask.wait() }
+
+    public func setSearchText(_ text: String) { searchText = text }
+
+    @discardableResult
+    public func submitSearch() -> Task<Void, Never>? {
+        let text = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let digits = text.first.map { $0 == "r" || $0 == "R" } == true ? String(text.dropFirst()) : text
+        if !digits.isEmpty, digits.utf8.allSatisfy({ (48...57).contains($0) }), let revision = Int(digits) {
+            return jump(to: revision)
+        }
+        searchText = text
+        return changeQuery(search: text, filters: filters)
+    }
+
+    @discardableResult
+    public func clearSearch() -> Task<Void, Never>? {
+        searchText = ""
+        return changeQuery(search: "", filters: filters)
+    }
+
+    @discardableResult
+    public func setFilters(_ filters: HistoryFilters) -> Task<Void, Never>? {
+        changeQuery(search: activeSearch, filters: filters)
+    }
+
+    @discardableResult
+    public func clearQuery() -> Task<Void, Never>? {
+        searchText = ""
+        return changeQuery(search: "", filters: .init())
+    }
+
+    @discardableResult
+    func showLatest() -> Task<Void, Never>? {
+        searchText = ""
+        return changeQuery(search: "", filters: .init(), force: true)
+    }
+
+    @discardableResult
+    public func jump(to revision: Int) -> Task<Void, Never>? {
+        searchText = "r" + String(revision)
+        if !isLoading, activeSearch.isEmpty, filters.isEmpty, revisions.contains(where: { $0.number == revision }) {
+            reveal(revision)
+            return nil
+        }
+        return changeQuery(search: "", filters: .init(), revision: revision, force: true)
+    }
+
+    public func didReveal(_ request: HistoryReveal) {
+        if pendingReveal?.id == request.id { pendingReveal = nil }
+    }
+
+    private func reveal(_ revision: Int) {
+        scrollAnchor = .init(item: .revision(revision), offset: 0)
+        pendingReveal = .init(revision: revision)
+        setSelection([revision])
+        onStateChanged?()
+    }
+
+    private func changeQuery(search: String, filters: HistoryFilters, revision: Int? = nil,
+                             force: Bool = false) -> Task<Void, Never>? {
+        guard force || activeSearch != search || self.filters != filters || startingRevision != revision else { return nil }
+        activeSearch = search
+        self.filters = filters
+        startingRevision = revision
+        missingRevision = nil
+        pendingReveal = nil
+        nextBeforeRevision = nil
+        countedIncoming = nil
+        updateList()
+        return load(.init(startingRevision: revision, search: search, filters: filters,
+                          locatesRevision: revision != nil, resetsSelection: true))
+    }
 
     public func setSelection(_ selection: Set<Int>) {
         guard selection.count <= 2, self.selection != selection else { return }
@@ -151,9 +266,17 @@ public final class HistoryModel {
             let stop = pageTask.stopper { [weak self] in self?.isLoading = false }
             do {
                 let page = try await activity.perform(.history, stage: .readingHistory, stop: stop) {
-                    try await reader.readHistoryPage(request, workingRevision: base)
+                    let markerBase = request.search.isEmpty && request.filters.isEmpty
+                        && request.startingRevision == nil && request.beforeRevision == nil ? base : nil
+                    return try await reader.readHistoryPage(request, workingRevision: markerBase)
                 }
                 try Task.checkCancellation()
+                if request.locatesRevision, page.rows.first?.number != request.startingRevision {
+                    missingRevision = request.startingRevision
+                    isLoading = false
+                    onFinished?(.history, .success(()))
+                    return
+                }
                 if let before = request.beforeRevision {
                     revisions.append(contentsOf: page.rows.filter { $0.number < before })
                 } else {
@@ -164,6 +287,13 @@ public final class HistoryModel {
                 didLoad = true
                 isLoading = false
                 updateList()
+                if request.locatesRevision, let revision = request.startingRevision {
+                    reveal(revision)
+                } else if request.resetsSelection {
+                    scrollAnchor = nil
+                    setSelection(selection.intersection(page.rows.map(\.number)))
+                }
+                if request.resetsSelection { onStateChanged?() }
                 onFinished?(.history, .success(()))
             } catch {
                 guard !Task.isCancelled else { return }
@@ -177,7 +307,8 @@ public final class HistoryModel {
     private func updateList() {
         var items = revisions.map(HistoryListItem.revision)
         var count: Int?
-        if let base = workingRevision, !revisions.isEmpty {
+        if activeSearch.isEmpty, filters.isEmpty, startingRevision == nil,
+           let base = workingRevision, !revisions.isEmpty {
             if let boundary = revisions.firstIndex(where: { $0.number <= base }) {
                 items.insert(.workingCopy(base), at: boundary)
                 count = boundary

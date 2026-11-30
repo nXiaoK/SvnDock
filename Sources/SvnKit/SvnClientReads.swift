@@ -60,11 +60,12 @@ extension SvnClient {
         try await run(.diff(paths: [path.value], depth: .empty), in: copy, paths: [path]).process.standardOutput
     }
 
-    public func log(_ query: LogQuery, in copy: WorkingCopy, startAtBase: Bool = false,
+    public func log(_ query: LogQuery, in copy: WorkingCopy, startAtBase: Bool = false, earliestRevision: Int? = nil,
                     credentials: SvnCredentials? = nil) async throws(SvnError) -> [SVNLogEntry] {
         let result = try await run(
             .log(paths: [query.path.value], limit: query.limit, beforeRevision: query.beforeRevision,
-                 startAtBase: startAtBase, search: query.search),
+                 startAtBase: startAtBase, search: query.search, startingRevision: query.startingRevision,
+                 earliestRevision: earliestRevision),
             in: copy, paths: [query.path], network: true, credentials: credentials
         )
         return try result.parse(SVNXMLParser.parseLog)

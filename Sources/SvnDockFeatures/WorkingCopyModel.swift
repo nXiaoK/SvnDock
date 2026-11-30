@@ -178,6 +178,13 @@ public final class WorkingCopyModel: Identifiable {
 
     public func dismissCommitSummary() { shownCommitSummary = nil }
 
+    @discardableResult
+    public func showHistory(at revision: Int? = nil) -> Task<Void, Never>? {
+        setMode(.history)
+        if let revision { return history.jump(to: revision) }
+        return history.showLatest()
+    }
+
     public func dismissUpdateResult() { updateResults.show(nil) }
 
     private func dismissOperationDetail() {

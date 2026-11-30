@@ -23,6 +23,7 @@ enum DesignMetrics {
     static let historyRowHeight: CGFloat = 44
     static let historyAvatarSize: CGFloat = 22
     static let historyTextSpacing: CGFloat = 2
+    static let historyFilterWidth: CGFloat = 260
     static let sectionHeight: CGFloat = 28
     static let toolbarHeight: CGFloat = 34
     static let fileHeaderHeight: CGFloat = 40

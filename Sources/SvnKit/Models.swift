@@ -435,7 +435,8 @@ public enum SVNOperationKind: Codable, Hashable, Sendable {
     case cleanup, upgrade
     case diff(paths: [String], depth: SVNDepth? = nil)
     case classifiedDiff(paths: [String], ignoringWhitespace: Bool)
-    case log(paths: [String], limit: Int, beforeRevision: Int? = nil, startAtBase: Bool? = nil, search: String? = nil)
+    case log(paths: [String], limit: Int, beforeRevision: Int? = nil, startAtBase: Bool? = nil, search: String? = nil,
+             startingRevision: Int? = nil, earliestRevision: Int? = nil)
     case revisionLog(repositoryRoot: URL, revision: Int)
     case revisionSummary(repositoryRoot: URL, revision: Int)
     case revisionCopyDeletionSummary(repositoryRoot: URL, revision: Int, change: SVNChangedPath)

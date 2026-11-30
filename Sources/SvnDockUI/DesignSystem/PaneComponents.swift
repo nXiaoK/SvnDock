@@ -114,13 +114,14 @@ struct Banner: View {
     var actionEnabled: Bool
     var tintsBackground: Bool
     var symbol: String?
+    var secondaryAction: FileRowAction?
 
     @Environment(\.colorScheme) private var appearance
     @Environment(\.colorSchemeContrast) private var contrast
 
     init(_ kind: Kind, _ message: String, compactMessage: String? = nil,
          actionTitle: String? = nil, action: (() -> Void)? = nil, actionEnabled: Bool = true,
-         tintsBackground: Bool = true, symbol: String? = nil) {
+         tintsBackground: Bool = true, symbol: String? = nil, secondaryAction: FileRowAction? = nil) {
         self.kind = kind
         self.message = message
         self.compactMessage = compactMessage
@@ -129,6 +130,7 @@ struct Banner: View {
         self.actionEnabled = actionEnabled
         self.tintsBackground = tintsBackground
         self.symbol = symbol
+        self.secondaryAction = secondaryAction
     }
 
     var body: some View {
@@ -141,6 +143,9 @@ struct Banner: View {
             }
             .help(message)
             Spacer(minLength: 0)
+            if let secondaryAction {
+                Button(secondaryAction.title, action: secondaryAction.perform).buttonStyle(.link).fixedSize()
+            }
             if let actionTitle, let action {
                 Button(actionTitle, action: action)
                     .buttonStyle(.link)

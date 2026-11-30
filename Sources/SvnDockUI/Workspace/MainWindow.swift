@@ -251,9 +251,14 @@ struct MainWindow: View {
                 TextField(searchPrompt, text: filter)
                     .textFieldStyle(.plain)
                     .focused($searchFocused)
-                if let changes, !changes.filter.isEmpty {
-                    Button { changes.setFilter("") } label: {
-                        DesignIcon("xmark.circle.fill", label: "清除筛选")
+                    .help(history == nil ? WorkspaceCopy.filter : "按回车搜索说明、作者或路径，也可输入修订号")
+                    .onSubmit { history?.submitSearch() }
+                if !filter.wrappedValue.isEmpty {
+                    Button {
+                        if let history { history.clearSearch() }
+                        else { changes?.setFilter("") }
+                    } label: {
+                        DesignIcon("xmark.circle.fill", label: history == nil ? "清除筛选" : "清除搜索")
                     }
                     .buttonStyle(.borderless)
                     .foregroundStyle(.secondary)
@@ -263,7 +268,7 @@ struct MainWindow: View {
             .padding(.horizontal, DesignMetrics.small)
             .padding(.vertical, DesignMetrics.tight)
             .frame(width: DesignMetrics.searchWidth)
-            .disabled(changes == nil)
+            .disabled(changes == nil && history?.isAvailable != true)
         }
     }
 
@@ -272,8 +277,13 @@ struct MainWindow: View {
         return selected.changes
     }
 
+    private var history: HistoryModel? {
+        guard let selected = model.selected, selected.mode == .history else { return nil }
+        return selected.history
+    }
+
     private var focusSearchAction: (@MainActor () -> Void)? {
-        guard changes != nil else { return nil }
+        guard changes != nil || history?.isAvailable == true else { return nil }
         return { searchFocused = true }
     }
 
@@ -293,7 +303,8 @@ struct MainWindow: View {
     }
 
     private var filter: Binding<String> {
-        Binding(get: { changes?.filter ?? "" }, set: { changes?.setFilter($0) })
+        if let history { return Binding(get: { history.searchText }, set: history.setSearchText) }
+        return Binding(get: { changes?.filter ?? "" }, set: { changes?.setFilter($0) })
     }
 
     private var searchPrompt: String {

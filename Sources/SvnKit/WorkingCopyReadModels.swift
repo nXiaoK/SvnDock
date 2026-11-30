@@ -60,14 +60,26 @@ public struct LogQuery: Sendable {
     public let path: RelativePath
     public let limit: Int
     public let beforeRevision: Int?
+    public let startingRevision: Int?
     public let search: String?
+    public let author: String?
+    public let from: Date?
+    public let before: Date?
 
-    public init(path: RelativePath = .root, limit: Int = 100, beforeRevision: Int? = nil, search: String? = nil) {
+    public init(path: RelativePath = .root, limit: Int = 100, beforeRevision: Int? = nil,
+                startingRevision: Int? = nil, search: String? = nil, author: String? = nil,
+                from: Date? = nil, before: Date? = nil) {
         self.path = path
         self.limit = limit
         self.beforeRevision = beforeRevision
+        self.startingRevision = startingRevision
         self.search = search
+        self.author = author
+        self.from = from
+        self.before = before
     }
+
+    var isFiltered: Bool { search?.isEmpty == false || author != nil || from != nil || before != nil }
 }
 
 public struct LogPage: Sendable {

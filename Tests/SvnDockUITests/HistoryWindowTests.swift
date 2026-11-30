@@ -8,6 +8,28 @@ import TestSupport
 @Suite(.serialized)
 struct HistoryWindowTests {
     @Test(arguments: WindowSnapshot.testDarkModes)
+    func capturesHistorySearchAndDirectJump(dark: Bool) async throws {
+        let fixture = try await Sandbox().fixture(.history, small: true)
+        let expected: HistoryFixtureExpected = try fixture.expected()
+        let app = try await appWithFixtures([fixture])
+        let copy = try #require(app.selected)
+        copy.setMode(.history)
+        await copy.history.waitForPage()
+        copy.history.setSearchText("过期任务")
+        await copy.history.submitSearch()?.value
+        #expect(copy.history.revisions.map(\.number) == [expected.base + 2, expected.base, 4, 3, 2])
+        let window = WindowSnapshot(MainWindow(model: app), appearance: dark ? .dark : .light)
+        defer { window.close() }
+        try assertHistoryPNG(await window.save("history-search", milestone: "M3"))
+        #expect(try historyTable(in: window).numberOfRows == 5)
+        copy.history.setSearchText("r123")
+        await copy.history.submitSearch()?.value
+        await window.layout()
+        #expect(copy.history.selection == [123])
+        #expect(try historyTable(in: window).selectedRow >= 0)
+    }
+
+    @Test(arguments: WindowSnapshot.testDarkModes)
     func capturesHistoryListWithNativePagination(dark: Bool) async throws {
         let sandbox = try Sandbox()
         async let historyFixture = sandbox.fixture(.history, small: dark)

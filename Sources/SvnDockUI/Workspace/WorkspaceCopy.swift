@@ -21,7 +21,7 @@ enum WorkspaceCopy {
     static let activity = "活动"
     static let more = "更多"
     static let filter = "筛选文件"
-    static let searchHistory = "搜索历史"
+    static let searchHistory = "搜索历史或输入修订号"
 
     @MainActor static func copyToPasteboard(_ text: String) {
         NSPasteboard.general.clearContents()

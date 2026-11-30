@@ -145,6 +145,9 @@ struct CommitWindowTests {
         #expect(changes.recentCommitMessages == [message])
         #expect(copy.counts?.lineEndings == 100)
         #expect(copy.lineEndingPreview.eligibleCount == 0)
+        await copy.showHistory(at: summary.revision)?.value
+        #expect(copy.mode == .history)
+        #expect(copy.history.selection == [summary.revision])
         await app.flushDrafts()
         #expect(FileManager.default.fileExists(atPath: sandbox.root.path))
     }

@@ -335,23 +335,30 @@ public struct SVNCommandBuilder: Sendable {
                 arguments.append(contentsOf: ["--", path])
             }
 
-        case let .log(paths, limit, beforeRevision, startAtBase, search):
+        case let .log(paths, limit, beforeRevision, startAtBase, search, startingRevision, requestedEarliest):
             guard (1...10_000).contains(limit) else {
                 throw SVNCommandBuilderError.invalidLogLimit(limit)
             }
+            let earliestRevision = requestedEarliest ?? 1
+            try validateHistoryRevision(earliestRevision)
             let revisionRange: String
             if let beforeRevision {
                 guard beforeRevision >= 0 else {
                     throw SVNCommandBuilderError.invalidRevision(beforeRevision)
                 }
-                guard beforeRevision > 1 else {
+                guard beforeRevision > earliestRevision else {
                     throw SVNCommandBuilderError.invalidArgument("log cursor has no earlier revisions")
                 }
                 // The exclusive cursor is reduced only after validation; even
                 // Int.min cannot overflow, and Int.max remains safe.
-                revisionRange = "\(beforeRevision - 1):1"
+                revisionRange = "\(beforeRevision - 1):\(earliestRevision)"
+            } else if let startingRevision {
+                guard startingRevision >= earliestRevision else {
+                    throw SVNCommandBuilderError.invalidRevision(startingRevision)
+                }
+                revisionRange = "\(startingRevision):\(earliestRevision)"
             } else {
-                revisionRange = startAtBase == true ? "BASE:1" : "HEAD:1"
+                revisionRange = "\(startAtBase == true ? "BASE" : "HEAD"):\(earliestRevision)"
             }
             // For a working-copy path, Subversion otherwise defaults to
             // BASE:1 and hides commits newer than the local checkout.
@@ -363,7 +370,7 @@ public struct SVNCommandBuilder: Sendable {
             ]
             if let search, !search.isEmpty {
                 try validate(argument: search)
-                arguments.append(contentsOf: ["--search", search])
+                arguments.append(contentsOf: ["--verbose", "--search", search])
             }
             appendCommonOptions(to: &arguments)
             arguments.append("--")

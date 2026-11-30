@@ -144,13 +144,17 @@ public actor WorkingCopyEngine {
             if let cursor = query.beforeRevision, cursor <= 1 {
                 return .init(entries: [], nextBeforeRevision: nil, startsAtBase: false)
             }
+            if query.isFiltered {
+                return try await self.filteredLog(query, info: info, credentials: credentials)
+            }
             let entries: [SVNLogEntry]
             let startsAtBase: Bool
             do {
                 entries = try await self.client.log(query, in: self.copy, credentials: credentials)
                 startsAtBase = false
             } catch let error as SvnError where error.kind == .pathNotFound && query.beforeRevision == nil && query.path != .root {
-                entries = try await self.client.log(query, in: self.copy, startAtBase: true, credentials: credentials)
+                let fallback = LogQuery(path: query.path, limit: query.limit)
+                entries = try await self.client.log(fallback, in: self.copy, startAtBase: true, credentials: credentials)
                 startsAtBase = true
             }
             let candidate = entries.last?.revision

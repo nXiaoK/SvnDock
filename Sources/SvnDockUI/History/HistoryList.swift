@@ -7,13 +7,14 @@ struct HistoryList: NSViewRepresentable {
     let items: [HistoryListItem]
     let listID: UUID
     let selection: Set<Int>
+    var reveal: HistoryReveal?
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
     func makeNSView(context: Context) -> NSScrollView { context.coordinator.makeScrollView() }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
-        context.coordinator.update(items, id: listID, selection: selection)
+        context.coordinator.update(items, id: listID, selection: selection, reveal: reveal)
     }
 
     static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) { coordinator.detach() }
@@ -26,6 +27,7 @@ struct HistoryList: NSViewRepresentable {
         private var items: [HistoryListItem] = []
         private var indexes: [HistoryListItem.ID: Int] = [:]
         private var listID: UUID?
+        private var revealedID: UUID?
         private var updating = false
         private var needsPagingCheck = false
 
@@ -75,7 +77,7 @@ struct HistoryList: NSViewRepresentable {
             table = nil
         }
 
-        func update(_ items: [HistoryListItem], id: UUID, selection: Set<Int>) {
+        func update(_ items: [HistoryListItem], id: UUID, selection: Set<Int>, reveal: HistoryReveal?) {
             guard let table else { return }
             updating = true
             defer { updating = false }
@@ -102,6 +104,11 @@ struct HistoryList: NSViewRepresentable {
                 let clip = scroll.contentView
                 clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: NSPoint(x: 0, y: origin), size: clip.bounds.size)).origin)
                 scroll.reflectScrolledClipView(clip)
+            }
+            if let reveal, revealedID != reveal.id, let index = indexes[.revision(reveal.revision)] {
+                revealedID = reveal.id
+                table.scrollRowToVisible(index)
+                DispatchQueue.main.async { [weak self] in self?.model.didReveal(reveal) }
             }
         }
 

@@ -11,8 +11,8 @@ struct CommitNotice: View {
         case .notCommitted(verified: false) where !copy.issues.contains(where: { $0.action == .commit }):
             Banner(.info, "没有提交", actionTitle: "关闭", action: copy.dismissCommitNotice)
         case .uncertain:
-            Banner(.warning, "无法核对提交结果，请查看历史", actionTitle: "重新核对",
-                   action: { copy.recheckCommit() }, actionEnabled: copy.operation == nil)
+            Banner(.warning, "无法核对提交结果", actionTitle: "查看历史", action: { copy.showHistory() },
+                   secondaryAction: copy.operation == nil ? .init(title: "重新核对", perform: { copy.recheckCommit() }) : nil)
         default:
             EmptyView()
         }
@@ -29,9 +29,16 @@ struct CommitResultPane: View {
                 Button("返回变更", action: copy.dismissCommitSummary).buttonStyle(.link)
             }
             VStack(alignment: .leading, spacing: DesignMetrics.normal) {
-                Label(title, systemImage: "checkmark.circle.fill")
-                    .font(DesignType.detailTitle)
-                    .accessibilityAddTraits(.isHeader)
+                HStack(spacing: DesignMetrics.small) {
+                    Image(systemName: "checkmark.circle.fill").accessibilityHidden(true)
+                    Text(summary.verified ? "已确认提交为" : "已提交为")
+                    Button(DesignFormat.revision(summary.revision)) { copy.showHistory(at: summary.revision) }
+                        .buttonStyle(.link)
+                        .help("查看此修订的历史")
+                }
+                .font(DesignType.detailTitle)
+                .accessibilityElement(children: .contain)
+                .accessibilityAddTraits(.isHeader)
                 Text("已提交 \(DesignFormat.count(summary.count)) 个文件")
                     .font(DesignType.body).foregroundStyle(.secondary)
             }
