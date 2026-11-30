@@ -62,7 +62,7 @@ public final class WindowSnapshot {
         var style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable]
         if orderForCapture { style.insert(.resizable) }
         let window = OffscreenWindow(contentRect: frame, styleMask: style,
-                                     backing: .buffered, defer: false)
+                                     backing: .buffered, defer: !orderForCapture)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: appearance.name)
         window.toolbarStyle = .unified

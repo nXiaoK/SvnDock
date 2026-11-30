@@ -43,7 +43,6 @@ final class AlignedTextGridView: NSView {
     init() {
         super.init(frame: .zero)
         clipsToBounds = true
-        wantsLayer = true
         ruler.clipsToBounds = true
         ruler.onJump = { [weak self] fraction in self?.jump(to: fraction) }
         addSubview(ruler)
@@ -291,7 +290,6 @@ final class TextGridPane: NSView {
         gutter.install(content.column, text: textView, theme: content.theme)
         super.init(frame: .zero)
         clipsToBounds = true
-        wantsLayer = true
         scrollView.borderType = .noBorder
         scrollView.scrollerStyle = .overlay
         scrollView.autohidesScrollers = true
@@ -304,8 +302,6 @@ final class TextGridPane: NSView {
         scrollView.contentView = clip
         scrollView.documentView = textView
         scrollView.contentView.clipsToBounds = true
-        textView.wantsLayer = true
-        gutter.wantsLayer = true
         addSubview(scrollView)
         addSubview(gutter)
     }
@@ -316,7 +312,6 @@ final class TextGridPane: NSView {
     func replaceDocument(with content: PreparedGridText) {
         let replacement = GridTextView(content)
         replacement.onExpand = textView.onExpand
-        replacement.wantsLayer = true
         textView = replacement
         gutter.install(content.column, text: replacement, theme: content.theme)
         scrollView.documentView = replacement

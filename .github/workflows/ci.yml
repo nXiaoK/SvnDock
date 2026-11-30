@@ -67,8 +67,7 @@ jobs:
           Scripts/test.sh -c release --skip-build --filter "$pattern" > "$profile_log" 2>&1 &
           tests=$!
           for attempt in {1..70}; do
-            helper="$(ps -Ao pid=,comm=,args= | awk -v pattern="$pattern" \
-              '$2 ~ /\/swiftpm-testing-helper$/ && /--test-bundle-path/ && /SvnDockUITests/ && index($0, pattern) {print $1; exit}')"
+            helper="$(ps -Ao pid=,comm= | awk '$NF ~ /(^|\/)swiftpm-testing-helper$/ {print $1; exit}')"
             if [[ -n "$helper" ]]; then
               sample "$helper" 8 1 -file "$trace" || true
               break
@@ -82,6 +81,8 @@ jobs:
             awk '/Thread_[0-9]+: Main Thread/ { main = 1; next }
                  main && /^    [0-9]+ Thread_/ { exit }
                  main && /SkyLight|QuartzCore|NSDisplayCycle|SvnDockUITests/ && count++ < 120 { print }' "$trace"
+          else
+            echo "No sample was captured from the comparison test helper."
           fi
 
       - name: Verify comparison snapshots and long-document scrolling

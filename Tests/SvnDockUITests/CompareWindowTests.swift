@@ -132,7 +132,7 @@ struct CompareWindowTests {
         let window = WindowSnapshot(nativeContent: grid, appearance: .light)
         defer { window.close() }
         try grid.present(#require(model.display), from: model, options: options, theme: theme)
-        await window.layout()
+        await window.layoutContent()
         #expect(!window.window.isVisible)
         let mountedPanes = grid.panes
 
