@@ -1,0 +1,253 @@
+import Foundation
+
+public struct SVNExecutableVersion: Sendable, Comparable, CustomStringConvertible {
+    public let major: Int
+    public let minor: Int
+    public let patch: Int
+
+    public var description: String { "\(major).\(minor).\(patch)" }
+
+    static let minimum = Self(major: 1, minor: 10, patch: 0)
+
+    init?(output: String) {
+        let token = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        let numbers = token.split(separator: "-", maxSplits: 1).first?.split(separator: ".")
+        guard let numbers, numbers.count == 3,
+              let major = Int(numbers[0]), let minor = Int(numbers[1]), let patch = Int(numbers[2]),
+              major >= 0, minor >= 0, patch >= 0 else { return nil }
+        self.init(major: major, minor: minor, patch: patch)
+    }
+
+    private init(major: Int, minor: Int, patch: Int) {
+        self.major = major
+        self.minor = minor
+        self.patch = patch
+    }
+
+    public static func < (lhs: Self, rhs: Self) -> Bool {
+        (lhs.major, lhs.minor, lhs.patch) < (rhs.major, rhs.minor, rhs.patch)
+    }
+}
+
+public struct SvnCredentials: Sendable {
+    public let username: String
+    let password: String
+
+    public init(username: String, password: String) {
+        self.username = username
+        self.password = password
+    }
+}
+
+struct SvnInvocationResult: Sendable {
+    let process: ProcessResult
+    let id: UUID
+
+    func parse<Value>(_ decode: (Data) throws -> Value) throws(SvnError) -> Value {
+        do { return try decode(process.standardOutput) }
+        catch { throw SvnError(kind: .other, detail: String(describing: error), invocationID: id) }
+    }
+}
+
+/// The command boundary. Only this layer adds configuration, credentials,
+/// deadlines and invocation logging to command-builder output.
+public struct SvnClient: Sendable {
+    public let executableURL: URL
+    private let configDirectory: URL?
+    private let log: any SvnLog
+    private let networkTimeout: Duration
+    private let runner: any ProcessRunning
+    private let disablePasswordStores: Bool
+
+    public init(executableURL: URL, configDirectory: URL? = nil, log: any SvnLog,
+                networkTimeout: Duration = .seconds(60), runner: any ProcessRunning = ProcessRunner()) {
+        let testing = ProcessInfo.processInfo.environment["SVNDOCK_TESTING"] == "1"
+            || NSClassFromString("XCTestCase") != nil
+            || CommandLine.arguments.contains { $0.hasSuffix(".xctest") }
+        precondition(!testing || configDirectory != nil, "Tests must inject a private SVN configuration")
+        self.executableURL = executableURL
+        self.configDirectory = configDirectory
+        self.log = log
+        self.networkTimeout = networkTimeout
+        self.runner = runner
+        disablePasswordStores = testing
+    }
+
+    public static func detect(
+        locator: SVNExecutableLocator = .init(), environment: [String: String] = ProcessInfo.processInfo.environment,
+        configDirectory: URL? = nil, log: any SvnLog, directory: URL? = nil
+    ) async throws(SvnError) -> Self {
+        let executable: URL
+        do { executable = try locator.locate(environment: environment) }
+        catch { throw SvnError(kind: .executableMissing, detail: String(describing: error)) }
+        let client = Self(executableURL: executable, configDirectory: configDirectory, log: log)
+        _ = try await client.version(in: directory)
+        return client
+    }
+
+    public func version(in directory: URL? = nil) async throws(SvnError) -> SVNExecutableVersion {
+        let result = try await execute(.init(executableURL: executableURL, arguments: ["--version", "--quiet"],
+                                             currentDirectoryURL: directory))
+        let output = result.process.standardOutputString
+        guard let version = SVNExecutableVersion(output: output), version >= .minimum else {
+            throw SvnError(kind: .unsupportedVersion, detail: output, invocationID: result.id)
+        }
+        return version
+    }
+
+    public func info(in workingCopy: WorkingCopy) async throws(SvnError) -> SVNInfo {
+        let result = try await run(.info, in: workingCopy)
+        return try result.parse(SVNXMLParser.parseInfo)
+    }
+
+    public func repositoryInfo(at url: URL, directory: URL? = nil, credentials: SvnCredentials? = nil,
+                               remember: Bool = false) async throws(SvnError) -> SVNInfo {
+        let target = try Self.repositoryArgument(url, at: .head)
+        let result = try await execute(invocation(["info", "--xml", "--", target], directory: directory),
+                                       network: !url.isFileURL, credentials: credentials, remember: remember)
+        return try result.parse(SVNXMLParser.parseInfo)
+    }
+
+    func run(_ operation: SVNOperationKind, in copy: WorkingCopy, paths: [RelativePath] = [],
+             network: Bool = false, credentials: SvnCredentials? = nil,
+             onOutput: (@Sendable (ProcessOutputChunk) -> Void)? = nil) async throws(SvnError) -> SvnInvocationResult {
+        let invocation: ProcessInvocation
+        do { invocation = try SVNCommandBuilder(executableURL: executableURL).makeInvocation(for: operation, in: copy) }
+        catch { throw SvnError(kind: .other, paths: paths, detail: String(describing: error)) }
+        return try await execute(invocation, workingCopyID: copy.id, paths: paths, network: network,
+                                 credentials: credentials, onOutput: onOutput)
+    }
+
+    func invocation(_ arguments: [String], directory: URL?, input: Data? = nil,
+                    files: [ProcessArgumentFile] = []) -> ProcessInvocation {
+        .init(executableURL: executableURL, arguments: arguments, currentDirectoryURL: directory,
+              environment: ["LC_ALL": "en_US.UTF-8", "LANG": "en_US.UTF-8"], standardInput: input, argumentFiles: files)
+    }
+
+    static func repositoryArgument(_ url: URL, at revision: SVNRevision) throws(SvnError) -> String {
+        do {
+            let validated = try SVNCheckout.repositoryURL(from: url.absoluteString)
+            if case let .number(value) = revision, value < 0 {
+                throw SVNCommandBuilderError.invalidRevision(value)
+            }
+            return validated.absoluteString + "@" + revision.commandLineValue
+        } catch {
+            throw SvnError(kind: .other, detail: String(describing: error))
+        }
+    }
+
+    func execute(
+        _ invocation: ProcessInvocation, workingCopyID: UUID? = nil, paths: [RelativePath] = [],
+        network: Bool = false, credentials: SvnCredentials? = nil, remember: Bool = false,
+        onOutput: (@Sendable (ProcessOutputChunk) -> Void)? = nil
+    ) async throws(SvnError) -> SvnInvocationResult {
+        let configured = try configure(invocation, credentials: credentials, remember: remember)
+        let id = UUID()
+        let startedAt = Date()
+        let clock = ContinuousClock()
+        let start = clock.now
+        let command = invocation.arguments.first == "--version" ? "version" : invocation.arguments.first ?? ""
+        let arguments = logArguments(configured, paths: paths, secret: credentials?.password)
+        var process: ProcessResult?
+        var failure: SvnError?
+        do {
+            let result = try await runProcess(configured, network: network, onOutput: onOutput)
+            process = result
+            if !result.succeeded {
+                let codes = SvnError.errorCodes(in: result.standardErrorString)
+                failure = SvnError(kind: SvnError.classify(codes, suppliedCredentials: credentials != nil), codes: codes,
+                                   paths: paths, detail: SvnRedaction.clean(result.standardErrorString, secret: credentials?.password),
+                                   invocationID: id, interrupted: result.terminationReason == .uncaughtSignal)
+            }
+        } catch {
+            let kind: SvnError.Kind
+            switch error {
+            case is CancellationError: kind = .cancelled
+            case is NetworkDeadline: kind = .timeout
+            default: kind = .other
+            }
+            failure = SvnError(kind: kind, paths: paths,
+                               detail: SvnRedaction.clean(String(describing: error), secret: credentials?.password),
+                               invocationID: id, interrupted: kind == .cancelled || kind == .timeout)
+        }
+        let elapsed = start.duration(to: clock.now).components
+        let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+        await log.record(.init(id: id, workingCopyID: workingCopyID, command: command, arguments: arguments,
+                               startedAt: startedAt, duration: seconds, exitCode: process?.terminationStatus,
+                               codes: failure?.codes ?? [], kind: failure?.kind))
+        if let failure { throw failure }
+        guard let process else { throw SvnError(kind: .other, paths: paths, invocationID: id) }
+        return .init(process: process, id: id)
+    }
+
+    private func configure(_ invocation: ProcessInvocation, credentials: SvnCredentials?,
+                           remember: Bool) throws(SvnError) -> ProcessInvocation {
+        var flags: [String] = []
+        var input = invocation.standardInput
+        if !invocation.arguments.contains("--non-interactive") { flags.append("--non-interactive") }
+        if let configDirectory { flags += ["--config-dir", configDirectory.path] }
+        if disablePasswordStores {
+            flags += ["--config-option", "config:auth:password-stores=", "--no-auth-cache"]
+        }
+        if let credentials {
+            let breaks = CharacterSet(charactersIn: "\r\n\0")
+            guard input == nil, !credentials.username.isEmpty,
+                  credentials.username.rangeOfCharacter(from: breaks) == nil,
+                  credentials.password.rangeOfCharacter(from: breaks) == nil else {
+                throw SvnError(kind: .other, detail: "invalid SVN credential input")
+            }
+            flags += ["--username", credentials.username, "--password-from-stdin"]
+            if !remember && !disablePasswordStores { flags.append("--no-auth-cache") }
+            input = Data((credentials.password + "\n").utf8)
+        }
+        var arguments = invocation.arguments
+        let insertionIndex = min(1, arguments.count)
+        arguments.insert(contentsOf: flags, at: insertionIndex)
+        let files = invocation.argumentFiles.map { file in
+            ProcessArgumentFile(argumentIndex: file.argumentIndex + (file.argumentIndex < insertionIndex ? 0 : flags.count),
+                                contents: file.contents)
+        }
+        return .init(executableURL: invocation.executableURL, arguments: arguments,
+                     currentDirectoryURL: invocation.currentDirectoryURL, environment: invocation.environment,
+                     standardInput: input, argumentFiles: files, outputByteLimit: invocation.outputByteLimit,
+                     outputRetention: invocation.outputRetention, inheritsEnvironment: invocation.inheritsEnvironment)
+    }
+
+    private func logArguments(_ invocation: ProcessInvocation, paths: [RelativePath], secret: String?) -> [String] {
+        let pathsAreSummarized = paths.count > 5
+        let arguments = pathsAreSummarized ? Array(invocation.arguments.prefix { $0 != "--" }) : invocation.arguments
+        let inputFiles = Set(invocation.argumentFiles.map(\.argumentIndex))
+        var result = arguments.enumerated().dropFirst().map { index, argument in
+            if arguments[index - 1] == "--username" { return "<credential>" }
+            if inputFiles.contains(index) { return "<private file>" }
+            return SvnRedaction.clean(argument, secret: secret)
+        }
+        if let pathsInFile = invocation.arguments.firstIndex(of: "--targets"), !pathsAreSummarized,
+           inputFiles.contains(pathsInFile + 1) {
+            result.append(contentsOf: paths.map { SvnRedaction.clean($0.value, secret: secret) })
+        }
+        if pathsAreSummarized { result.append("<\(paths.count) paths>") }
+        return result
+    }
+
+    private struct NetworkDeadline: Error {}
+
+    private func runProcess(_ invocation: ProcessInvocation, network: Bool,
+                            onOutput: (@Sendable (ProcessOutputChunk) -> Void)?) async throws -> ProcessResult {
+        let run: @Sendable () async throws -> ProcessResult = {
+            if let onOutput { return try await runner.run(invocation, onOutput: onOutput) }
+            return try await runner.run(invocation)
+        }
+        guard network else { return try await run() }
+        return try await withThrowingTaskGroup(of: ProcessResult.self) { group in
+            group.addTask(operation: run)
+            group.addTask {
+                try await Task.sleep(for: networkTimeout)
+                throw NetworkDeadline()
+            }
+            defer { group.cancelAll() }
+            guard let result = try await group.next() else { throw CancellationError() }
+            return result
+        }
+    }
+}

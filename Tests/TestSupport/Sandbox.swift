@@ -18,11 +18,12 @@ public final class Sandbox: Sendable {
     public let paths: AppPaths
 
     public init() throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("svndock-fixture-" + UUID().uuidString, isDirectory: true)
-            .resolvingSymlinksInPath()
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
+        let temporary = ProcessInfo.processInfo.environment["TMPDIR"]
+            .map { URL(fileURLWithPath: $0, isDirectory: true) } ?? FileManager.default.temporaryDirectory
+        let directory = temporary.appendingPathComponent("svndock-fixture-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
+        let root = directory.resolvingSymlinksInPath()
         self.root = root
         configDirectory = root.appendingPathComponent("svn-config", isDirectory: true)
         paths = AppPaths(

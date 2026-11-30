@@ -173,6 +173,7 @@ public enum CommitVerification: Sendable { case committed(revision: Int), notCom
 （最近 500 条，供活动面板）和滚动日志文件（`~/Library/Logs/SvnDock/svn.log`，单文件 2 MiB，保留 5 个）。
 每条记录：调用编号、工作副本编号、子命令与参数（URL 中的用户信息被剥离，文件列表超过 5 个时只记数量）、
 开始时间、耗时、退出码、错误码。测试中日志目录由沙盒注入。
+网络命令默认在 60 秒到期时终止子进程，返回 `timeout`；测试可注入更短的期限。
 
 ## 4. SvnDockShared
 
