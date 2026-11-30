@@ -152,6 +152,9 @@ M0 不打包。
 
 - 设置各页补齐；首次运行引导（登录时启动、Finder 扩展启用）。
 - 可访问性复核（VoiceOver 标签、键盘可达、增强对比度）与性能复核（10 万条状态项夹具）。
+- 复核历史详情切换修订时的界面合成耗时（开发机约 17 ms，CI 运行器 37–49 ms）。
+- 复核追溯视图的长代码行，目前仅截断显示。
+- 在“始终显示滚动条”的设置下复核各窗格布局。
 - 删除 `Legacy/`；更新 `README.md`、`README.zh-CN.md`、`Docs/Architecture.md`、`CHANGELOG.md`、`ROADMAP.md`、`DESIGN.md`
   （由 02-Product-Design 取代）；清理不再需要的旧文档。
 - 版本 1.0.0；发布工作流改用新脚本；向 `main` 提交合并请求。
