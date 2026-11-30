@@ -40,13 +40,16 @@ jobs:
         run: Scripts/check-source.py
 
       - name: Run tests
-        run: Scripts/test.sh -c release --skip 'fullFixtureMeetsBudgetAndInvalidatesOnlyTheEditedFile|fullFixturePreservesChangesAndMeetsRefreshBudget'
+        run: Scripts/test.sh -c release --skip 'fullFixtureMeetsBudgetAndInvalidatesOnlyTheEditedFile|fullFixturePreservesChangesAndMeetsRefreshBudget|CompareWindowTests'
 
       - name: Measure classification without other fixture workloads
         run: Scripts/test.sh -c release --skip-build --filter fullFixtureMeetsBudgetAndInvalidatesOnlyTheEditedFile
 
       - name: Measure model start and refresh without other fixture workloads
         run: Scripts/test.sh -c release --skip-build --filter fullFixturePreservesChangesAndMeetsRefreshBudget
+
+      - name: Verify comparison windows without other fixture workloads
+        run: Scripts/test.sh -c release --skip-build --filter CompareWindowTests
 
       - name: Build the ad-hoc application
         id: application
@@ -75,6 +78,13 @@ jobs:
               exit 1
             fi
             test "$(lipo -archs "$SVNDOCK_APP/Contents/MacOS/SvnDock")" = "$(uname -m)"
-            test "$(/usr/libexec/PlistBuddy -c "Print SvnDockSourceRevision" "$SVNDOCK_APP/Contents/Info.plist")" = "$(git rev-parse HEAD)"
+            info="$SVNDOCK_APP/Contents/Info.plist"
+            test "$(/usr/libexec/PlistBuddy -c "Print SvnDockSourceRevision" "$info")" = "$(git rev-parse HEAD)"
+            test "$(/usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" "$info")" = "com.svndock.app.preview"
+            test "$(/usr/libexec/PlistBuddy -c "Print CFBundleDisplayName" "$info")" = "SvnDock Preview"
+            if /usr/libexec/PlistBuddy -c "Print CFBundleURLTypes" "$info" >/dev/null 2>&1 || [[ -d "$SVNDOCK_APP/Contents/PlugIns" ]]; then
+              echo "Preview app declares URL schemes or contains an embedded extension." >&2
+              exit 1
+            fi
             (cd "$TMPDIR" && "$SVNDOCK_APP/Contents/MacOS/SvnDock" --self-check)
           '

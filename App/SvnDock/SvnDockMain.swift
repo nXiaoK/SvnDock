@@ -19,7 +19,8 @@ struct SvnDockMain {
             print("SvnDock bundle version is missing")
             return 1
         }
-        print("SvnDock \(version) (\(build))")
+        let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "SvnDock"
+        print("\(name) \(version) (\(build))")
         let env = ProcessInfo.processInfo.environment
         let paths = [env["SVNDOCK_SVN_PATH"]].compactMap { $0 } + [
             "/opt/homebrew/bin/svn", "/usr/local/bin/svn", "/opt/local/bin/svn", "/usr/bin/svn"

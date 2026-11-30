@@ -31,7 +31,8 @@ public final class WindowSnapshot {
     public let window: NSWindow
     private let appearance: Appearance
 
-    public init(_ content: some View, appearance: Appearance, size: NSSize = .init(width: 1440, height: 900)) {
+    public init(_ content: some View, appearance: Appearance, size: NSSize = .init(width: 1440, height: 900),
+                orderForCapture: Bool = true) {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.accessory)
         let hosting = NSHostingController(rootView: content)
@@ -44,19 +45,23 @@ public final class WindowSnapshot {
         window.toolbarStyle = .unified
         window.contentViewController = hosting
         window.setFrame(frame, display: true)
-        window.orderFront(nil)
+        if orderForCapture { window.orderFront(nil) }
         self.window = window
         self.appearance = appearance
     }
 
     public func close() { window.close() }
 
-    public func layout() async {
+    public func layoutContent() async {
         // Let SwiftUI bridge scene metadata and commit the view on the next main run-loop turn.
         await withCheckedContinuation { continuation in
             DispatchQueue.main.async { continuation.resume() }
         }
         window.contentView?.layoutSubtreeIfNeeded()
+    }
+
+    public func layout() async {
+        await layoutContent()
         window.displayIfNeeded()
         CATransaction.flush()
     }

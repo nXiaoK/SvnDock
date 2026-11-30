@@ -4,9 +4,9 @@ public struct AppPaths: Sendable {
     public let applicationSupport: URL
     public let logs: URL
 
-    public init(applicationSupport: URL, logs: URL) {
+    public init(applicationSupport: URL, logs: URL? = nil) {
         self.applicationSupport = applicationSupport
-        self.logs = logs
+        self.logs = logs ?? applicationSupport.appendingPathComponent("State/Logs", isDirectory: true)
     }
 
     public var state: URL { applicationSupport.appendingPathComponent("State", isDirectory: true) }
@@ -24,9 +24,6 @@ public struct AppPaths: Sendable {
         )
 
         let library = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library", isDirectory: true)
-        return Self(
-            applicationSupport: library.appendingPathComponent("Application Support/SvnDock", isDirectory: true),
-            logs: library.appendingPathComponent("Logs/SvnDock", isDirectory: true)
-        )
+        return Self(applicationSupport: library.appendingPathComponent("Application Support/SvnDock", isDirectory: true))
     }
 }

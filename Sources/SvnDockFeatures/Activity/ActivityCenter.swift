@@ -3,7 +3,7 @@ import Observation
 import SvnKit
 
 public enum ActivityAction: String, Codable, Sendable { case refresh, checkServer, compare, copyPatch }
-public enum ActivityStage: Sendable { case readingStatus, classifying, checkingServer, readingFile, readingPatch }
+public enum ActivityStage: Sendable { case readingStatus, classifying, checkingServer, readingFile, comparing, readingPatch }
 public enum ActivityResult: String, Codable, Sendable { case succeeded, failed, cancelled }
 
 public struct ActivityProgress: Identifiable, Sendable {
@@ -109,6 +109,7 @@ public final class ActivityCenter {
     public private(set) var records: [ActivityRecord] = []
     public private(set) var isPanelPresented = false
     public private(set) var expanded: Set<UUID> = []
+    public private(set) var hasRunningOperations = false
     public var hasUnreadFailures: Bool { !unread.isEmpty }
 
     private var unread: Set<UUID> = []
@@ -155,6 +156,7 @@ public final class ActivityCenter {
             if let self {
                 running.append(ActivityProgress(id: id, copyID: copyID, copyName: name, action: action,
                                                 detail: detail, startedAt: .now, stage: stage))
+                if !hasRunningOperations { hasRunningOperations = true }
                 stoppers[id] = stop
                 await log.begin(id)
             }
@@ -173,6 +175,7 @@ public final class ActivityCenter {
         let commands = await log.finish(id)
         guard let index = running.firstIndex(where: { $0.id == id }) else { return }
         let operation = running.remove(at: index)
+        if running.isEmpty { hasRunningOperations = false }
         stoppers[id] = nil
         let record = ActivityRecord(id: id, copyID: operation.copyID, copyName: operation.copyName, action: operation.action,
                                     detail: operation.detail, finishedAt: finishedAt,

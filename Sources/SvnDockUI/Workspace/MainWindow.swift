@@ -17,7 +17,10 @@ struct MainWindow: View {
         } content: {
             content
                 .background {
-                    if restoresColumns { ColumnRestoration() }
+                    if restoresColumns {
+                        ColumnRestoration(widths: model.columnWidths, ready: model.loadState == .ready,
+                                          resized: model.rememberColumnWidths)
+                    }
                 }
                 .background(DesignColor.canvas)
                 .navigationSplitViewColumnWidth(min: DesignMetrics.contentMinimum, ideal: DesignMetrics.contentIdeal,
@@ -42,7 +45,7 @@ struct MainWindow: View {
                 }
             }
         }
-        .navigationTitle(model.selected?.name ?? "SvnDock")
+        .navigationTitle(model.selected?.name ?? WorkspaceCopy.productName)
         .navigationSubtitle(model.selected.map(WorkspaceCopy.subtitle) ?? "")
         .toolbar { toolbar }
         .focusedSceneValue(\.svndockSearch, focusSearchAction)
@@ -71,7 +74,7 @@ struct MainWindow: View {
             if copy.mode == .changes {
                 switch copy.changes.selection.count {
                 case 0:
-                    OverviewPane(copy: copy, recent: model.activity.recent(for: copy.id))
+                    OverviewPane(copy: copy, activity: model.activity)
                 case 1:
                     ComparePane(copy: copy, app: model).id(copy.id)
                 default:
@@ -204,27 +207,6 @@ struct MainWindow: View {
     }
 }
 
-private struct ColumnRestoration: NSViewRepresentable {
-    func makeNSView(context: Context) -> Marker { Marker() }
-
-    func updateNSView(_ view: Marker, context: Context) {}
-
-    final class Marker: NSView {
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            guard window != nil else { return }
-            var ancestor = superview
-            while let view = ancestor {
-                if let split = view as? NSSplitView, split.arrangedSubviews.count == 3 {
-                    if split.autosaveName == nil { split.autosaveName = "SvnDock.MainWindow.Columns" }
-                    return
-                }
-                ancestor = view.superview
-            }
-        }
-    }
-}
-
 @MainActor
 public struct SvnDockScene: Scene {
     @State private var model = AppModel.standard()
@@ -232,7 +214,7 @@ public struct SvnDockScene: Scene {
     public init() {}
 
     public var body: some Scene {
-        Window("SvnDock", id: "main") {
+        Window(WorkspaceCopy.productName, id: "main") {
             MainWindow(model: model, restoresColumns: true)
                 .task { await model.start() }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in

@@ -245,8 +245,8 @@ WorkingCopyModel                             每个工作副本一个，存活�
 | 每个工作副本的状态快照、分类缓存、草稿、界面状态 | `…/SvnDock/State/<id>.json` | 带 `schemaVersion` 的 JSON，原子写；无法解码时丢弃并重建 |
 | 活动记录（最近 50 条） | `…/SvnDock/State/activity.json` | 同上 |
 | 换行符保持日志 | `…/SvnDock/State/eol-journal/` | 见 §7 |
-| 偏好 | `UserDefaults` | 仅小的标量 |
-| 日志 | `~/Library/Logs/SvnDock/` | 文本 |
+| 预览期比较偏好与分栏位置 | `…/SvnDock/State/comparison.json` 和 `State/window.json` | 原子写 JSON |
+| 日志 | 预览期 `…/SvnDock/State/Logs/`，M5 起 `~/Library/Logs/SvnDock/` | 文本 |
 
 所有路径来自注入的 `AppPaths`。A3 在 `SvnDockShared` 中建立路径值类型，供测试沙盒注入；
 引擎只接收自己需要的目录。测试必须注入临时目录；在测试进程里使用默认路径会触发断言失败。
@@ -303,6 +303,7 @@ BASE 的行尾符全部是同一种 X；工作文件的行尾符全部是另一�
 - 标识分两个阶段。**预览期（M1–M4）**：Bundle ID 为 `com.svndock.app.preview`，显示名称“SvnDock Preview”，
   不声明任何 URL scheme，不内嵌 Finder 扩展。这样预览版可以与维护者已安装的 0.5.0 并存，不会抢走 `svndock://`，
   也不影响旧的 Finder 扩展。预览版只读取旧的 `registered-roots.json`，自己的数据只写入 `Shared/` 与 `State/`。
+  预览版为 svn 提供 `State/svn-config/`，单独记录到 `State/Logs/`，通过 `State/window.json` 记忆分栏而禁用系统窗口恢复。
   **M5 起**恢复 `com.svndock.app` 与 `com.svndock.app.finder`、URL scheme `svndock`，并接管旧版本。
 - 删除：`build-local-signed-app.sh`、`build-release-app.sh`、`package-dist.sh`、`test-app-regressions.sh`、
   `test-finder-regressions.sh`、`check-test-registration.py` 及其辅助脚本；同步更新 `AGENTS.md` 中的脚本名。
@@ -329,7 +330,8 @@ BASE 的行尾符全部是同一种 X；工作文件的行尾符全部是另一�
   数据来自夹具），等待模型就绪事件后用 `CGWindowListCreateImage` 抓取窗口本身，写入
   `.build/snapshots/<里程碑>/<名称>-<light|dark>.png`。每个界面切片规定必须产出的快照。
   快照测试同时做结构断言（例如并排两栏的行数相等、第 i 行的纵坐标一致、文本容器不裁切）。
-- 性能预算使用 Apple Silicon 的 Release 构建。CI 单独运行全量分类基准，避免同时生成其他夹具干扰计时。
+- 性能预算使用 Apple Silicon 的 Release 构建。CI 单独运行全量分类和比较窗口基准，避免同时生成其他夹具干扰计时。
+  打开比较的计时使用未提交给 WindowServer 显示的原生测试窗口，止于文本网格完成布局。实际窗口抓取在快照检查中单独完成。
 
 | 场景 | 预算 |
 | --- | --- |

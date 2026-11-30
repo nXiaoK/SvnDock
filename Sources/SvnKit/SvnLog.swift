@@ -27,15 +27,18 @@ public protocol SvnLog: Sendable {
 public actor DefaultSvnLog: SvnLog {
     private let directory: URL
     private let maximumFileSize: UInt64
-    private let logger = Logger(subsystem: "com.svndock.app", category: "svn")
+    private let logger: Logger
     private let encoder = JSONEncoder()
     private var recent: [SvnLogEntry] = []
 
-    public init(directory: URL) { self.init(directory: directory, maximumFileSize: 2 * 1024 * 1024) }
+    public init(directory: URL, subsystem: String = "com.svndock.app") {
+        self.init(directory: directory, maximumFileSize: 2 * 1024 * 1024, subsystem: subsystem)
+    }
 
-    init(directory: URL, maximumFileSize: UInt64) {
+    init(directory: URL, maximumFileSize: UInt64, subsystem: String = "com.svndock.app") {
         self.directory = directory
         self.maximumFileSize = maximumFileSize
+        logger = Logger(subsystem: subsystem, category: "svn")
         encoder.dateEncodingStrategy = .iso8601
     }
 

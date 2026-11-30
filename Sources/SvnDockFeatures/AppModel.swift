@@ -12,6 +12,7 @@ public final class AppModel {
     public private(set) var selectedID: UUID?
     public private(set) var loadState: LoadState = .loading
     public private(set) var comparisonOptions = ComparisonOptions()
+    public private(set) var columnWidths: WorkspaceColumnWidths?
     public let activity: ActivityCenter
     public var selected: WorkingCopyModel? { workingCopies.first { $0.id == selectedID } }
 
@@ -21,15 +22,22 @@ public final class AppModel {
     private let makeReader: (RegisteredWorkingCopy, ClassificationCache?) -> any CopyReader
     private let orderTask = LatestTask()
     private let preferencesTask = LatestTask()
+    private let columnWidthsTask = LatestTask()
     private var starting = false
 
     public static func standard() -> AppModel { AppModel(paths: .standard()) }
 
     public convenience init(paths: AppPaths, svnConfigDirectory: URL? = nil) {
-        let log = ActivityInvocationLog(sink: DefaultSvnLog(directory: paths.logs))
-        let directory = svnConfigDirectory?.deletingLastPathComponent()
+        let subsystem = Bundle.main.bundleIdentifier ?? "com.svndock.app.preview"
+        let log = ActivityInvocationLog(sink: DefaultSvnLog(directory: paths.logs, subsystem: subsystem))
+        let config = svnConfigDirectory ?? paths.state.appendingPathComponent("svn-config", isDirectory: true)
+        let directory = config.deletingLastPathComponent()
         self.init(paths: paths, log: log, session: SvnSession {
-            try await SvnClient.detect(configDirectory: svnConfigDirectory, log: log, directory: directory)
+            if svnConfigDirectory == nil {
+                try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true,
+                                                        attributes: [.posixPermissions: 0o700])
+            }
+            return try await SvnClient.detect(configDirectory: config, log: log, directory: directory)
         })
     }
 
@@ -60,6 +68,7 @@ public final class AppModel {
         do {
             let registrations = try await registry.loadOrImport()
             comparisonOptions = await store.loadComparisonOptions()
+            columnWidths = await store.loadColumnWidths()
             await activity.restore()
             let restored = await store.load(registrations)
             try Task.checkCancellation()
@@ -103,6 +112,14 @@ public final class AppModel {
         guard loadState == .ready, !starting else { return }
         for copy in workingCopies { copy.refreshIfStale(at: date) }
     }
+
+    public func rememberColumnWidths(_ widths: WorkspaceColumnWidths) {
+        guard widths.isValid, widths != columnWidths else { return }
+        columnWidths = widths
+        columnWidthsTask.start { [store] in try? await store.saveColumnWidths(widths) }
+    }
+
+    func waitForSavedColumnWidths() async { await columnWidthsTask.wait() }
 
     public func selectNeighbor(_ direction: Int) {
         if let copy = neighbor(direction) { select(copy.id) }

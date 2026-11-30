@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import SvnDockFeatures
 import UniformTypeIdentifiers
@@ -8,12 +9,10 @@ struct ActivityToolbarIcon: View {
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
-        Group {
-            if activity.running.isEmpty {
-                Image(systemName: "waveform.path")
-            } else {
-                ProgressView().controlSize(.small)
-            }
+        let running = activity.hasRunningOperations
+        ZStack {
+            Image(systemName: "waveform.path").opacity(running ? 0 : 1)
+            Spinner(running: running).accessibilityHidden(true)
         }
         .frame(width: DesignMetrics.pillHeight, height: DesignMetrics.pillHeight)
         .overlay(alignment: .topTrailing) {
@@ -24,8 +23,26 @@ struct ActivityToolbarIcon: View {
             }
         }
         .accessibilityLabel(WorkspaceCopy.activity)
-        .accessibilityValue(activity.hasUnreadFailures ? "有未读失败" : activity.running.isEmpty ? "" : "正在执行操作")
+        .accessibilityValue(activity.hasUnreadFailures ? "有未读失败" : running ? "正在执行操作" : "")
         .help(WorkspaceCopy.activity)
+    }
+
+    private struct Spinner: NSViewRepresentable {
+        let running: Bool
+
+        func makeNSView(context: Context) -> NSProgressIndicator {
+            let spinner = NSProgressIndicator()
+            spinner.style = .spinning
+            spinner.controlSize = .small
+            spinner.isIndeterminate = true
+            spinner.isDisplayedWhenStopped = false
+            return spinner
+        }
+
+        func updateNSView(_ spinner: NSProgressIndicator, context: Context) {
+            if running { spinner.startAnimation(nil) }
+            else { spinner.stopAnimation(nil) }
+        }
     }
 }
 
@@ -171,6 +188,7 @@ enum ActivityCopy {
         case .classifying: "识别实际变更"
         case .checkingServer: "读取传入更改"
         case .readingFile: "读取文件内容"
+        case .comparing: "计算差异"
         case .readingPatch: "读取补丁"
         }
     }

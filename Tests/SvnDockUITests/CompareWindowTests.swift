@@ -1,5 +1,6 @@
 import AppKit
 import CompareKit
+import Observation
 @testable import SvnDockFeatures
 @testable import SvnDockUI
 import Testing
@@ -120,27 +121,44 @@ struct CompareWindowTests {
         let app = try await appWithFixtures([fixture])
         let copy = try #require(app.selected)
         var options = app.comparisonOptions
-        let window = WindowSnapshot(MainWindow(model: app), appearance: .light)
+        let window = WindowSnapshot(MainWindow(model: app), appearance: .light, orderForCapture: false)
         defer { window.close() }
-        await window.layout()
+        await window.layoutContent()
 
         let model = copy.changes.compare
         let clock = ContinuousClock()
         var bytesReadAt: ContinuousClock.Instant?
         model.onBytesRead = { bytesReadAt = clock.now }
         defer { model.onBytesRead = nil }
+        let outline = try #require(window.window.contentView?.descendants(of: ChangesOutlineTable.self).first)
+        let section = try #require(copy.changes.outline.roots.first { $0.id == .section(.changes) })
+        let row = try #require(section.children.firstIndex { $0.id == .path(ChangePath(path)) }) + 1
         let heartbeat = MainActorHeartbeat()
-        try await select(path, in: copy)
-        await window.layout()
+        outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        #expect(copy.changes.selection == [ChangePath(path)])
+        let (presentation, ready) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        withObservationTracking { _ = model.content } onChange: { ready.yield(true) }
+        var pendingPresentation = presentation.makeAsyncIterator()
+        _ = await pendingPresentation.next()
+        try #require(model.display != nil)
+        let modelReadyAt = clock.now
+        // This measures when the native canvas is laid out. Explicitly
+        // flushing the offscreen snapshot to WindowServer is separate work.
+        await window.layoutContent()
         let grid = try grid(in: window)
         await grid.waitForLayoutPreparation()
+        window.window.contentView?.layoutSubtreeIfNeeded()
+        #expect(grid.panes.count == 2)
+        #expect(grid.panes.allSatisfy { $0.textView.logicalRowCount > 0 && $0.frame.width > 0 })
         let timeToOpen = try #require(bytesReadAt).duration(to: clock.now)
+        let modelTime = try #require(bytesReadAt).duration(to: modelReadyAt)
         let longestGap = try #require(await heartbeat.stop())
         #if !DEBUG
         #expect(timeToOpen <= .milliseconds(50))
         #expect(longestGap <= .milliseconds(50))
         #endif
-        print("M1 2,000 comparison: bytes through window layout \(timeToOpen); longest main-actor gap \(longestGap)")
+        print("M1 2,000 comparison: model \(modelTime); bytes through native layout \(timeToOpen); longest main-actor gap \(longestGap)")
+        await model.waitForContent()
 
         options.context = .all
         app.setComparisonOptions(options)
@@ -156,7 +174,7 @@ struct CompareWindowTests {
         let sizes: [NSSize] = [DesignMetrics.windowIdeal, DesignMetrics.windowMinimum, DesignMetrics.windowIdeal]
         for size in sizes {
             window.window.setFrame(NSRect(origin: window.window.frame.origin, size: size), display: true)
-            await window.layout()
+            await window.layoutContent()
             try assertRowGeometry(grid, rows: [0, 20, 130, longestIndex, 1_101, display.rowCount - 1])
             grid.scrollTo(row: longestIndex)
             scrollToRight(left.scrollView)

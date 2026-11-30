@@ -176,26 +176,39 @@ public final class CompareModel {
         guard let reader else { content = .unavailable; return nil }
         return loadTask.start { [weak self, root, input, directoryPaths, forceLoad, activity] in
             do {
-                let read: @MainActor () async throws -> Input? = {
-                    try await Self.read(target, root: root, reader: reader, paths: directoryPaths,
-                                        previous: input, limit: forceLoad ? nil : Self.byteLimit)
+                let readAndPresent: @MainActor () async throws -> Void = { [weak self] in
+                    let result = try await Self.read(target, root: root, reader: reader, paths: directoryPaths,
+                                                     previous: input, limit: forceLoad ? nil : Self.byteLimit)
+                    try Task.checkCancellation()
+                    guard let self, let result else { return }
+                    self.input = result
+                    renderTask.cancel()
+                    let options = self.options
+                    let choices = self.choices
+                    if case .files = result.payload {
+                        if recording { activity.setStage(.comparing) }
+                        onBytesRead?()
+                    }
+                    let presentation = await Self.presentation(result.payload, options: options, choices: choices,
+                                                               previous: rendered, forceLoad: forceLoad, expansion: nil)
+                    try Task.checkCancellation()
+                    // Option changes start their own render for the same cached input.
+                    if options.diff == self.options.diff, options.context == self.options.context,
+                       options.sideBySide == self.options.sideBySide, choices == self.choices {
+                        publish(presentation)
+                    }
                 }
-                let result: Input?
                 if recording, let stop = self?.loadTask.stopper(reset: { [weak self] in
-                    if self?.input == nil { self?.content = .unavailable }
+                    self?.renderTask.cancel()
+                    if self?.display == nil { self?.content = .unavailable }
                 }) {
-                    result = try await activity.perform(.compare, stage: .readingFile, detail: target.row.path.value,
-                                                        stop: stop, operation: read)
+                    try await activity.perform(.compare, stage: .readingFile, detail: target.row.path.value,
+                                               stop: stop, operation: readAndPresent)
                 } else {
-                    result = try await read()
+                    try await readAndPresent()
                 }
                 try Task.checkCancellation()
-                guard let self else { return }
-                onFinished?(.compare, target.row.path, .success(()))
-                guard let result else { return }
-                self.input = result
-                if case .files = result.payload { onBytesRead?() }
-                render()
+                self?.onFinished?(.compare, target.row.path, .success(()))
             } catch {
                 guard !Task.isCancelled, let self else { return }
                 if input == nil || rendered == nil { content = .failed }
@@ -210,17 +223,22 @@ public final class CompareModel {
             let result = await Self.presentation(input.payload, options: options, choices: choices, previous: rendered,
                                                  forceLoad: forceLoad, expansion: expansion)
             guard let self, !Task.isCancelled else { return }
-            if case let .text(text) = result {
-                let row = viewport.flatMap { text.display.row(for: $0) } ?? firstVisibleRow
-                currentChange = text.display.changes.firstIndex { $0.upperBound > row }
-                    ?? max(0, text.display.changes.count - 1)
-                self.rendered = text
-                content = .text(text.display)
-            } else if case let .special(content) = result {
-                self.rendered = nil
-                currentChange = 0
-                self.content = content
-            }
+            publish(result)
+        }
+    }
+
+    private func publish(_ result: Presentation) {
+        switch result {
+        case .text(let text):
+            let row = viewport.flatMap { text.display.row(for: $0) } ?? firstVisibleRow
+            currentChange = text.display.changes.firstIndex { $0.upperBound > row }
+                ?? max(0, text.display.changes.count - 1)
+            rendered = text
+            content = .text(text.display)
+        case .special(let content):
+            rendered = nil
+            currentChange = 0
+            self.content = content
         }
     }
 
@@ -385,7 +403,7 @@ public final class CompareModel {
                 edits = LineDiff.compare(base, working, options: options.diff)
                 highlights = InlineHighlights(base: base, working: working, edits: edits)
             }
-            if let expansion, let old = previous?.layout {
+            if let expansion, let previous, previous.decoded.pairID == pair.id, let old = previous.layout {
                 layout = old.expanding(expansion.row, by: expansion.count)
             } else if options.sideBySide {
                 layout = .sideBySide(.init(left: base, right: working, changes: edits, context: options.context.lines))

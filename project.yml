@@ -25,7 +25,8 @@ targets:
       base:
         INFOPLIST_FILE: App/SvnDock/Info.plist
         GENERATE_INFOPLIST_FILE: NO
-        PRODUCT_BUNDLE_IDENTIFIER: com.svndock.app
+        PRODUCT_BUNDLE_IDENTIFIER: com.svndock.app.preview
+        SVNDOCK_DISPLAY_NAME: SvnDock Preview
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: '-'
         CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO

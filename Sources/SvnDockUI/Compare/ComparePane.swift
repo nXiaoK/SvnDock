@@ -16,8 +16,8 @@ struct ComparePane: View {
                 header(row)
                 switch model.content {
                 case .loading:
-                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .accessibilityLabel("正在读取文件")
+                    Text("正在读取文件…").font(DesignType.body).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 case .text(let display):
                     text(display, row: row)
                 case .oversized(let bytes, let lines):

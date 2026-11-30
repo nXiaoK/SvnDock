@@ -1,6 +1,18 @@
 import Foundation
 import SvnDockShared
 
+public struct WorkspaceColumnWidths: Codable, Equatable, Sendable {
+    public let sidebar: Double
+    public let content: Double
+
+    public init(sidebar: Double, content: Double) {
+        self.sidebar = sidebar
+        self.content = content
+    }
+
+    var isValid: Bool { sidebar.isFinite && content.isFinite && sidebar > 0 && content > 0 }
+}
+
 struct WorkingCopyState: Codable, Sendable {
     var schemaVersion = 1
     let path: String
@@ -59,8 +71,19 @@ actor WorkingCopyStateStore {
         try write(snapshot, to: activityFile)
     }
 
+    func loadColumnWidths() -> WorkspaceColumnWidths? {
+        guard let data = try? Data(contentsOf: windowFile),
+              let widths = try? JSONDecoder().decode(WorkspaceColumnWidths.self, from: data), widths.isValid else { return nil }
+        return widths
+    }
+
+    func saveColumnWidths(_ widths: WorkspaceColumnWidths) throws {
+        try write(widths, to: windowFile)
+    }
+
     private var comparisonFile: URL { paths.state.appendingPathComponent("comparison.json") }
     private var activityFile: URL { paths.state.appendingPathComponent("activity.json") }
+    private var windowFile: URL { paths.state.appendingPathComponent("window.json") }
 
     private func write(_ state: some Encodable, to file: URL) throws {
         try Task.checkCancellation()

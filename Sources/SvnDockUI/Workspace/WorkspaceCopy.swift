@@ -3,6 +3,7 @@ import SwiftUI
 import SvnDockFeatures
 
 enum WorkspaceCopy {
+    static let productName = "SvnDock Preview"
     static let changes = "变更"
     static let history = "历史"
     static let add = "添加已有工作副本…"

@@ -3,7 +3,7 @@ import SvnDockFeatures
 
 struct OverviewPane: View {
     let copy: WorkingCopyModel
-    var recent: [ActivityRecord] = []
+    var activity: ActivityCenter?
 
     var showsLineEndingTip: Bool { (copy.counts?.lineEndings ?? 0) >= 20 }
 
@@ -63,7 +63,6 @@ struct OverviewPane: View {
             Text(title).foregroundStyle(.secondary)
             Text(value ?? "—").lineLimit(1).truncationMode(.middle).help(value ?? title)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .textSelection(.enabled)
             if let value {
                 Button { WorkspaceCopy.copyToPasteboard(value) } label: {
                     DesignIcon("document.on.document", label: "复制" + title)
@@ -125,7 +124,8 @@ struct OverviewPane: View {
     }
 
     private var recentActivity: some View {
-        VStack(alignment: .leading, spacing: DesignMetrics.small) {
+        let recent = activity?.recent(for: copy.id) ?? []
+        return VStack(alignment: .leading, spacing: DesignMetrics.small) {
             Text("最近活动").font(DesignType.paneTitle).accessibilityAddTraits(.isHeader)
             if recent.isEmpty {
                 Text("没有最近活动").font(DesignType.body).foregroundStyle(.secondary)
