@@ -26,7 +26,8 @@ struct MainWindowTests {
 
     @Test func sidebarWithFixtureCounts() async throws {
         let sandbox = try Sandbox()
-        let app = try await fixtureApp(sandbox)
+        let app = try await fixtureApp(sandbox, start: false)
+        try await assertRefreshPerformance(app)
         let incoming = try #require(app.workingCopies.first { $0.name == "incoming" })
         let conflicts = try #require(app.workingCopies.first { $0.name == "conflicts" })
         #expect(app.workingCopies.map(\.name) == ["eol-noise", "conflicts", "incoming", "missing"])
@@ -36,7 +37,6 @@ struct MainWindowTests {
         #expect(incoming.incoming?.count == 3)
         #expect(app.selected?.mode == .changes)
         let copy = try #require(app.selected)
-        try await assertRefreshPerformance(app, copy: copy)
         for appearance in WindowSnapshot.Appearance.allCases {
             await copy.changes.setStyle(.flat)?.value
             copy.changes.setExpanded(.section(.lineEndings), to: false)
@@ -59,16 +59,20 @@ struct MainWindowTests {
         }
     }
 
-    private func assertRefreshPerformance(_ app: AppModel, copy: WorkingCopyModel) async throws {
+    private func assertRefreshPerformance(_ app: AppModel) async throws {
         // Keep the native outline mounted while measuring the refresh and
         // its layout updates, without offscreen WindowServer composition.
         let window = WindowSnapshot(MainWindow(model: app), appearance: .light, orderForCapture: false)
         defer { window.close() }
+        await window.layoutContent()
+        await app.start()
+        let copy = try #require(app.selected)
         copy.changes.setExpanded(.section(.lineEndings), to: true)
         await window.layoutContent()
         let outline = try #require(window.window.contentView?.descendants(of: ChangesOutlineTable.self).first)
         let scroll = try #require(outline.enclosingScrollView)
         #expect(outline.numberOfRows == 1_979)
+        #expect(!window.window.isVisible)
         scroll.contentView.scroll(to: NSPoint(x: 0, y: outline.rect(ofRow: 150).minY + 7))
         scroll.reflectScrolledClipView(scroll.contentView)
         await window.layout()
@@ -226,22 +230,22 @@ struct MainWindowTests {
 }
 
 @MainActor
-func fixtureApp(_ sandbox: Sandbox) async throws -> AppModel {
+func fixtureApp(_ sandbox: Sandbox, start: Bool = true) async throws -> AppModel {
     async let eol = sandbox.fixture(.eolNoise)
     async let conflicts = sandbox.fixture(.conflicts)
     async let incoming = sandbox.fixture(.incoming)
     async let missing = sandbox.fixture(.missing)
-    return try await appWithFixtures([eol, conflicts, incoming, missing])
+    return try await appWithFixtures([eol, conflicts, incoming, missing], start: start)
 }
 
 @MainActor
-func appWithFixtures(_ fixtures: [Fixture]) async throws -> AppModel {
+func appWithFixtures(_ fixtures: [Fixture], start: Bool = true) async throws -> AppModel {
     let sandbox = try #require(fixtures.first?.sandbox)
     let registry = WorkingCopyRegistry(location: .init(paths: sandbox.paths))
     try await registry.save(fixtures.enumerated().map { index, fixture in
         .init(id: UUID(), path: fixture.workingCopy.path, name: fixture.root.lastPathComponent, order: index)
     })
     let app = AppModel(paths: sandbox.paths, svnConfigDirectory: sandbox.configDirectory)
-    await app.start()
+    if start { await app.start() }
     return app
 }

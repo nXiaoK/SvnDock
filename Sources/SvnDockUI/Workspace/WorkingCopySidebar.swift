@@ -114,7 +114,10 @@ private struct WorkingCopyRow: View {
         let count = copy.counts.map { CountPill.Kind.count($0.changes) } ?? .unread
         return ZStack(alignment: .trailing) {
             CountPill(count).opacity(busy ? 0 : 1).accessibilityHidden(busy)
-            if busy { CountPill(.working) }
+            OperationSpinner(running: busy)
+                .frame(width: DesignMetrics.pillHeight, height: DesignMetrics.pillHeight)
+                .accessibilityLabel("正在执行操作")
+                .accessibilityHidden(!busy)
         }
     }
 

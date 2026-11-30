@@ -40,6 +40,7 @@ jobs:
         run: Scripts/check-source.py
 
       - name: Run tests
+        id: tests
         run: Scripts/test.sh -c release --skip 'fullFixtureMeetsBudgetAndInvalidatesOnlyTheEditedFile|fullFixturePreservesChangesAndMeetsRefreshBudget|sidebarWithFixtureCounts|CompareWindowTests'
 
       - name: Measure classification without other fixture workloads
@@ -52,6 +53,7 @@ jobs:
         run: Scripts/test.sh -c release --skip-build --filter sidebarWithFixtureCounts
 
       - name: Verify comparison windows without other fixture workloads
+        if: ${{ !cancelled() && steps.tests.outcome == 'success' }}
         run: Scripts/test.sh -c release --skip-build --filter CompareWindowTests
 
       - name: Build the ad-hoc application

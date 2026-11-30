@@ -62,6 +62,8 @@ struct ChangesOutline: NSViewRepresentable {
         private var projectionID: UUID?
         private var currentFilter = ""
         private var phase: ChangesModel.Phase = .idle
+        private var appliedSelection: Set<ChangePath> = []
+        private var appliedExpansion: [ChangeNodeID: Bool] = [:]
         private var updating = false
         private var collapsing = false
 
@@ -146,21 +148,27 @@ struct ChangesOutline: NSViewRepresentable {
                 }
             }
 
-            let movedExpansion = syncExpansion(outline, selection: selection, expansion: expansion)
-            if indentationChanged {
-                let rows = outline.rows(in: outline.visibleRect)
-                if rows.length > 0 {
-                    outline.reloadData(forRowIndexes: IndexSet(integersIn: rows.location..<(rows.location + rows.length)),
-                                       columnIndexes: IndexSet(integer: 0))
+            let needsOutlineSync = projectionChanged || indentationChanged
+                || selection != appliedSelection || expansion != appliedExpansion
+            if needsOutlineSync {
+                let movedExpansion = syncExpansion(outline, selection: selection, expansion: expansion)
+                if indentationChanged {
+                    let rows = outline.rows(in: outline.visibleRect)
+                    if rows.length > 0 {
+                        outline.reloadData(forRowIndexes: IndexSet(integersIn: rows.location..<(rows.location + rows.length)),
+                                           columnIndexes: IndexSet(integer: 0))
+                    }
                 }
+                let indexes = IndexSet(selection.compactMap { path in
+                    guard let item = items[.path(path)] else { return nil }
+                    let row = outline.row(forItem: item)
+                    return row >= 0 ? row : nil
+                })
+                if indexes != outline.selectedRowIndexes { outline.selectRowIndexes(indexes, byExtendingSelection: false) }
+                if filterChanged || projectionChanged || movedExpansion { restoreScroll(targetAnchor) }
+                appliedSelection = selection
+                appliedExpansion = expansion
             }
-            let indexes = IndexSet(selection.compactMap { path in
-                guard let item = items[.path(path)] else { return nil }
-                let row = outline.row(forItem: item)
-                return row >= 0 ? row : nil
-            })
-            if indexes != outline.selectedRowIndexes { outline.selectRowIndexes(indexes, byExtendingSelection: false) }
-            if filterChanged || projectionChanged || movedExpansion { restoreScroll(targetAnchor) }
             if projection.filter.isEmpty, let sectionReveal, let item = items[.section(sectionReveal.section)],
                outline.row(forItem: item) >= 0 {
                 restoreScroll(.init(node: item.id, offset: 0))

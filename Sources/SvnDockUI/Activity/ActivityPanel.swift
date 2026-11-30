@@ -12,7 +12,7 @@ struct ActivityToolbarIcon: View {
         let running = activity.hasRunningOperations
         ZStack {
             Image(systemName: "waveform.path").opacity(running ? 0 : 1)
-            Spinner(running: running).accessibilityHidden(true)
+            OperationSpinner(running: running).accessibilityHidden(true)
         }
         .frame(width: DesignMetrics.pillHeight, height: DesignMetrics.pillHeight)
         .overlay(alignment: .topTrailing) {
@@ -25,24 +25,6 @@ struct ActivityToolbarIcon: View {
         .accessibilityLabel(WorkspaceCopy.activity)
         .accessibilityValue(activity.hasUnreadFailures ? "有未读失败" : running ? "正在执行操作" : "")
         .help(WorkspaceCopy.activity)
-    }
-
-    private struct Spinner: NSViewRepresentable {
-        let running: Bool
-
-        func makeNSView(context: Context) -> NSProgressIndicator {
-            let spinner = NSProgressIndicator()
-            spinner.style = .spinning
-            spinner.controlSize = .small
-            spinner.isIndeterminate = true
-            spinner.isDisplayedWhenStopped = false
-            return spinner
-        }
-
-        func updateNSView(_ spinner: NSProgressIndicator, context: Context) {
-            if running { spinner.startAnimation(nil) }
-            else { spinner.stopAnimation(nil) }
-        }
     }
 }
 

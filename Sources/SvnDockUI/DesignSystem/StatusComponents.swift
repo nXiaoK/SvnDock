@@ -86,7 +86,9 @@ struct CountPill: View {
             case .unread:
                 DesignIcon("circle", label: "尚未读取").font(DesignType.secondary)
             case .working:
-                ProgressView().controlSize(.small).accessibilityLabel("正在执行操作")
+                OperationSpinner(running: true)
+                    .frame(width: DesignMetrics.pillHeight, height: DesignMetrics.pillHeight)
+                    .accessibilityLabel("正在执行操作")
             }
         }
         .font(DesignType.secondaryHeading.monospacedDigit())
@@ -108,6 +110,32 @@ struct CountPill: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
         .help(label)
+    }
+}
+
+struct OperationSpinner: NSViewRepresentable {
+    let running: Bool
+
+    final class Coordinator {
+        var running = false
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSProgressIndicator {
+        let spinner = NSProgressIndicator()
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.isIndeterminate = true
+        spinner.isDisplayedWhenStopped = false
+        return spinner
+    }
+
+    func updateNSView(_ spinner: NSProgressIndicator, context: Context) {
+        guard context.coordinator.running != running else { return }
+        context.coordinator.running = running
+        if running { spinner.startAnimation(nil) }
+        else { spinner.stopAnimation(nil) }
     }
 }
 

@@ -127,6 +127,7 @@ struct CompareWindowTests {
         let window = WindowSnapshot(MainWindow(model: app), appearance: .light, orderForCapture: false)
         defer { window.close() }
         await window.layout()
+        #expect(!window.window.isVisible)
 
         let model = copy.changes.compare
         let clock = ContinuousClock()
@@ -176,7 +177,7 @@ struct CompareWindowTests {
         let longestIndex = try #require(display.columns[0].cells.firstIndex { $0.line == longRow })
         let sizes: [NSSize] = [DesignMetrics.windowIdeal, DesignMetrics.windowMinimum, DesignMetrics.windowIdeal]
         for size in sizes {
-            window.window.setFrame(NSRect(origin: window.window.frame.origin, size: size), display: true)
+            window.window.setFrame(NSRect(origin: window.window.frame.origin, size: size), display: false)
             await window.layoutContent()
             try assertRowGeometry(grid, rows: [0, 20, 130, longestIndex, 1_101, display.rowCount - 1])
             grid.scrollTo(row: longestIndex)

@@ -37,14 +37,17 @@ public final class WindowSnapshot {
         NSApp.setActivationPolicy(.accessory)
         let hosting = NSHostingController(rootView: content)
         hosting.sceneBridgingOptions = [.toolbars, .title]
-        let frame = NSRect(origin: NSPoint(x: -30_000, y: -30_000), size: size)
+        // Only capture windows are ordered. Unordered native-layout tests
+        // can use regular screen coordinates without showing a window.
+        let origin = orderForCapture ? NSPoint(x: -30_000, y: -30_000) : .zero
+        let frame = NSRect(origin: origin, size: size)
         let window = OffscreenWindow(contentRect: frame, styleMask: [.titled, .closable, .resizable, .miniaturizable],
                                      backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: appearance.name)
         window.toolbarStyle = .unified
         window.contentViewController = hosting
-        window.setFrame(frame, display: true)
+        window.setFrame(frame, display: orderForCapture)
         if orderForCapture { window.orderFront(nil) }
         self.window = window
         self.appearance = appearance

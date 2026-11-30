@@ -197,7 +197,7 @@ public final class ChangesModel {
     private func readChanges() async throws {
         let scan = try await reader.readStatus(includeIgnored: showIgnored)
         try Task.checkCancellation()
-        info = scan.info
+        if info != scan.info { info = scan.info }
         phase = .classifying
         activity.setStage(.classifying)
         if cached == nil {
@@ -212,7 +212,8 @@ public final class ChangesModel {
         try Task.checkCancellation()
         cached = ClassifiedScan(scan: scan, classification: classification)
         data = settled
-        options.selection.formIntersection(settled.paths)
+        let availableSelection = selection.intersection(settled.paths)
+        if selection != availableSelection { options.selection = availableSelection }
         comparisonNeedsRescan = !comparisonActive
         updateComparison(rescan: true)
         lastRefreshed = scan.status.scannedAt
