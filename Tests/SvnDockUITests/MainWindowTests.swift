@@ -4,6 +4,7 @@ import Observation
 import SvnDockFeatures
 import SvnDockShared
 @testable import SvnDockUI
+import SwiftUI
 import Testing
 import TestSupport
 
@@ -60,9 +61,7 @@ struct MainWindowTests {
     }
 
     private func assertRefreshPerformance(_ app: AppModel) async throws {
-        // Keep the native outline mounted while measuring the refresh and
-        // its layout updates, without offscreen WindowServer composition.
-        let window = WindowSnapshot(MainWindow(model: app), appearance: .light, orderForCapture: false)
+        let window = WindowSnapshot(RefreshOutline(app: app), appearance: .light, orderForCapture: false)
         defer { window.close() }
         await window.layoutContent()
         await app.start()
@@ -75,7 +74,7 @@ struct MainWindowTests {
         #expect(!window.window.isVisible)
         scroll.contentView.scroll(to: NSPoint(x: 0, y: outline.rect(ofRow: 150).minY + 7))
         scroll.reflectScrolledClipView(scroll.contentView)
-        await window.layout()
+        await window.layoutContent()
         let heartbeat = MainActorHeartbeat()
         let refresh = copy.changes.refresh()
         #expect(copy.isRefreshing)
@@ -226,6 +225,17 @@ struct MainWindowTests {
         let visibleContentWidth = columns[1].maxX - max(columns[0].maxX, columns[1].minX)
         #expect((DesignMetrics.contentMinimum...DesignMetrics.contentMaximum).contains(visibleContentWidth))
         #expect(split.arrangedSubviews[2].frame.width >= DesignMetrics.detailMinimum)
+    }
+}
+
+@MainActor
+private struct RefreshOutline: View {
+    let app: AppModel
+
+    var body: some View {
+        if let copy = app.selected {
+            ChangesPane(copy: copy).frame(width: DesignMetrics.contentIdeal)
+        }
     }
 }
 

@@ -50,6 +50,7 @@ jobs:
         run: Scripts/test.sh -c release --skip-build --filter fullFixturePreservesChangesAndMeetsRefreshBudget
 
       - name: Verify native outline without other fixture workloads
+        if: ${{ !cancelled() && steps.tests.outcome == 'success' }}
         run: Scripts/test.sh -c release --skip-build --filter sidebarWithFixtureCounts
 
       - name: Measure comparison in a fresh window test process
