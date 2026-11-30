@@ -41,7 +41,11 @@ public final class WindowSnapshot {
         // can use regular screen coordinates without showing a window.
         let origin = orderForCapture ? NSPoint(x: -30_000, y: -30_000) : .zero
         let frame = NSRect(origin: origin, size: size)
-        let window = OffscreenWindow(contentRect: frame, styleMask: [.titled, .closable, .resizable, .miniaturizable],
+        // A fixed-size benchmark doesn't need AppKit to update system drag
+        // regions for the invisible window. Resize tests can enable them later.
+        var style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable]
+        if orderForCapture { style.insert(.resizable) }
+        let window = OffscreenWindow(contentRect: frame, styleMask: style,
                                      backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: appearance.name)

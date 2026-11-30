@@ -195,6 +195,7 @@ struct CompareWindowTests {
         let right = grid.panes[1]
         #expect(display.rowCount == 2_001)
         let longestIndex = try #require(display.columns[0].cells.firstIndex { $0.line == longRow })
+        window.window.styleMask.insert(.resizable)
         let sizes: [NSSize] = [DesignMetrics.windowIdeal, DesignMetrics.windowMinimum, DesignMetrics.windowIdeal]
         for size in sizes {
             window.window.setFrame(NSRect(origin: window.window.frame.origin, size: size), display: false)
