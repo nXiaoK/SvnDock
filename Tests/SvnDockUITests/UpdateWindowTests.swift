@@ -7,7 +7,7 @@ import TestSupport
 @MainActor
 @Suite(.serialized)
 struct UpdateWindowTests {
-    @Test(arguments: [false, true])
+    @Test(arguments: WindowSnapshot.testDarkModes)
     func capturesIncomingAndUpdateResult(dark: Bool) async throws {
         let appearance: WindowSnapshot.Appearance = dark ? .dark : .light
         let sandbox = try Sandbox()

@@ -8,12 +8,14 @@ struct AlignedTextGrid: NSViewRepresentable {
     let options: ComparisonOptions
     let loading: Bool
     var showingUpdate = false
+    var revertHunk: ((Int) -> Void)?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
 
     func makeNSView(context: Context) -> AlignedTextGridView { AlignedTextGridView() }
 
     func updateNSView(_ grid: AlignedTextGridView, context: Context) {
+        grid.setHunkAction(revertHunk)
         if loading {
             grid.beginLoad()
             return
@@ -36,6 +38,11 @@ final class AlignedTextGridView: NSView {
     private var scrollRequest: UUID?
     private var isSynchronizing = false
     private var bodyWidth: CGFloat = 0
+    private var hunkAction: ((Int) -> Void)?
+    private var hunkTracking: NSTrackingArea?
+    private var pointer: NSPoint?
+    private var hoveredHunk: Int?
+    private(set) var hunkRevertButton: NSButton?
     var onExpand: ((Int, Int?) -> Void)?
     var onScroll: ((CompareDisplay.Anchor?, Int) -> Void)?
     var onPresented: ((UUID) -> Void)?
@@ -55,7 +62,82 @@ final class AlignedTextGridView: NSView {
     func beginLoad() {
         preparation?.cancel()
         pendingID = nil
+        updateHunkHover(at: nil)
         hideContent()
+    }
+
+    func setHunkAction(_ action: ((Int) -> Void)?) {
+        let changed = (hunkAction == nil) != (action == nil)
+        hunkAction = action
+        if changed { updateTrackingAreas() }
+        if action == nil { updateHunkHover(at: nil) }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hunkTracking { removeTrackingArea(hunkTracking) }
+        hunkTracking = nil
+        if hunkAction != nil {
+            let area = NSTrackingArea(rect: .zero, options: [.activeAlways, .inVisibleRect, .mouseMoved, .mouseEnteredAndExited],
+                                      owner: self)
+            addTrackingArea(area)
+            hunkTracking = area
+        }
+    }
+
+    override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
+    override func mouseExited(with event: NSEvent) { updateHunkHover(at: nil) }
+    override func mouseMoved(with event: NSEvent) { updateHunkHover(at: convert(event.locationInWindow, from: nil)) }
+
+    func updateHunkHover(at point: NSPoint?) {
+        pointer = point
+        guard hunkAction != nil, let point, let pane = panes.last, let display, !isHidden,
+              bounds.contains(point), point.x < ruler.frame.minX else {
+            hoveredHunk = nil
+            hunkRevertButton?.isHidden = true
+            return
+        }
+        let location = pane.textView.convert(point, from: self)
+        let row = pane.textView.rows(in: NSRect(x: 0, y: location.y, width: pane.textView.visibleRect.width, height: 1)).first
+        guard let row, let index = hunkIndex(containing: row, in: display.changes) else {
+            hoveredHunk = nil
+            hunkRevertButton?.isHidden = true
+            return
+        }
+        let button = hunkRevertButton ?? makeHunkButton()
+        let top = pane.textView.convert(pane.textView.rowFrame(display.changes[index].lowerBound), to: self).minY
+        let bottom = pane.textView.convert(pane.textView.rowFrame(display.changes[index].upperBound - 1), to: self).maxY
+        let size = button.fittingSize
+        button.frame = NSRect(x: ruler.frame.minX - DesignMetrics.small - size.width,
+                              y: max(0, min(max(top, bottom - size.height), bounds.height - size.height)),
+                              width: size.width, height: size.height)
+        hoveredHunk = index
+        button.isHidden = false
+    }
+
+    private func hunkIndex(containing row: Int, in changes: [Range<Int>]) -> Int? {
+        var low = 0
+        var high = changes.count
+        while low < high {
+            let mid = (low + high) / 2
+            if changes[mid].upperBound <= row { low = mid + 1 } else { high = mid }
+        }
+        return changes.indices.contains(low) && changes[low].contains(row) ? low : nil
+    }
+
+    private func makeHunkButton() -> NSButton {
+        let button = HunkRevertButton(title: "还原此块", target: self, action: #selector(revertHoveredHunk(_:)))
+        button.controlSize = .small
+        button.bezelStyle = .rounded
+        button.toolTip = "把这处更改恢复为仓库版本"
+        button.setAccessibilityIdentifier("revert-hunk")
+        addSubview(button, positioned: .above, relativeTo: nil)
+        hunkRevertButton = button
+        return button
+    }
+
+    @objc private func revertHoveredHunk(_ sender: NSButton) {
+        if let hoveredHunk { hunkAction?(hoveredHunk) }
     }
 
     private func hideContent() {
@@ -280,6 +362,16 @@ final class AlignedTextGridView: NSView {
             let height = max(1, pane.textView.frame.height)
             ruler.viewport = max(0, min(1, visible.minY / height)) ... max(0, min(1, visible.maxY / height))
         }
+        if let pointer { updateHunkHover(at: pointer) }
+    }
+}
+
+private final class HunkRevertButton: NSButton {
+    override func draw(_ dirtyRect: NSRect) {
+        let background = NSBezierPath(roundedRect: bounds, xRadius: DesignMetrics.controlRadius, yRadius: DesignMetrics.controlRadius)
+        NSColor.controlBackgroundColor.setFill()
+        background.fill()
+        super.draw(dirtyRect)
     }
 }
 

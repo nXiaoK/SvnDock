@@ -6,6 +6,8 @@ struct CompareTarget: Sendable, Equatable {
     enum Kind: Sendable { case file, directory, unknown }
 
     let row: ChangeRow
+    let localStatus: SVNStatus
+    let isCopied: Bool
     let kind: Kind
     let hasBase: Bool
     let hasWorking: Bool
@@ -17,8 +19,10 @@ struct CompareTarget: Sendable, Equatable {
 
     init(row: ChangeRow, entry: StatusEntry, nature: ChangeNature?) {
         self.row = row
+        localStatus = entry.status
+        isCopied = entry.isCopied
         kind = row.isDirectory ? .directory : entry.kind == .file ? .file : .unknown
-        hasBase = entry.revision != nil && ![.added, .unversioned, .ignored].contains(entry.status)
+        hasBase = (entry.revision ?? -1) >= 0 && ![.added, .unversioned, .ignored].contains(entry.status)
         hasWorking = ![.deleted, .missing].contains(entry.status)
         changedProperties = [.modified, .conflicted].contains(entry.propertyStatus)
         propertiesOnly = changedProperties && ([.normal, .none].contains(entry.status) || nature == .propertiesOnly)
@@ -58,32 +62,12 @@ protocol ContentReading: Sendable {
 }
 
 enum CompareReadError: Error {
-    case fileUnavailable, changedOnDisk
+    case fileUnavailable, changedOnDisk, cannotEncodeHunk
 }
 
 struct CompareFileOnDisk {
-    struct Fingerprint: Equatable, Sendable {
-        let size: Int
-        let seconds: Int
-        let nanoseconds: Int
-        let device: Int32
-        let inode: UInt64
-        let kind: mode_t
-
-        init(_ metadata: stat) {
-            size = Int(metadata.st_size)
-            seconds = metadata.st_mtimespec.tv_sec
-            nanoseconds = metadata.st_mtimespec.tv_nsec
-            device = metadata.st_dev
-            inode = metadata.st_ino
-            kind = metadata.st_mode & S_IFMT
-        }
-
-        var modifiedAt: Date { Date(timeIntervalSince1970: Double(seconds) + Double(nanoseconds) / 1e9) }
-    }
-
     let url: URL
-    let fingerprint: Fingerprint
+    let fingerprint: WorkingFileFingerprint
 
     init(root: URL, path: ChangePath) throws {
         _ = try RelativePath(path.value)
@@ -95,32 +79,32 @@ struct CompareFileOnDisk {
         url = directory.appendingPathComponent(file.lastPathComponent)
         var metadata = stat()
         guard lstat(url.path, &metadata) == 0 else { throw CompareReadError.fileUnavailable }
-        fingerprint = Fingerprint(metadata)
+        fingerprint = WorkingFileFingerprint(metadata)
     }
 
     func read(limit: Int?) throws -> ComparedFile {
         let bytes: Data?
         if let limit, fingerprint.size > limit {
             bytes = nil
-        } else if fingerprint.kind == S_IFLNK {
+        } else if fingerprint.isSymbolicLink {
             let destination = try FileManager.default.destinationOfSymbolicLink(atPath: url.path)
             var current = stat()
-            guard lstat(url.path, &current) == 0, Fingerprint(current) == fingerprint else {
+            guard lstat(url.path, &current) == 0, WorkingFileFingerprint(current) == fingerprint else {
                 throw CompareReadError.changedOnDisk
             }
             bytes = Data(("link " + destination).utf8)
         } else {
-            guard fingerprint.kind == S_IFREG else { throw CompareReadError.fileUnavailable }
+            guard fingerprint.isRegularFile else { throw CompareReadError.fileUnavailable }
             let descriptor = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
             guard descriptor >= 0 else { throw CompareReadError.fileUnavailable }
             let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
             defer { try? handle.close() }
             var current = stat()
-            guard fstat(descriptor, &current) == 0, Fingerprint(current) == fingerprint else {
+            guard fstat(descriptor, &current) == 0, WorkingFileFingerprint(current) == fingerprint else {
                 throw CompareReadError.changedOnDisk
             }
             let read = if let limit { try handle.read(upToCount: limit + 1) } else { try handle.readToEnd() }
-            guard fstat(descriptor, &current) == 0, Fingerprint(current) == fingerprint else {
+            guard fstat(descriptor, &current) == 0, WorkingFileFingerprint(current) == fingerprint else {
                 throw CompareReadError.changedOnDisk
             }
             bytes = read ?? Data()

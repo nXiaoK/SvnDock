@@ -1,6 +1,7 @@
 import CompareKit
 import Foundation
 import Observation
+import SvnKit
 
 enum CapturedComparison: Sendable {
     case files(before: ComparedFile?, after: ComparedFile?)
@@ -170,6 +171,35 @@ public final class CompareModel {
         return row.status != .unversioned && row.status != .ignored && row.status != .missing && !isCopyingPatch
     }
 
+    var canPrepareHunk: Bool {
+        guard target?.row.status == .modified, let display, let rendered,
+              !display.changes.isEmpty, display.changes.count == rendered.edits.count,
+              case let .files(pair) = input?.payload,
+              pair.id == rendered.decoded.pairID, pair.fingerprint?.isRegularFile == true else { return false }
+        return true
+    }
+
+    func prepareHunk(_ index: Int, from displayID: UUID) -> (@Sendable () async throws -> WorkingFileEdit)? {
+        guard canPrepareHunk, let rendered, rendered.display.id == displayID, rendered.edits.indices.contains(index),
+              let base = rendered.decoded.base, let working = rendered.decoded.working, let row,
+              case let .files(pair) = input?.payload, let fingerprint = pair.fingerprint, let bytes = pair.working?.bytes
+        else { return nil }
+        let edit = rendered.edits[index]
+        let path = row.path
+        return { try await Self.makeHunkEdit(edit, base: base, working: working, path: path,
+                                            bytes: bytes, fingerprint: fingerprint) }
+    }
+
+    @concurrent
+    private static func makeHunkEdit(_ edit: LineDiff.Change, base: TextDocument, working: TextDocument, path: ChangePath,
+                                     bytes: Data, fingerprint: WorkingFileFingerprint) async throws -> WorkingFileEdit {
+        guard let splice = working.restoringLines(edit.right, from: base, lines: edit.left) else {
+            throw CompareReadError.cannotEncodeHunk
+        }
+        return WorkingFileEdit(path: try RelativePath(path.value), expected: bytes, range: splice.range,
+                               replacement: splice.replacement, fingerprint: fingerprint)
+    }
+
     public func copyPatch(_ receive: @escaping @MainActor (String) -> Void) {
         guard canCopyPatch, let row, let reader else { return }
         isCopyingPatch = true
@@ -307,7 +337,7 @@ public final class CompareModel {
         let id = UUID()
         let base: ComparedFile?
         let working: ComparedFile?
-        let fingerprint: CompareFileOnDisk.Fingerprint?
+        let fingerprint: WorkingFileFingerprint?
         let isBinary: Bool
     }
 

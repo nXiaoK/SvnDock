@@ -48,14 +48,16 @@ struct EmptyState: View {
     var description: String?
     var actionTitle: String?
     var action: (() -> Void)?
+    var secondaryAction: FileRowAction?
 
     init(_ title: String, symbol: String, description: String? = nil,
-         actionTitle: String? = nil, action: (() -> Void)? = nil) {
+         actionTitle: String? = nil, action: (() -> Void)? = nil, secondaryAction: FileRowAction? = nil) {
         self.title = title
         self.symbol = symbol
         self.description = description
         self.actionTitle = actionTitle
         self.action = action
+        self.secondaryAction = secondaryAction
     }
 
     var body: some View {
@@ -71,7 +73,10 @@ struct EmptyState: View {
                 Text(description).font(DesignType.body).foregroundStyle(.secondary)
             }
             if let actionTitle, let action {
-                Button(actionTitle, action: action)
+                HStack(spacing: DesignMetrics.small) {
+                    Button(actionTitle, action: action)
+                    if let secondaryAction { Button(secondaryAction.title, action: secondaryAction.perform) }
+                }
             }
         }
         .multilineTextAlignment(.center)

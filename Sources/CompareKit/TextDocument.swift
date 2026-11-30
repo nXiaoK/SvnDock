@@ -109,6 +109,58 @@ public struct TextDocument: Sendable, Equatable {
         separators == other.separators
     }
 
+    /// Splice only the selected lines. Untouched bytes (including the BOM and
+    /// any mixed separators) are never decoded and re-encoded for the write.
+    public func restoringLines(_ range: Range<Int>, from base: Self, lines baseRange: Range<Int>)
+        -> (range: Range<Int>, replacement: Data)? {
+        guard range.lowerBound >= 0, range.upperBound <= lines.count,
+              baseRange.lowerBound >= 0, baseRange.upperBound <= base.lines.count else { return nil }
+        let offsets = lineByteOffsets()
+        let atEnd = range.upperBound == lines.count
+        let keepFinalSeparator = !atEnd || (lines.isEmpty ? base.endsWithNewline : endsWithNewline)
+        let localEnding = lineEnding(at: range.lowerBound) ?? lineEnding(at: range.lowerBound - 1)
+            ?? base.lineEnding(at: baseRange.lowerBound) ?? .lf
+        var start = offsets[range.lowerBound]
+        let end = offsets[range.upperBound]
+        var replacement = Data()
+        if atEnd, !endsWithNewline, range.lowerBound > 0 {
+            if range.isEmpty, !baseRange.isEmpty {
+                replacement.append(contentsOf: encoding.bytes(for: localEnding))
+            } else if !range.isEmpty, baseRange.isEmpty, let previous = lineEnding(at: range.lowerBound - 1) {
+                start -= previous.ascii.count * encoding.unitWidth
+            }
+        }
+        for (offset, index) in baseRange.enumerated() {
+            guard let line = encoding.encode(base.lines[index]) else { return nil }
+            replacement.append(line)
+            if index + 1 < baseRange.upperBound || keepFinalSeparator {
+                let ending = offset < range.count ? (lineEnding(at: range.lowerBound + offset) ?? localEnding) : localEnding
+                replacement.append(contentsOf: encoding.bytes(for: ending))
+            }
+        }
+        return (start..<end, replacement)
+    }
+
+    private func lineByteOffsets() -> [Int] {
+        let start = Encoding.detectBOM(in: originalData)?.length ?? 0
+        return originalData.withUnsafeBytes { bytes in
+            var offsets = [start]
+            offsets.reserveCapacity(lines.count + 1)
+            let width = encoding.unitWidth
+            var offset = start
+            while offset < bytes.count {
+                let unit = encoding.codeUnit(in: bytes, at: offset)
+                offset += width
+                if unit == 0x0D, offset < bytes.count, encoding.codeUnit(in: bytes, at: offset) == 0x0A {
+                    offset += width
+                }
+                if unit == 0x0D || unit == 0x0A { offsets.append(offset) }
+            }
+            if offsets.last != bytes.count { offsets.append(bytes.count) }
+            return offsets
+        }
+    }
+
     private init(_ text: String, encoding: Encoding, originalData: Data) {
         let utf8 = text.utf8
         var lines: [Substring] = []
@@ -217,6 +269,19 @@ private extension TextDocument.Encoding {
             }
             return true
         }
+    }
+
+    func encode(_ line: Substring) -> Data? {
+        switch self {
+        case .utf8, .utf8BOM: Data(line.utf8)
+        case .utf16LE: String(line).data(using: .utf16LittleEndian)
+        case .utf16BE: String(line).data(using: .utf16BigEndian)
+        case .gb18030: String(line).data(using: Self.gb18030Foundation)
+        }
+    }
+
+    func bytes(for ending: TextDocument.LineEnding) -> [UInt8] {
+        ending.ascii.flatMap { encodeASCII($0) }
     }
 
     func codeUnit(in bytes: UnsafeRawBufferPointer, at offset: Int) -> UInt16 {

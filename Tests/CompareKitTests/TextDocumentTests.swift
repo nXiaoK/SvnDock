@@ -85,6 +85,30 @@ struct TextDocumentTests {
         }
     }
 
+    @Test func splicesOnlyTheChosenLinesInTheWorkingEncodingAndLineEndings() throws {
+        let base = try TextDocument.decode(Data("首行\n仓库\n末行\n".utf8))
+        let source = "首行\r\n本地\r末行"
+        let restored = "首行\r\n仓库\r末行"
+        let gb18030 = String.Encoding(rawValue: 0x80000632)
+        let pairs = [
+            (utf16(source, littleEndian: false), utf16(restored, littleEndian: false)),
+            (try #require(source.data(using: gb18030)), try #require(restored.data(using: gb18030)))
+        ]
+        for (original, expected) in pairs {
+            var bytes = original
+            let working = try TextDocument.decode(bytes)
+            let edit = try #require(working.restoringLines(1..<2, from: base, lines: 1..<2))
+            bytes.replaceSubrange(edit.range, with: edit.replacement)
+            #expect(bytes == expected)
+            let end = try #require(working.restoringLines(2..<3, from: base, lines: 2..<2))
+            bytes = original
+            bytes.replaceSubrange(end.range, with: end.replacement)
+            let trimmed = try TextDocument.decode(bytes)
+            #expect(trimmed.lines == ["首行", "本地"])
+            #expect(!trimmed.endsWithNewline)
+        }
+    }
+
     @Test func detectsBinaryAndRejectsMalformedSequences() throws {
         let invalid: [[UInt8]] = [
             [0x00, 0x41],

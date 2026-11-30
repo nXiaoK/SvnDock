@@ -63,6 +63,37 @@ extension WorkingCopyEngine {
 
     public func cachedStatus() -> StatusSnapshot? { classificationState.status }
 
+    public func revertLineEndings(_ paths: [RelativePath]) async throws {
+        let paths = Array(Set(paths))
+        guard !paths.isEmpty else { return }
+        try await withWrite { root in
+            _ = try await self.validatedInfos(paths, root: root)
+            let statuses = try await self.targetStatus(paths)
+            let directory = self.copy.canonicalPath
+            var fingerprints: [RelativePath: ClassificationCache.Fingerprint] = [:]
+            for path in paths {
+                guard let entry = statuses[path], entry.status == .modified, entry.kind == .file,
+                      !entry.isTreeConflicted, entry.propertyStatus == .normal || entry.propertyStatus == .none,
+                      entry.isFileExternal != true, let revision = entry.revision,
+                      let fingerprint = ClassificationCache.Fingerprint(root: directory, path: path, baseRevision: revision)
+                else { throw SvnError(kind: .changedOnDisk, paths: [path]) }
+                fingerprints[path] = fingerprint
+            }
+            for batch in Self.targetBatches(paths) {
+                let changed = try await self.classificationDiff(batch, ignoringWhitespace: false)
+                guard changed.isEmpty else { throw SvnError(kind: .changedOnDisk, paths: Array(changed.keys)) }
+            }
+            try self.checkBoundary(paths)
+            for (path, fingerprint) in fingerprints {
+                guard fingerprint == ClassificationCache.Fingerprint(root: directory, path: path,
+                                                                      baseRevision: fingerprint.baseRevision) else {
+                    throw SvnError(kind: .changedOnDisk, paths: [path])
+                }
+            }
+            _ = try await self.client.run(.revert(paths: paths.map(\.value), depth: .empty), in: self.copy, paths: paths)
+        }
+    }
+
     public func classify(_ paths: [RelativePath]) async throws -> [RelativePath: ChangeNature] {
         guard !paths.isEmpty else { return [:] }
         return try await classify(paths, scannedAt: nil).natures

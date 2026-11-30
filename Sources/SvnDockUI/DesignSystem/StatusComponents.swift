@@ -293,6 +293,12 @@ struct SectionHeader: View {
     }
 }
 
+struct FileRowAction: Identifiable {
+    var id: String { title }
+    let title: String
+    let perform: () -> Void
+}
+
 struct FileRow: View {
     let name: String
     var directory: String = ""
@@ -304,6 +310,8 @@ struct FileRow: View {
     var selected = false
     var excluded = false
     var toggle: (() -> Void)?
+    var quickActions: [FileRowAction] = []
+    @State private var hovering = false
 
     var body: some View {
         HStack(spacing: DesignMetrics.small) {
@@ -333,6 +341,15 @@ struct FileRow: View {
                     .frame(minWidth: DesignMetrics.minimumDirectoryWidth, alignment: .leading)
             }
             Spacer(minLength: 0)
+            if hovering {
+                ForEach(quickActions) { action in
+                    Button(action.title, action: action.perform)
+                        .buttonStyle(.borderless)
+                        .font(DesignType.secondary)
+                        .foregroundStyle(selected ? DesignColor.selectedLabel : Color.accentColor)
+                        .fixedSize()
+                }
+            }
             if excluded { tag("不提交") }
             if let note { tag(note) }
             if let statistics { LineStatisticsLabel(statistics: statistics, selected: selected) }
@@ -340,6 +357,8 @@ struct FileRow: View {
         }
         .lineLimit(1)
         .frame(height: DesignMetrics.fileRowHeight)
+        .contentShape(Rectangle())
+        .onHover { if !quickActions.isEmpty || hovering { hovering = $0 } }
         .accessibilityElement(children: .contain)
         .help(directory.isEmpty ? name : directory + "/" + name)
     }

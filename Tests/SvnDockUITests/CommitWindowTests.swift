@@ -8,7 +8,7 @@ import TestSupport
 @MainActor
 @Suite(.serialized)
 struct CommitWindowTests {
-    @Test(arguments: [false, true])
+    @Test(arguments: WindowSnapshot.testDarkModes)
     func composerSnapshotsAndNativeCommitRangeControls(dark: Bool) async throws {
         let appearance: WindowSnapshot.Appearance = dark ? .dark : .light
         let sandbox = try Sandbox()
@@ -90,7 +90,7 @@ struct CommitWindowTests {
         #expect(FileManager.default.fileExists(atPath: sandbox.root.path))
     }
 
-    @Test(arguments: [false, true])
+    @Test(arguments: WindowSnapshot.testDarkModes)
     func capturesCommitProgressAndSuccess(dark: Bool) async throws {
         let appearance: WindowSnapshot.Appearance = dark ? .dark : .light
         let sandbox = try Sandbox()
@@ -149,7 +149,7 @@ struct CommitWindowTests {
         #expect(FileManager.default.fileExists(atPath: sandbox.root.path))
     }
 
-    @Test(arguments: [false, true])
+    @Test(arguments: WindowSnapshot.testDarkModes)
     func capturesRecoverableOutOfDateCommit(dark: Bool) async throws {
         let appearance: WindowSnapshot.Appearance = dark ? .dark : .light
         let sandbox = try Sandbox()

@@ -5,7 +5,7 @@ public struct CopyIssue: Identifiable, Sendable {
     public enum Reason: Sendable, Equatable {
         case outOfDate, conflicted(Int), authentication, forbidden, untrustedCertificate, network, timeout
         case workingCopyLocked, hookRejected, lockedByOther, workingCopyUnavailable, fileUnavailable
-        case changedOnDisk, lineEndingRecovery, executableMissing, unsupportedVersion, workingCopyFormat, other
+        case changedOnDisk, cannotEncodeHunk, lineEndingRecovery, executableMissing, unsupportedVersion, workingCopyFormat, other
     }
 
     public enum Recovery: Sendable, Equatable {
@@ -28,7 +28,7 @@ public struct CopyIssue: Identifiable, Sendable {
         case .forbidden: .switchAccount
         case .untrustedCertificate: .certificateHelp
         case .network, .timeout, .workingCopyUnavailable, .fileUnavailable, .changedOnDisk: .retry
-        case .lineEndingRecovery: nil
+        case .lineEndingRecovery, .cannotEncodeHunk: nil
         case .workingCopyLocked: .cleanupAndRetry
         case .hookRejected: .editAndRetry
         case .lockedByOther: nil
@@ -78,7 +78,11 @@ public struct CopyIssue: Identifiable, Sendable {
             case .other: reason = .other
             }
         } else if let error = error as? CompareReadError {
-            reason = error == .changedOnDisk ? .changedOnDisk : .fileUnavailable
+            reason = switch error {
+            case .changedOnDisk: .changedOnDisk
+            case .fileUnavailable: .fileUnavailable
+            case .cannotEncodeHunk: .cannotEncodeHunk
+            }
             detail = ""
             codes = []
         } else {

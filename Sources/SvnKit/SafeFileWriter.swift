@@ -28,9 +28,14 @@ enum SafeFileWriter {
         }
     }
 
-    static func replace(_ path: RelativePath, in root: URL, expected: Data, with replacement: Data) throws {
+    @discardableResult
+    static func replace(_ path: RelativePath, in root: URL, expected: Data, with replacement: Data,
+                        fingerprint: WorkingFileFingerprint? = nil) throws -> WorkingFileFingerprint {
         try withFile(path, in: root) { directory, name, source, original in
-            guard try contents(of: source) == expected else { throw changed(path) }
+            let seen = WorkingFileFingerprint(original)
+            guard fingerprint.map({ $0 == seen }) != false, try contents(of: source) == expected else {
+                throw changed(path)
+            }
             let temporary = ".svndock-write-" + UUID().uuidString
             let destination = openat(directory, temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
             guard destination >= 0 else { throw ioError(path) }
@@ -45,10 +50,13 @@ enum SafeFileWriter {
                   futimes(destination, nil) == 0, fsync(destination) == 0 else { throw ioError(path) }
 
             var current = stat()
+            var written = stat()
             guard fstatat(directory, name, &current, AT_SYMLINK_NOFOLLOW) == 0,
-                  current.st_dev == original.st_dev, current.st_ino == original.st_ino,
+                  WorkingFileFingerprint(current) == seen,
                   current.st_nlink == 1, try contents(of: source) == expected else { throw changed(path) }
+            guard fstat(destination, &written) == 0 else { throw ioError(path) }
             guard renameat(directory, temporary, directory, name) == 0 else { throw ioError(path) }
+            return WorkingFileFingerprint(written)
         }
     }
 

@@ -123,8 +123,10 @@ extension WorkingCopyEngine {
             _ = try await self.validatedInfos([edit.path], root: root)
             var replacement = edit.expected
             replacement.replaceSubrange(edit.range, with: edit.replacement)
-            try SafeFileWriter.replace(edit.path, in: self.copy.localPath, expected: edit.expected, with: replacement)
-            return UndoToken(workingCopyID: self.copy.id, path: edit.path, expected: replacement, original: edit.expected)
+            let fingerprint = try SafeFileWriter.replace(edit.path, in: self.copy.localPath, expected: edit.expected,
+                                                         with: replacement, fingerprint: edit.fingerprint)
+            return UndoToken(workingCopyID: self.copy.id, path: edit.path, expected: replacement,
+                             original: edit.expected, fingerprint: fingerprint)
         }
     }
 
@@ -136,26 +138,42 @@ extension WorkingCopyEngine {
                 throw SvnError(kind: .changedOnDisk, paths: [token.path])
             }
             _ = try await self.validatedInfos([token.path], root: root)
-            try SafeFileWriter.replace(token.path, in: self.copy.localPath, expected: token.expected, with: token.original)
+            try SafeFileWriter.replace(token.path, in: self.copy.localPath, expected: token.expected, with: token.original,
+                                       fingerprint: token.fingerprint)
         }
     }
 
     public func ignore(_ rule: IgnoreRule) async throws {
+        try await ignore([rule])
+    }
+
+    public func ignore(_ rules: [IgnoreRule]) async throws {
+        guard !rules.isEmpty else { return }
         try await withWrite { root in
-            guard let scope = Self.ignoreScope(rule) else { throw SvnError(kind: .changedOnDisk, paths: [rule.path]) }
-            let statuses = try await self.targetStatus([scope.target])
-            guard statuses[scope.target]?.status == .unversioned else {
-                throw SvnError(kind: .changedOnDisk, paths: [scope.target])
+            let scopes = try rules.map { rule in
+                guard let scope = Self.ignoreScope(rule) else { throw SvnError(kind: .changedOnDisk, paths: [rule.path]) }
+                return scope
             }
-            _ = try await self.validatedInfos([scope.parent], root: root)
-            let props = try await self.client.properties(of: [scope.parent], in: self.copy, names: ["svn:ignore"])
-            let previous = props.first?.value(forProperty: "svn:ignore") ?? ""
-            var patterns = previous.components(separatedBy: .newlines).filter { !$0.isEmpty }
-            if !patterns.contains(scope.pattern) {
-                patterns.append(scope.pattern)
-                try self.checkBoundary([scope.parent, scope.target])
-                _ = try await self.client.run(.setIgnore(path: scope.parent.value, patterns: patterns),
-                                              in: self.copy, paths: [scope.parent])
+            let targets = Array(Set(scopes.map(\.target)))
+            try self.checkBoundary(targets)
+            let statuses = try await self.targetStatus(targets)
+            let stale = targets.filter { statuses[$0]?.status != .unversioned }
+            guard stale.isEmpty else { throw SvnError(kind: .changedOnDisk, paths: stale) }
+            let groups = Dictionary(grouping: scopes, by: \.parent)
+            let parents = groups.keys.sorted { $0.value.utf8.lexicographicallyPrecedes($1.value.utf8) }
+            _ = try await self.validatedInfos(parents, root: root)
+            for parent in parents {
+                guard let entries = groups[parent] else { continue }
+                let props = try await self.client.properties(of: [parent], in: self.copy, names: ["svn:ignore"])
+                let previous = props.first?.value(forProperty: "svn:ignore") ?? ""
+                let existing = previous.components(separatedBy: .newlines).filter { !$0.isEmpty }
+                var seen = Set(existing)
+                let additions = entries.map(\.pattern).filter { seen.insert($0).inserted }
+                if !additions.isEmpty {
+                    try self.checkBoundary([parent] + entries.map(\.target))
+                    _ = try await self.client.run(.setIgnore(path: parent.value, patterns: existing + additions),
+                                                  in: self.copy, paths: [parent])
+                }
             }
         }
     }

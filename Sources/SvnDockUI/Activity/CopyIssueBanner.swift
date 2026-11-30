@@ -91,6 +91,7 @@ enum IssueCopy {
         case .workingCopyUnavailable: "工作副本目录不可用"
         case .fileUnavailable: "无法读取所选文件"
         case .changedOnDisk: "文件或工作副本已在磁盘上更改"
+        case .cannotEncodeHunk: "仓库内容无法用工作文件的编码写入"
         case .lineEndingRecovery: "原文件的换行符未能恢复，已保留备份"
         case .executableMissing: "未找到 SVN，需要 1.10 或更高版本"
         case .unsupportedVersion:

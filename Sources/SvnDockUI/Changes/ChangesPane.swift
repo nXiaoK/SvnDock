@@ -15,9 +15,9 @@ struct ChangesPane: View {
             if model.outline.roots.isEmpty {
                 empty
             } else {
-                ChangesOutline(model: model, projection: model.outline, phase: model.phase,
+                ChangesOutline(copy: copy, projection: model.outline, phase: model.phase,
                                selection: model.selection, expansion: model.expansion,
-                               sectionReveal: model.pendingSectionReveal, workingCopyURL: copy.localURL,
+                               sectionReveal: model.pendingSectionReveal,
                                checksEnabled: model.acceptsDraftEdits,
                                onFocusChanged: onOutlineFocus)
             }

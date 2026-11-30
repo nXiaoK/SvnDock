@@ -3,17 +3,17 @@ import SwiftUI
 import SvnDockFeatures
 
 struct ChangesOutline: NSViewRepresentable {
-    let model: ChangesModel
+    let copy: WorkingCopyModel
+    private var model: ChangesModel { copy.changes }
     let projection: ChangesProjection
     let phase: ChangesModel.Phase
     let selection: Set<ChangePath>
     let expansion: [ChangeNodeID: Bool]
     let sectionReveal: ChangeSectionReveal?
-    let workingCopyURL: URL
     var checksEnabled = true
     var onFocusChanged: (Bool) -> Void = { _ in }
 
-    func makeCoordinator() -> Coordinator { Coordinator(model: model, workingCopyURL: workingCopyURL) }
+    func makeCoordinator() -> Coordinator { Coordinator(copy: copy) }
 
     func makeNSView(context: Context) -> NSScrollView { context.coordinator.makeScrollView() }
 
@@ -61,8 +61,8 @@ struct ChangesOutline: NSViewRepresentable {
             }
         }
 
-        private let model: ChangesModel
-        private let workingCopyURL: URL
+        private let copy: WorkingCopyModel
+        private var model: ChangesModel { copy.changes }
         private weak var scroll: NSScrollView?
         private weak var outline: ChangesOutlineTable?
         private var roots: [Item] = []
@@ -76,10 +76,7 @@ struct ChangesOutline: NSViewRepresentable {
         private var updating = false
         private var collapsing = false
 
-        init(model: ChangesModel, workingCopyURL: URL) {
-            self.model = model
-            self.workingCopyURL = workingCopyURL
-        }
+        init(copy: WorkingCopyModel) { self.copy = copy }
 
         func makeScrollView() -> NSScrollView {
             let table = ChangesOutlineTable()
@@ -338,7 +335,20 @@ struct ChangesOutline: NSViewRepresentable {
                     model.toggleCommitPaths(paths)
                 }
             }
-            return OutlineCellContent(content: item.content, phase: phase, selected: selected, flat: flat, toggle: toggle)
+            let actions: [FileRowAction]
+            if case let .row(row) = item.content, let change = row.change {
+                let path = change.path
+                let pairs: [(LocalCopyAction, String)] = change.status == .unversioned
+                    ? [(.add, "添加"), (.ignoreItem, "忽略")] : [(.revert, "还原…")]
+                actions = pairs.compactMap { action, title in
+                    guard !copy.localTargets(action, at: [path]).isEmpty else { return nil }
+                    return FileRowAction(title: title) { [weak copy] in copy?.performLocal(action, at: [path]) }
+                }
+            } else {
+                actions = []
+            }
+            return OutlineCellContent(content: item.content, phase: phase, selected: selected, flat: flat,
+                                      toggle: toggle, quickActions: actions)
         }
 
         private func isRequiredLeaf(_ item: Item) -> Bool {
@@ -417,16 +427,50 @@ struct ChangesOutline: NSViewRepresentable {
             if let includes = model.toggleIncludes(paths) {
                 menu.addItem(menuItem(includes ? "勾选" : "取消勾选", action: #selector(togglePaths(_:)), value: paths))
                 menu.addItem(menuItem("仅提交所选…", action: #selector(onlyPaths(_:)), value: paths))
-                menu.addItem(.separator())
             }
+            let local: [LocalCopyAction] = [.revert, .add, .markDeleted, .restoreMissing, .clearMissingAddition, .restoreLineEndings]
+            for action in local where !copy.localTargets(action, at: paths).isEmpty {
+                menu.addItem(localItem(action, paths: paths))
+            }
+            if !copy.localTargets(.ignoreItem, at: paths).isEmpty {
+                let ignore = NSMenu(title: "忽略")
+                ignore.autoenablesItems = false
+                for action in [LocalCopyAction.ignoreItem, .ignoreExtension, .ignoreDirectory] {
+                    let item = localItem(action, paths: paths)
+                    item.isEnabled = !copy.localTargets(action, at: paths).isEmpty
+                    ignore.addItem(item)
+                }
+                let item = NSMenuItem(title: "忽略", action: nil, keyEquivalent: "")
+                item.submenu = ignore
+                menu.addItem(item)
+            }
+            if !menu.items.isEmpty { menu.addItem(.separator()) }
             menu.addItem(menuItem("复制相对路径", action: #selector(copyPaths(_:)),
                                   value: paths.map(\.value).sorted().joined(separator: "\n")))
             if paths.count == 1 {
-                let file = workingCopyURL.appendingPathComponent(path.value)
-                menu.addItem(menuItem("在 Finder 中显示", action: #selector(reveal(_:)), value: file))
-                menu.addItem(menuItem("用默认应用打开", action: #selector(open(_:)), value: file))
+                if case let .row(row) = item.content, row.change?.status != .missing, row.change?.status != .deleted {
+                    let file = copy.localURL.appendingPathComponent(path.value)
+                    menu.addItem(menuItem("在 Finder 中显示", action: #selector(reveal(_:)), value: file))
+                    menu.addItem(menuItem("用默认应用打开", action: #selector(open(_:)), value: file))
+                }
             }
             return menu
+        }
+
+        private struct LocalMenuRequest {
+            let action: LocalCopyAction
+            let paths: Set<ChangePath>
+        }
+
+        private func localItem(_ action: LocalCopyAction, paths: Set<ChangePath>) -> NSMenuItem {
+            menuItem(LocalEditCopy.title(action), action: #selector(performLocal(_:)),
+                     value: LocalMenuRequest(action: action, paths: paths))
+        }
+
+        @objc private func performLocal(_ item: NSMenuItem) {
+            if let request = item.representedObject as? LocalMenuRequest {
+                copy.performLocal(request.action, at: request.paths)
+            }
         }
 
         @objc private func togglePaths(_ item: NSMenuItem) {

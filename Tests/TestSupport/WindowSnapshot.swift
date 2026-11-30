@@ -6,6 +6,14 @@ import SwiftUI
 /// Captures only this process's own offscreen windows without activating it.
 @MainActor
 public final class WindowSnapshot {
+    public nonisolated static var testDarkModes: [Bool] {
+        switch ProcessInfo.processInfo.environment["SVNDOCK_TEST_APPEARANCE"] {
+        case "light": [false]
+        case "dark": [true]
+        default: [false, true]
+        }
+    }
+
     public enum Appearance: String, CaseIterable {
         case light, dark
 
@@ -20,6 +28,7 @@ public final class WindowSnapshot {
     public enum CaptureError: Error {
         case missingWindowServerSymbol
         case windowImageUnavailable
+        case attachedSheetUnavailable
         case invalidImageSize(width: Int, height: Int)
         case pngEncodingFailed
     }
@@ -90,18 +99,10 @@ public final class WindowSnapshot {
     }
 
     @discardableResult
-    public func save(_ name: String, milestone: String = "M1") async throws -> URL {
+    public func save(_ name: String, milestone: String = "M1", includingSheet: Bool = false) async throws -> URL {
         await layout()
-        typealias CreateImage = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
-        // The symbol is still exported on macOS 26, despite removal from the SDK headers.
-        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else {
-            throw CaptureError.missingWindowServerSymbol
-        }
-        let create = unsafeBitCast(symbol, to: CreateImage.self)
-        guard let image = create(.null, 8, CGWindowID(window.windowNumber), 1)?.takeRetainedValue() else {
-            throw CaptureError.windowImageUnavailable
-        }
-        let fitted = try fittedToWindow(image)
+        let base = try image(of: window)
+        let fitted = try includingSheet ? imageIncludingSheet(base) : base
         guard let data = NSBitmapImageRep(cgImage: fitted).representation(using: .png, properties: [:]) else {
             throw CaptureError.pngEncodingFailed
         }
@@ -112,25 +113,58 @@ public final class WindowSnapshot {
         return file
     }
 
-    private func fittedToWindow(_ image: CGImage) throws -> CGImage {
+    private func image(of captured: NSWindow) throws -> CGImage {
+        typealias CreateImage = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+        // The symbol is still exported on macOS 26, despite removal from the SDK headers.
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else {
+            throw CaptureError.missingWindowServerSymbol
+        }
+        let create = unsafeBitCast(symbol, to: CreateImage.self)
+        guard let image = create(.null, 8, CGWindowID(captured.windowNumber), 1)?.takeRetainedValue() else {
+            throw CaptureError.windowImageUnavailable
+        }
+        return try fittedToWindow(image, captured)
+    }
+
+    private func imageIncludingSheet(_ base: CGImage) throws -> CGImage {
+        guard let sheet = window.attachedSheet, sheet.isVisible else { throw CaptureError.attachedSheetUnavailable }
+        sheet.contentView?.layoutSubtreeIfNeeded()
+        sheet.displayIfNeeded()
+        CATransaction.flush()
+        let overlay = try image(of: sheet)
+        guard let context = makeContext(width: base.width, height: base.height) else { throw CaptureError.pngEncodingFailed }
+        context.draw(base, in: CGRect(x: 0, y: 0, width: base.width, height: base.height))
         let scale = window.backingScaleFactor
-        let width = Int(window.frame.width * scale)
-        let height = Int(window.frame.height * scale)
+        context.draw(overlay, in: CGRect(x: (sheet.frame.minX - window.frame.minX) * scale,
+                                         y: (sheet.frame.minY - window.frame.minY) * scale,
+                                         width: CGFloat(overlay.width), height: CGFloat(overlay.height)))
+        guard let composed = context.makeImage() else { throw CaptureError.pngEncodingFailed }
+        return composed
+    }
+
+    private func fittedToWindow(_ image: CGImage, _ captured: NSWindow) throws -> CGImage {
+        let scale = captured.backingScaleFactor
+        let width = Int(captured.frame.width * scale)
+        let height = Int(captured.frame.height * scale)
         if image.width == width, image.height == height { return image }
 
         // The macOS 26 shadowless capture can differ from the logical frame
         // by a small transparent border. Fit that margin without resampling.
         guard abs(width - image.width) <= Int(32 * scale),
               abs(height - image.height) <= Int(32 * scale),
-              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
-                                      bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+              let context = makeContext(width: width, height: height) else {
             throw CaptureError.invalidImageSize(width: image.width, height: image.height)
         }
         context.draw(image, in: CGRect(x: (width - image.width) / 2, y: (height - image.height) / 2,
                                       width: image.width, height: image.height))
         guard let fitted = context.makeImage() else { throw CaptureError.pngEncodingFailed }
         return fitted
+    }
+
+    private func makeContext(width: Int, height: Int) -> CGContext? {
+        CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                  bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
     }
 }
 

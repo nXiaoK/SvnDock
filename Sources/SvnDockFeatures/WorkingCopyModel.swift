@@ -32,6 +32,7 @@ public final class WorkingCopyModel: Identifiable {
     public private(set) var latestUpdate: CopyUpdateReport?
     public private(set) var lastCommitResult: CommitResult?
     public private(set) var shownCommitSummary: CommitSummary?
+    public internal(set) var localConfirmation: LocalCopyConfirmation?
     public var lineEndingPreview: CommitLineEndingPreview {
         preview.restricted(to: changes.outline.commitScope.lineEndingCandidates)
     }
@@ -44,14 +45,16 @@ public final class WorkingCopyModel: Identifiable {
     private let reader: any IncomingReading
     private let committer: (any Committing)?
     private let updater: (any Updating)?
+    let localEditor: (any LocalCopyEditing)?
     private let localCommitAuthor: String?
     private let store: WorkingCopyStateStore
-    private let activity: CopyActivity
+    let activity: CopyActivity
     private let incomingTask = LatestTask()
     private let saveTask = LatestTask()
     private let draftSaveTask = LatestTask()
     private let previewTask = LatestTask()
-    private let write = CopyWriteOperation()
+    let write = CopyWriteOperation()
+    var hunkUndo: UndoToken?
     private var persistedDraft: CommitDraft
     private var selected = false
     private var preview = CommitLineEndingPreview.empty
@@ -84,6 +87,7 @@ public final class WorkingCopyModel: Identifiable {
         self.reader = reader
         committer = reader as? any Committing
         updater = reader as? any Updating
+        localEditor = reader as? any LocalCopyEditing
         self.localCommitAuthor = localCommitAuthor
         self.store = store
         self.activity = activity
@@ -239,6 +243,9 @@ public final class WorkingCopyModel: Identifiable {
             if issue.action == .compare { return changes.compare.retry() }
             if let receivePatch { changes.compare.copyPatch(receivePatch) }
             return nil
+        case .add, .revert, .markDeleted, .restoreMissing, .clearMissingAddition, .ignore, .restoreLineEndings,
+             .cleanup, .revertHunk, .undoHunk:
+            return changes.refresh()
         }
     }
 
@@ -250,8 +257,8 @@ public final class WorkingCopyModel: Identifiable {
         }
     }
 
-    private func startWrite(_ action: ActivityAction, total: Int? = nil,
-                            run: @escaping @MainActor () async -> Void) -> Task<Void, Never>? {
+    func startWrite(_ action: ActivityAction, total: Int? = nil,
+                    run: @escaping @MainActor () async -> Void) -> Task<Void, Never>? {
         guard operation == nil else { return nil }
         previewTask.cancel()
         previewKey = nil
@@ -441,7 +448,7 @@ public final class WorkingCopyModel: Identifiable {
         }
     }
 
-    private func operationFinished(_ action: ActivityAction, path: ChangePath? = nil, result: Result<Void, any Error>) {
+    func operationFinished(_ action: ActivityAction, path: ChangePath? = nil, result: Result<Void, any Error>) {
         switch result {
         case .success:
             if issues.contains(where: { $0.action == action && $0.path == path && $0.reason != .lineEndingRecovery }) {

@@ -51,7 +51,7 @@ public struct CopyWriteProgress: Equatable, Sendable {
     public let processed: Int
     public let total: Int?
     public let path: String?
-    public var canStop: Bool { ![.stopping, .verifyingCommit, .refreshingAfterWrite].contains(stage) }
+    public var canStop: Bool { ![.editingWorkingCopy, .stopping, .verifyingCommit, .refreshingAfterWrite].contains(stage) }
 }
 
 @MainActor
@@ -78,7 +78,12 @@ final class CopyWriteOperation {
     }
 
     func prepare(_ action: ActivityAction, total: Int? = nil) {
-        progress = .init(action: action, stage: action == .commit ? .preparingCommit : .preparingUpdate,
+        let stage: ActivityStage = switch action {
+        case .commit: .preparingCommit
+        case .update: .preparingUpdate
+        default: .editingWorkingCopy
+        }
+        progress = .init(action: action, stage: stage,
                          processed: 0, total: total, path: nil)
     }
 

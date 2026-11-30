@@ -41,7 +41,7 @@ struct ComparePane: View {
                     if showingUpdate {
                         EmptyState("目录变更", symbol: "folder")
                     } else {
-                        directorySummary(directory, deleted: row.status == .deleted || row.status == .missing)
+                        directorySummary(directory, status: row.status)
                     }
                 case .unavailable:
                     EmptyState("没有可比较的内容", symbol: "doc")
@@ -64,6 +64,16 @@ struct ComparePane: View {
         return PaneHeader(row.path.name, subtitle: row.path.directory, kind: .file,
                           symbol: directory ? "folder" : "doc") {
             StatusBadge(row.status.badge)
+            if !showingUpdate {
+                fileAction(.revert, row)
+                fileAction(.markDeleted, row)
+                fileAction(.restoreMissing, row)
+                fileAction(.clearMissingAddition, row)
+                if !copy.localTargets(.add, at: [row.path]).isEmpty {
+                    Button("添加到 SVN") { copy.performLocal(.add, at: [row.path]) }
+                        .controlSize(.small)
+                }
+            }
             Menu {
                 if !showingUpdate && hasWorkingFile(row) {
                     Button("在 Finder 中显示") { NSWorkspace.shared.activateFileViewerSelecting([url(row)]) }
@@ -73,6 +83,9 @@ struct ComparePane: View {
                     Button("复制相对路径") { WorkspaceCopy.copyToPasteboard(row.path.value) }
                 } else {
                     Button("复制路径") { WorkspaceCopy.copyToPasteboard(url(row).path) }
+                    if copy.canUndoHunk(for: row.path) {
+                        Button("撤销还原此块") { copy.undoHunk() }
+                    }
                 }
             } label: {
                 DesignIcon("ellipsis", label: "文件操作")
@@ -80,6 +93,14 @@ struct ComparePane: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
+        }
+    }
+
+    @ViewBuilder
+    private func fileAction(_ action: LocalCopyAction, _ row: ChangeRow) -> some View {
+        if !copy.localTargets(action, at: [row.path]).isEmpty {
+            Button(LocalEditCopy.title(action)) { copy.performLocal(action, at: [row.path]) }
+                .controlSize(.small)
         }
     }
 
@@ -95,7 +116,8 @@ struct ComparePane: View {
         }
         if display.lineEndingsOnly {
             EmptyState("内容相同，仅换行符不同", symbol: "arrow.left.and.right.text.vertical",
-                       description: endingChange(display), actionTitle: "显示换行符差异", action: showEndings)
+                       description: endingChange(display), actionTitle: "显示换行符差异", action: showEndings,
+                       secondaryAction: restoreEndingsAction(row))
         } else {
             if options.ignoreLineEndings, display.lineEndingsDiffer, let change = endingChange(display) {
                 let message = showingUpdate ? "两侧换行符不同（\(change)），已忽略，只显示内容更改。"
@@ -115,7 +137,8 @@ struct ComparePane: View {
             .frame(height: DesignMetrics.comparePaneHeaderHeight)
             .overlay(alignment: .bottom) { Divider() }
             if display.rowCount > 0 {
-                AlignedTextGrid(display: display, model: model, options: options, loading: loading, showingUpdate: showingUpdate)
+                AlignedTextGrid(display: display, model: model, options: options, loading: loading,
+                                showingUpdate: showingUpdate, revertHunk: hunkAction(display))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 EmptyState("文件没有文本内容", symbol: "doc")
@@ -159,11 +182,25 @@ struct ComparePane: View {
         }
         if !showingUpdate {
             Divider()
+            if copy.canRevertHunk, let id = model.display?.id {
+                Button("还原当前块") { copy.revertHunk(model.currentChange, from: id) }
+            }
+            if let row = model.row { fileAction(.restoreLineEndings, row) }
             Button("复制补丁") {
                 if model.display != nil { model.copyPatch(WorkspaceCopy.copyToPasteboard) }
             }
             .disabled(!model.canCopyPatch)
         }
+    }
+
+    private func restoreEndingsAction(_ row: ChangeRow) -> FileRowAction? {
+        guard !showingUpdate, !copy.localTargets(.restoreLineEndings, at: [row.path]).isEmpty else { return nil }
+        return FileRowAction(title: LocalEditCopy.title(.restoreLineEndings)) { copy.performLocal(.restoreLineEndings, at: [row.path]) }
+    }
+
+    private func hunkAction(_ display: CompareDisplay) -> ((Int) -> Void)? {
+        guard !showingUpdate, display.id == model.display?.id, copy.canRevertHunk else { return nil }
+        return { copy.revertHunk($0, from: display.id) }
     }
 
     private func bind<Value>(_ key: WritableKeyPath<ComparisonOptions, Value>) -> Binding<Value> {
@@ -245,13 +282,17 @@ struct ComparePane: View {
     }
 
     @ViewBuilder
-    private func directorySummary(_ directory: ComparedDirectory, deleted: Bool) -> some View {
+    private func directorySummary(_ directory: ComparedDirectory, status: ChangeRow.Status) -> some View {
         if !directory.properties.isEmpty {
             ComparedPropertiesTable(properties: directory.properties)
         } else {
             let count = DesignFormat.count(directory.changedItems)
-            EmptyState(deleted ? "目录已删除" : "目录变更", symbol: "folder",
-                       description: deleted ? "删除范围包含 \(count) 个子项目" : "目录内有 \(count) 个变更项目")
+            let (title, description) = switch status {
+            case .deleted: ("目录已标记为删除", "删除范围包含 \(count) 个子项目")
+            case .missing: ("目录缺失", "包含 \(count) 个缺失子项目")
+            default: ("目录变更", "目录内有 \(count) 个变更项目")
+            }
+            EmptyState(title, symbol: "folder", description: description)
         }
     }
 

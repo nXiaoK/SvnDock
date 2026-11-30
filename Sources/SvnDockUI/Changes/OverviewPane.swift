@@ -190,13 +190,18 @@ struct OverviewPane: View {
 }
 
 struct MultiSelectionPane: View {
-    let count: Int
-    let summary: [SelectedStatusCount]
+    let copy: WorkingCopyModel
+    private var selection: Set<ChangePath> { copy.changes.selection }
+    private var summary: [SelectedStatusCount] { copy.changes.selectionSummary }
+    private var extraActions: [LocalCopyAction] {
+        [.markDeleted, .restoreMissing, .clearMissingAddition, .restoreLineEndings]
+            .filter { !copy.localTargets($0, at: selection).isEmpty }
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: DesignMetrics.large) {
-                Text("已选中 \(DesignFormat.count(count)) 个项目")
+                Text("已选中 \(DesignFormat.count(selection.count)) 个项目")
                     .font(DesignType.detailTitle)
                     .accessibilityAddTraits(.isHeader)
                 VStack(alignment: .leading, spacing: DesignMetrics.small) {
@@ -222,19 +227,31 @@ struct MultiSelectionPane: View {
                 VStack(alignment: .leading, spacing: DesignMetrics.small) {
                     Text("批量动作").font(DesignType.paneTitle).accessibilityAddTraits(.isHeader)
                     HStack(spacing: DesignMetrics.small) {
-                        Button("勾选") {}
-                        Button("取消勾选") {}
-                        Button("添加") {}
-                        Button("还原…") {}
-                        Button("忽略") {}
+                        Button("勾选") { copy.changes.setIncluded(true, for: selection) }
+                            .disabled(!copy.changes.canSetIncluded(true, for: selection))
+                        Button("取消勾选") { copy.changes.setIncluded(false, for: selection) }
+                            .disabled(!copy.changes.canSetIncluded(false, for: selection))
+                        localButton(.add)
+                        localButton(.revert)
+                        LocalIgnoreMenu(copy: copy, paths: selection)
                     }
                     .buttonStyle(.bordered)
-                    .disabled(true)
+                    if !extraActions.isEmpty {
+                        HStack(spacing: DesignMetrics.small) {
+                            ForEach(extraActions, id: \.self) { localButton($0) }
+                        }
+                        .buttonStyle(.bordered)
+                    }
                 }
             }
             .padding(DesignMetrics.large)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .accessibilityIdentifier("multi-selection-summary")
+    }
+
+    private func localButton(_ action: LocalCopyAction) -> some View {
+        Button(LocalEditCopy.title(action)) { copy.performLocal(action, at: selection) }
+            .disabled(copy.localTargets(action, at: selection).isEmpty)
     }
 }

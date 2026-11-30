@@ -172,6 +172,16 @@ enum ActivityCopy {
         case .copyPatch: "复制补丁"
         case .commit: WorkspaceCopy.commit
         case .update: WorkspaceCopy.update
+        case .add: "添加到 SVN"
+        case .revert: "还原"
+        case .markDeleted: "标记为删除"
+        case .restoreMissing: "从磁盘恢复"
+        case .clearMissingAddition: "清理缺失的新增记录"
+        case .ignore: "忽略"
+        case .restoreLineEndings: "恢复仓库换行符"
+        case .cleanup: "清理工作副本"
+        case .revertHunk: "还原此块"
+        case .undoHunk: "撤销还原此块"
         }
     }
 
@@ -189,6 +199,7 @@ enum ActivityCopy {
         case .updatingFiles: "正在更新文件"
         case .transferring: "正在传输数据"
         case .awaitingServer: "等待服务器"
+        case .editingWorkingCopy: "正在修改工作副本"
         case .stopping: "正在停止"
         case .verifyingCommit: "正在核对提交结果"
         case .refreshingAfterWrite: "正在刷新变更"

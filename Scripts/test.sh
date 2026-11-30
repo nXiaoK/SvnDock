@@ -39,8 +39,14 @@ svndock_isolated /bin/bash -euo pipefail -c '
     capturesRecoverableOutOfDateCommit
     capturesIncomingAndUpdateResult
   )
+  separate_appearances=(
+    capturesMissingSectionAndRevertLight
+    capturesMissingSectionAndRevertDark
+    capturesHoveredRevertAndUndoLight
+    capturesHoveredRevertAndUndoDark
+  )
   # These native windows need fresh Swift Testing hosts on macOS 26.
-  isolated_pattern="$(IFS="|"; echo "${window_snapshots[*]}|CompareWindowTests|sidebarWithFixtureCounts")"
+  isolated_pattern="$(IFS="|"; echo "${window_snapshots[*]}|${separate_appearances[*]}|CompareWindowTests|sidebarWithFixtureCounts")"
   swift test --disable-sandbox "$@" --skip "$isolated_pattern"
 
   echo "Running performance checks in fresh, serial test processes."
@@ -51,8 +57,15 @@ svndock_isolated /bin/bash -euo pipefail -c '
   swift test --disable-sandbox "$@" --skip-build --no-parallel \
     --filter "comparisonSnapshotsUseFixtureContent|scrollsAFullTenThousandLineDocumentDrawingOnlyVisibleRows"
   for test in "${window_snapshots[@]}"; do
+    for appearance in light dark; do
+      output="$TMPDIR/svndock-$test-$appearance.txt"
+      SVNDOCK_TEST_APPEARANCE="$appearance" swift test --disable-sandbox "$@" --skip-build --no-parallel --filter "$test" | tee "$output"
+      grep -F "Test $test(dark:)" "$output" | grep -qF "passed after"
+    done
+  done
+  for test in "${separate_appearances[@]}"; do
     output="$TMPDIR/svndock-$test.txt"
     swift test --disable-sandbox "$@" --skip-build --no-parallel --filter "$test" | tee "$output"
-    grep -F "Test $test" "$output" | grep -qF "with 2 test cases passed"
+    grep -F "Test $test()" "$output" | grep -qF "passed after"
   done
 ' svndock-test "$@"

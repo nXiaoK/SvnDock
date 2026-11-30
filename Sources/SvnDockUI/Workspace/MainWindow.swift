@@ -34,6 +34,7 @@ struct MainWindow: View {
         }
         .navigationSplitViewStyle(.balanced)
         .frame(minWidth: DesignMetrics.windowMinimum.width, minHeight: DesignMetrics.windowMinimum.height)
+        .background { HunkUndoRegistration(copy: model.selected, token: model.selected?.hunkUndoID).frame(width: 0, height: 0) }
         .overlay(alignment: .topTrailing) {
             if model.activity.isPanelPresented {
                 ZStack(alignment: .topTrailing) {
@@ -54,6 +55,14 @@ struct MainWindow: View {
         .focusedSceneValue(\.svndockToggleSelection, toggleSelectionAction)
         .focusedSceneValue(\.svndockUpdateRevision, revisionAction)
         .sheet(item: $revisionCopy) { UpdateRevisionSheet(copy: $0) }
+        .sheet(item: localConfirmation) { request in
+            if let copy = model.selected {
+                CopyConfirmationSheet(title: "\(LocalEditCopy.verb(request.action)) \(DesignFormat.count(request.itemCount)) 个项目？",
+                                      explanation: LocalEditCopy.warning(request.action, includesAdditions: request.includesAdditions),
+                                      actionTitle: LocalEditCopy.verb(request.action),
+                                      confirm: { copy.confirmLocal(request) }, dismiss: copy.cancelLocalConfirmation)
+            }
+        }
     }
 
     @ViewBuilder
@@ -124,7 +133,7 @@ struct MainWindow: View {
                 if let copy = model.selected {
                     Button(WorkspaceCopy.checkServer) { copy.checkServer() }
                     Button(WorkspaceCopy.updateRevision) { revisionCopy = copy }.disabled(!copy.canUpdate)
-                    Button("清理工作副本") {}.disabled(true)
+                    Button(LocalEditCopy.title(.cleanup)) { copy.performLocal(.cleanup) }.disabled(!copy.canCleanup)
                     Divider()
                     CopyLocationActions(copy: copy)
                 }
@@ -177,6 +186,10 @@ struct MainWindow: View {
         return { revisionCopy = copy }
     }
 
+    private var localConfirmation: Binding<LocalCopyConfirmation?> {
+        Binding(get: { model.selected?.localConfirmation }, set: { if $0 == nil { model.selected?.cancelLocalConfirmation() } })
+    }
+
     private var filter: Binding<String> {
         Binding(get: { changes?.filter ?? "" }, set: { changes?.setFilter($0) })
     }
@@ -208,7 +221,7 @@ private struct WorkspaceDetail: View {
                     case 1:
                         ComparePane(copy: copy, app: model).id(copy.id)
                     default:
-                        MultiSelectionPane(count: copy.changes.selection.count, summary: copy.changes.selectionSummary)
+                        MultiSelectionPane(copy: copy)
                     }
                 }
             } else {

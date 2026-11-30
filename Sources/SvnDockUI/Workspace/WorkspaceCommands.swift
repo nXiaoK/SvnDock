@@ -63,7 +63,8 @@ struct WorkspaceCommands: Commands {
                 .disabled(model.workingCopies.isEmpty || model.isUpdatingAll)
             Button(WorkspaceCopy.updateRevision) { updateRevision?() }
                 .disabled(updateRevision == nil)
-            disabled("清理工作副本")
+            Button(LocalEditCopy.title(.cleanup)) { model.selected?.performLocal(.cleanup) }
+                .disabled(model.selected?.canCleanup != true)
             if let copy = model.selected {
                 CopyLocationActions(copy: copy, includeLocalPath: true)
             }
@@ -96,8 +97,19 @@ struct WorkspaceCommands: Commands {
                 if let changes { changes.onlyCommitPaths(changes.selection) }
             }
             .disabled(changes?.toggleIncludesSelected == nil)
-            disabled("添加所选", key: "a", modifiers: [.option, .command])
-            disabled("还原所选…", key: .delete)
+            Button("添加所选") { performLocal(.add) }
+                .keyboardShortcut("a", modifiers: [.option, .command])
+                .disabled(!canPerformLocal(.add))
+            Button("还原所选…") { performLocal(.revert) }
+                .keyboardShortcut(.delete)
+                .disabled(!canPerformLocal(.revert))
+            ForEach([LocalCopyAction.markDeleted, .restoreMissing, .clearMissingAddition, .restoreLineEndings], id: \.self) { action in
+                Button(LocalEditCopy.title(action)) { performLocal(action) }
+                    .disabled(!canPerformLocal(action))
+            }
+            if let copy = model.selected, let changes {
+                LocalIgnoreMenu(copy: copy, paths: changes.selection)
+            }
             disabled("查看所选的历史", key: "y")
         }
         CommandMenu("比较") {
@@ -134,6 +146,15 @@ struct WorkspaceCommands: Commands {
         var options = model.comparisonOptions
         options.fontSize = size
         model.setComparisonOptions(options)
+    }
+
+    private func canPerformLocal(_ action: LocalCopyAction) -> Bool {
+        guard let changes, let copy = model.selected else { return false }
+        return !copy.localTargets(action, at: changes.selection).isEmpty
+    }
+
+    private func performLocal(_ action: LocalCopyAction) {
+        if let changes { model.selected?.performLocal(action, at: changes.selection) }
     }
 
     private func disabled(_ title: String, key: KeyEquivalent? = nil,

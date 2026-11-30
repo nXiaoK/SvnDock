@@ -110,6 +110,26 @@ public final class ChangesModel {
 
     public func waitForRefresh() async { await refreshTask.wait() }
 
+    func localTarget(at path: ChangePath) -> CompareTarget? { data?.comparisonTargets[path] }
+
+    func affectedLocalCount(_ paths: Set<ChangePath>) -> Int {
+        guard let data else { return paths.count }
+        let recursive = Set(paths.filter { path in
+            guard let target = localTarget(at: path) else { return false }
+            return [.added, .deleted, .missing].contains(target.row.status)
+        })
+        guard !recursive.isEmpty else { return paths.count }
+        return paths.count + data.changedPaths.count { path in
+            guard !paths.contains(path) else { return false }
+            var parent = path.parent
+            while let current = parent {
+                if recursive.contains(current) { return true }
+                parent = current.parent
+            }
+            return false
+        }
+    }
+
     public func setCommitMessage(_ message: String) {
         guard acceptsDraftEdits, draft.message != message else { return }
         draft.message = message
@@ -144,6 +164,22 @@ public final class ChangesModel {
     }
 
     public var toggleIncludesSelected: Bool? { toggleIncludes(selection) }
+
+    public func canSetIncluded(_ included: Bool, for paths: Set<ChangePath>) -> Bool {
+        guard acceptsDraftEdits, let candidates = commitCandidates else { return false }
+        let eligible = candidates.eligible(paths).subtracting(outline.commitScope.requiredParents)
+        return eligible.contains { candidates.shouldInclude([$0], draft: draft) == included }
+    }
+
+    @discardableResult
+    public func setIncluded(_ included: Bool, for paths: Set<ChangePath>) -> Task<Void, Never>? {
+        guard canSetIncluded(included, for: paths), let candidates = commitCandidates else { return nil }
+        let eligible = candidates.eligible(paths).subtracting(outline.commitScope.requiredParents)
+        candidates.setIncluded(included, paths: eligible, draft: &draft)
+        onDraftChanged?()
+        isProjectingCommitScope = true
+        return rebuildProjection()
+    }
 
     public func toggleIncludes(_ paths: Set<ChangePath>) -> Bool? {
         guard acceptsDraftEdits, let candidates = data?.commitCandidates else { return nil }

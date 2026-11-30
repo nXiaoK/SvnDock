@@ -8,6 +8,7 @@ struct OutlineCellContent: View {
     var selected: Bool
     let flat: Bool
     var toggle: (() -> Void)?
+    var quickActions: [FileRowAction] = []
 
     var body: some View {
         switch content {
@@ -30,7 +31,7 @@ struct OutlineCellContent: View {
             FileRow(name: row.name, directory: row.directory, isDirectory: row.isDirectory,
                     status: row.change?.status.badge, check: row.mark.checkState,
                     note: row.change?.whitespaceOnly == true ? "仅空白" : nil, selected: selected,
-                    excluded: row.excluded, toggle: toggle)
+                    excluded: row.excluded, toggle: toggle, quickActions: quickActions)
                 .padding(.leading, flat ? DesignMetrics.normal : 0)
                 .padding(.trailing, DesignMetrics.small)
         }

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 public struct CommitRequest: Sendable {
@@ -86,25 +87,52 @@ public struct RevertPlan: Sendable {
     }
 }
 
+public struct WorkingFileFingerprint: Equatable, Sendable {
+    public let size: Int
+    private let seconds: Int
+    private let nanoseconds: Int
+    private let device: Int32
+    private let inode: UInt64
+    private let kind: mode_t
+
+    public init(_ metadata: stat) {
+        size = Int(metadata.st_size)
+        seconds = metadata.st_mtimespec.tv_sec
+        nanoseconds = metadata.st_mtimespec.tv_nsec
+        device = metadata.st_dev
+        inode = metadata.st_ino
+        kind = metadata.st_mode & S_IFMT
+    }
+
+    public var modifiedAt: Date { Date(timeIntervalSince1970: Double(seconds) + Double(nanoseconds) / 1e9) }
+    public var isRegularFile: Bool { kind == S_IFREG }
+    public var isSymbolicLink: Bool { kind == S_IFLNK }
+}
+
 public struct WorkingFileEdit: Sendable {
     public let path: RelativePath
     public let expected: Data
     public let range: Range<Int>
     public let replacement: Data
+    public let fingerprint: WorkingFileFingerprint?
 
-    public init(path: RelativePath, expected: Data, range: Range<Int>, replacement: Data) {
+    public init(path: RelativePath, expected: Data, range: Range<Int>, replacement: Data,
+                fingerprint: WorkingFileFingerprint? = nil) {
         self.path = path
         self.expected = expected
         self.range = range
         self.replacement = replacement
+        self.fingerprint = fingerprint
     }
 }
 
 public struct UndoToken: Sendable {
+    public let id = UUID()
     let workingCopyID: WorkingCopyID
-    let path: RelativePath
+    public let path: RelativePath
     let expected: Data
     let original: Data
+    let fingerprint: WorkingFileFingerprint
 }
 
 public struct IgnoreRule: Sendable {

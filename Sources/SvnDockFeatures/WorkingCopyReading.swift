@@ -154,7 +154,7 @@ actor EngineReader: CopyReader, ContentReading, Committing, Updating {
         try await workingCopyEngine().rawDiff(of: RelativePath(path.value))
     }
 
-    private func workingCopyEngine() async throws -> WorkingCopyEngine {
+    func workingCopyEngine() async throws -> WorkingCopyEngine {
         if let engine { return engine }
         let client = try await session.client()
         if let engine { return engine }
