@@ -6,7 +6,10 @@ public struct CopyIssue: Identifiable, Sendable {
         case outOfDate, conflicted(Int), authentication, forbidden, untrustedCertificate, network, timeout
         case workingCopyLocked, hookRejected, lockedByOther, workingCopyUnavailable, fileUnavailable
         case changedOnDisk, cannotEncodeHunk, lineEndingRecovery, executableMissing, unsupportedVersion, workingCopyFormat, other
+        case registrationNotWorkingCopy, checkoutLocation(CheckoutLocation)
     }
+
+    public enum CheckoutLocation: Sendable, Equatable { case invalid, parentMissing, notEmpty, changed, cannotPublish }
 
     public enum Recovery: Sendable, Equatable {
         case updateAndRetry, resolveConflicts, signIn, switchAccount, certificateHelp, retry
@@ -28,7 +31,7 @@ public struct CopyIssue: Identifiable, Sendable {
         case .forbidden: .switchAccount
         case .untrustedCertificate: .certificateHelp
         case .network, .timeout, .workingCopyUnavailable, .fileUnavailable, .changedOnDisk: .retry
-        case .lineEndingRecovery, .cannotEncodeHunk: nil
+        case .lineEndingRecovery, .cannotEncodeHunk, .registrationNotWorkingCopy, .checkoutLocation: nil
         case .workingCopyLocked: .cleanupAndRetry
         case .hookRejected: .editAndRetry
         case .lockedByOther: nil
@@ -77,6 +80,17 @@ public struct CopyIssue: Identifiable, Sendable {
             case .cancelled: return nil
             case .other: reason = .other
             }
+        } else if let error = error as? SVNCheckoutError {
+            reason = switch error {
+            case .invalidDestination: .checkoutLocation(.invalid)
+            case .parentDirectoryMissing: .checkoutLocation(.parentMissing)
+            case .destinationNotEmpty: .checkoutLocation(.notEmpty)
+            case .destinationChanged: .checkoutLocation(.changed)
+            case .publishFailed: .checkoutLocation(.cannotPublish)
+            case .invalidRepositoryURL, .commandFailed, .invalidWorkingCopy: .other
+            }
+            detail = error.localizedDescription
+            codes = []
         } else if let error = error as? CompareReadError {
             reason = switch error {
             case .changedOnDisk: .changedOnDisk

@@ -81,6 +81,7 @@ final class CopyWriteOperation {
         let stage: ActivityStage = switch action {
         case .commit: .preparingCommit
         case .update: .preparingUpdate
+        case .checkout: .preparingCheckout
         default: .editingWorkingCopy
         }
         progress = .init(action: action, stage: stage,
@@ -131,7 +132,12 @@ final class CopyWriteOperation {
         guard let previous = progress, previous.canStop else { return }
         let stage: ActivityStage = switch svn.phase {
         case .preparing: previous.stage
-        case .processing: previous.action == .commit ? .sendingFiles : .updatingFiles
+        case .processing:
+            switch previous.action {
+            case .commit: .sendingFiles
+            case .checkout: .checkingOutFiles
+            default: .updatingFiles
+            }
         case .transferring: .transferring
         case .awaitingServer: .awaitingServer
         }

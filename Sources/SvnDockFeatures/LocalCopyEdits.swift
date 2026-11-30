@@ -66,10 +66,10 @@ extension EngineReader: LocalCopyEditing {
 }
 
 extension WorkingCopyModel {
-    public var canCleanup: Bool { localEditor != nil && operation == nil }
+    public var canCleanup: Bool { isManaged && localEditor != nil && operation == nil }
 
     public func localTargets(_ action: LocalCopyAction, at paths: Set<ChangePath>) -> Set<ChangePath> {
-        guard localEditor != nil, operation == nil else { return [] }
+        guard isManaged, localEditor != nil, operation == nil else { return [] }
         return Set(paths.filter { path in
             guard let target = changes.localTarget(at: path) else { return false }
             switch action {
@@ -94,7 +94,7 @@ extension WorkingCopyModel {
 
     @discardableResult
     public func performLocal(_ action: LocalCopyAction, at paths: Set<ChangePath> = []) -> Task<Void, Never>? {
-        guard let localEditor, operation == nil, localConfirmation == nil else { return nil }
+        guard isManaged, let localEditor, operation == nil, localConfirmation == nil else { return nil }
         if action == .cleanup { return runLocal(.cleanup) { try await localEditor.apply(.cleanup) } }
         let selected = localTargets(action, at: paths)
         let targets = selected.sorted { $0.value.utf8.lexicographicallyPrecedes($1.value.utf8) }
@@ -126,13 +126,13 @@ extension WorkingCopyModel {
 
     @discardableResult
     public func confirmLocal(_ confirmation: LocalCopyConfirmation) -> Task<Void, Never>? {
-        guard let localEditor, localConfirmation?.id == confirmation.id, operation == nil else { return nil }
+        guard isManaged, let localEditor, localConfirmation?.id == confirmation.id, operation == nil else { return nil }
         localConfirmation = nil
         return runLocal(confirmation.action.activity) { try await localEditor.apply(confirmation.request) }
     }
 
     public var canRevertHunk: Bool {
-        guard localEditor != nil, operation == nil, changes.compare.canPrepareHunk, let path = changes.compare.row?.path else {
+        guard isManaged, localEditor != nil, operation == nil, changes.compare.canPrepareHunk, let path = changes.compare.row?.path else {
             return false
         }
         return changes.commitCandidates?.noise.contains(path) != true

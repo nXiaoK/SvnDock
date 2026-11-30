@@ -49,6 +49,7 @@ enum DesignMetrics {
     static let iconSize: CGFloat = 15
     static let sidebarIconSize: CGFloat = 18
     static let emptyIconSize: CGFloat = 28
+    static let welcomeIconSize: CGFloat = 40
 
     static let smallRadius: CGFloat = 4
     static let controlRadius: CGFloat = 8

@@ -110,6 +110,12 @@ public final class ChangesModel {
 
     public func waitForRefresh() async { await refreshTask.wait() }
 
+    func stopRefreshing() {
+        refreshTask.cancel()
+        projectionTask.cancel()
+        filterTask.cancel()
+    }
+
     func localTarget(at path: ChangePath) -> CompareTarget? { data?.comparisonTargets[path] }
 
     func affectedLocalCount(_ paths: Set<ChangePath>) -> Int {

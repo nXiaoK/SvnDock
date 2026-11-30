@@ -2,21 +2,37 @@ import SwiftUI
 import SvnDockFeatures
 
 struct CopyIssueBanner: View {
-    let copy: WorkingCopyModel
+    let issues: [CopyIssue]
+    let canRecover: (CopyIssue) -> Bool
+    let recover: (CopyIssue) -> Void
+    let dismiss: (CopyIssue) -> Void
     @State private var showAll = false
     @State private var details: Set<UUID> = []
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
 
+    init(copy: WorkingCopyModel) {
+        self.init(issues: copy.issues, canRecover: copy.canRecover,
+                  recover: { copy.retry($0, receivePatch: WorkspaceCopy.copyToPasteboard) }, dismiss: copy.dismissIssue)
+    }
+
+    init(issues: [CopyIssue], canRecover: @escaping (CopyIssue) -> Bool, recover: @escaping (CopyIssue) -> Void,
+         dismiss: @escaping (CopyIssue) -> Void) {
+        self.issues = issues
+        self.canRecover = canRecover
+        self.recover = recover
+        self.dismiss = dismiss
+    }
+
     var body: some View {
-        if let first = copy.issues.first {
+        if let first = issues.first {
             VStack(spacing: 0) {
                 banner(first)
                 if showAll {
-                    ForEach(copy.issues.dropFirst()) { issue in banner(issue) }
+                    ForEach(issues.dropFirst()) { issue in banner(issue) }
                 }
-                if copy.issues.count > 1 {
-                    Button(showAll ? "收起其它问题" : "还有 \(DesignFormat.count(copy.issues.count - 1)) 条") {
+                if issues.count > 1 {
+                    Button(showAll ? "收起其它问题" : "还有 \(DesignFormat.count(issues.count - 1)) 条") {
                         showAll.toggle()
                     }
                     .buttonStyle(.link)
@@ -36,11 +52,11 @@ struct CopyIssueBanner: View {
             HStack(spacing: DesignMetrics.small) {
                 Banner(.error, IssueCopy.message(issue), compactMessage: IssueCopy.compactMessage(issue),
                        actionTitle: issue.recovery.map(IssueCopy.recovery),
-                       action: { copy.retry(issue, receivePatch: WorkspaceCopy.copyToPasteboard) },
-                       actionEnabled: copy.canRecover(issue), tintsBackground: false)
+                       action: { recover(issue) },
+                       actionEnabled: canRecover(issue), tintsBackground: false)
                 Button(details.contains(issue.id) ? "收起" : "详情") { toggle(issue.id) }
                     .buttonStyle(.link).fixedSize()
-                Button { copy.dismissIssue(issue) } label: { DesignIcon("xmark", label: "关闭问题") }
+                Button { dismiss(issue) } label: { DesignIcon("xmark", label: "关闭问题") }
                     .buttonStyle(.borderless)
                     .foregroundStyle(.secondary)
                     .padding(.trailing, DesignMetrics.small)
@@ -97,6 +113,12 @@ enum IssueCopy {
         case .unsupportedVersion:
             issue.detail.isEmpty ? "需要 SVN 1.10 或更高版本" : "需要 SVN 1.10 或更高版本（检测到 \(issue.detail)）"
         case .workingCopyFormat: "当前 SVN 无法读取此工作副本格式"
+        case .registrationNotWorkingCopy: "“\(issue.detail)”不是工作副本"
+        case .checkoutLocation(.invalid): "检出的本地位置不可用"
+        case .checkoutLocation(.parentMissing): "检出位置的父目录不存在"
+        case .checkoutLocation(.notEmpty): "请选择一个空目录或尚不存在的位置"
+        case .checkoutLocation(.changed): "检出位置已在磁盘上更改"
+        case .checkoutLocation(.cannotPublish): "无法写入检出位置"
         }
     }
 

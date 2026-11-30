@@ -4,6 +4,7 @@ import SvnDockFeatures
 
 struct WorkingCopySidebar: View {
     let model: AppModel
+    let chooseFolders: () -> Void
     @State private var query = ""
 
     var body: some View {
@@ -38,8 +39,8 @@ struct WorkingCopySidebar: View {
             .accessibilityLabel("工作副本")
             HStack {
                 Menu {
-                    Button(WorkspaceCopy.add) {}.disabled(true)
-                    Button(WorkspaceCopy.checkout) {}.disabled(true)
+                    Button(WorkspaceCopy.add, action: chooseFolders).disabled(!model.canManageCopies)
+                    Button(WorkspaceCopy.checkout) { model.presentManagementSheet(.checkout) }.disabled(!model.canCheckout)
                 } label: {
                     DesignIcon("plus", label: "添加工作副本")
                 }
@@ -55,6 +56,7 @@ struct WorkingCopySidebar: View {
             .padding(.horizontal, DesignMetrics.normal)
             .padding(.vertical, DesignMetrics.small)
         }
+        .dropDestination(for: URL.self) { urls, _ in model.addExistingCopies(urls) != nil }
     }
 
     private var visibleCopies: [WorkingCopyModel] {
@@ -74,8 +76,10 @@ struct WorkingCopySidebar: View {
         Divider()
         CopyLocationActions(copy: copy, includeLocalPath: true)
         Divider()
-        Button("重命名显示名称…") {}.disabled(true)
-        Button("停止管理…") {}.disabled(true)
+        Button(WorkspaceCopy.rename) { model.presentManagementSheet(.rename(copy.id)) }
+            .disabled(!model.canManageCopies)
+        Button(WorkspaceCopy.stopManaging) { model.presentManagementSheet(.stopManaging(copy.id)) }
+            .disabled(!model.canManageCopies || !copy.canStopManaging)
     }
 }
 

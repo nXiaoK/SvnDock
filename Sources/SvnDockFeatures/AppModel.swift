@@ -8,21 +8,25 @@ import SvnKit
 public final class AppModel {
     public enum LoadState { case loading, ready, failed }
 
-    public private(set) var workingCopies: [WorkingCopyModel] = []
+    public internal(set) var workingCopies: [WorkingCopyModel] = []
     public private(set) var selectedID: UUID?
     public private(set) var loadState: LoadState = .loading
     public private(set) var comparisonOptions = ComparisonOptions()
     public private(set) var columnWidths: WorkspaceColumnWidths?
     public private(set) var isUpdatingAll = false
+    public internal(set) var workspaceIssues: [CopyIssue] = []
+    public internal(set) var managementSheet: CopyManagementSheet?
     public let activity: ActivityCenter
     public var selected: WorkingCopyModel? { workingCopies.first { $0.id == selectedID } }
 
-    private let registry: WorkingCopyRegistry
-    private let store: WorkingCopyStateStore
+    let registry: WorkingCopyRegistry
+    let store: WorkingCopyStateStore
+    let copyManager: (any WorkingCopyManaging)?
+    let checkoutWrite = CopyWriteOperation()
+    @ObservationIgnored var registryTask: Task<Void, Never>?
     private let slots = RefreshSlots()
     private let makeReader: (RegisteredWorkingCopy, ClassificationCache?) -> any CopyReader
     private let localCommitAuthor: String?
-    private let orderTask = LatestTask()
     private let preferencesTask = LatestTask()
     private let columnWidthsTask = LatestTask()
     private var starting = false
@@ -48,7 +52,8 @@ public final class AppModel {
     }
 
     private convenience init(paths: AppPaths, log: ActivityInvocationLog, localCommitAuthor: String?, session: SvnSession) {
-        self.init(paths: paths, log: log, localCommitAuthor: localCommitAuthor) { registration, cache in
+        self.init(paths: paths, log: log, localCommitAuthor: localCommitAuthor, copyManager: EngineWorkspace(session: session)) {
+            registration, cache in
             EngineReader(root: URL(fileURLWithPath: registration.path, isDirectory: true), id: registration.id,
                          session: session, cache: cache,
                          journalDirectory: paths.state.appendingPathComponent("eol-journal", isDirectory: true))
@@ -56,12 +61,14 @@ public final class AppModel {
     }
 
     init(paths: AppPaths, log: ActivityInvocationLog = ActivityInvocationLog(), localCommitAuthor: String? = nil,
+         copyManager: (any WorkingCopyManaging)? = nil,
          makeReader: @escaping (RegisteredWorkingCopy, ClassificationCache?)
          -> any CopyReader) {
         registry = WorkingCopyRegistry(location: .init(paths: paths))
         store = WorkingCopyStateStore(paths: paths)
         activity = ActivityCenter(store: store, log: log)
         self.localCommitAuthor = localCommitAuthor
+        self.copyManager = copyManager
         self.makeReader = makeReader
     }
 
@@ -76,12 +83,7 @@ public final class AppModel {
             await activity.restore()
             let restored = await store.load(registrations)
             try Task.checkCancellation()
-            workingCopies = restored.map { copy in
-                let reader = makeReader(copy.registration, copy.state.snapshot?.classification.cache)
-                return WorkingCopyModel(restored: copy, reader: reader, store: store, slots: slots,
-                                        activity: activity.scope(copyID: copy.registration.id, name: copy.registration.name),
-                                        localCommitAuthor: localCommitAuthor)
-            }
+            workingCopies = restored.map(makeCopy)
             selectedID = workingCopies.first?.id
             selected?.setSelected(true, comparisonOptions: comparisonOptions)
             loadState = .ready
@@ -97,12 +99,21 @@ public final class AppModel {
         await activity.waitForPersistence()
     }
 
-    public func select(_ id: UUID?) {
+    func makeCopy(_ copy: RestoredCopy) -> WorkingCopyModel {
+        let reader = makeReader(copy.registration, copy.state.snapshot?.classification.cache)
+        return WorkingCopyModel(restored: copy, reader: reader, store: store, slots: slots,
+                                activity: activity.scope(copyID: copy.registration.id, name: copy.registration.name),
+                                localCommitAuthor: localCommitAuthor)
+    }
+
+    public func select(_ id: UUID?) { select(id, refresh: true) }
+
+    func select(_ id: UUID?, refresh: Bool) {
         guard id != selectedID, id == nil || workingCopies.contains(where: { $0.id == id }) else { return }
         selected?.setSelected(false, comparisonOptions: comparisonOptions)
         selectedID = id
         selected?.setSelected(true, comparisonOptions: comparisonOptions)
-        if !starting { selected?.refreshIfStale() }
+        if refresh, !starting { selected?.refreshIfStale() }
     }
 
     public func setComparisonOptions(_ options: ComparisonOptions) {
@@ -119,6 +130,7 @@ public final class AppModel {
     }
 
     public func flushDrafts() async {
+        await registryTask?.value
         for copy in workingCopies { await copy.flushDraft() }
         await activity.waitForPersistence()
     }
@@ -176,13 +188,13 @@ public final class AppModel {
         guard copies.map(\.id) != workingCopies.map(\.id) else { return }
 
         workingCopies = copies
-        let entries = copies.enumerated().map { order, copy in
-            RegisteredWorkingCopy(id: copy.id, path: copy.localPath, name: copy.name, order: order)
+        enqueueRegistryChange {
+            do { try await self.registry.save(self.registrationEntries()) }
+            catch { self.addWorkspaceFailure(error, action: .registerCopy) }
         }
-        orderTask.start { [registry] in try? await registry.save(entries) }
     }
 
-    func waitForSavedOrder() async { await orderTask.wait() }
+    func waitForSavedOrder() async { await registryTask?.value }
 
     private func neighbor(_ direction: Int) -> WorkingCopyModel? {
         guard let selectedID, let index = workingCopies.firstIndex(where: { $0.id == selectedID }),

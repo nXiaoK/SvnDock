@@ -20,6 +20,11 @@ extension FocusedValues {
         get { self[UpdateRevisionCommandKey.self] }
         set { self[UpdateRevisionCommandKey.self] = newValue }
     }
+
+    var svndockChooseFolders: (@MainActor () -> Void)? {
+        get { self[ChooseFoldersCommandKey.self] }
+        set { self[ChooseFoldersCommandKey.self] = newValue }
+    }
 }
 
 private struct ToggleSelectionCommandKey: FocusedValueKey {
@@ -30,16 +35,25 @@ private struct UpdateRevisionCommandKey: FocusedValueKey {
     typealias Value = @MainActor () -> Void
 }
 
+private struct ChooseFoldersCommandKey: FocusedValueKey {
+    typealias Value = @MainActor () -> Void
+}
+
 struct WorkspaceCommands: Commands {
     let model: AppModel
     @FocusedValue(\.svndockSearch) private var search
     @FocusedValue(\.svndockToggleSelection) private var toggleSelection
     @FocusedValue(\.svndockUpdateRevision) private var updateRevision
+    @FocusedValue(\.svndockChooseFolders) private var chooseFolders
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            disabled(WorkspaceCopy.add, key: "o")
-            disabled(WorkspaceCopy.checkout, key: "n")
+            Button(WorkspaceCopy.add) { chooseFolders?() }
+                .keyboardShortcut("o")
+                .disabled(chooseFolders == nil || !model.canManageCopies)
+            Button(WorkspaceCopy.checkout) { model.presentManagementSheet(.checkout) }
+                .keyboardShortcut("n")
+                .disabled(!model.canCheckout)
         }
         CommandMenu("工作副本") {
             Button(WorkspaceCopy.changes) { model.selected?.setMode(.changes) }
@@ -67,9 +81,11 @@ struct WorkspaceCommands: Commands {
                 .disabled(model.selected?.canCleanup != true)
             if let copy = model.selected {
                 CopyLocationActions(copy: copy, includeLocalPath: true)
+                Button(WorkspaceCopy.rename) { model.presentManagementSheet(.rename(copy.id)) }
+                    .disabled(!model.canManageCopies)
+                Button(WorkspaceCopy.stopManaging) { model.presentManagementSheet(.stopManaging(copy.id)) }
+                    .disabled(!model.canManageCopies || !copy.canStopManaging)
             }
-            disabled("重命名显示名称…")
-            disabled("停止管理…")
             Divider()
             Button("上一个工作副本") { model.selectNeighbor(-1) }
                 .keyboardShortcut("[", modifiers: [.option, .command])

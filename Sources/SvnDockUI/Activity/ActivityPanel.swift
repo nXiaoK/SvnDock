@@ -182,6 +182,9 @@ enum ActivityCopy {
         case .cleanup: "清理工作副本"
         case .revertHunk: "还原此块"
         case .undoHunk: "撤销还原此块"
+        case .registerCopy: "添加工作副本"
+        case .checkout: "检出"
+        case .stopManaging: "停止管理"
         }
     }
 
@@ -195,8 +198,10 @@ enum ActivityCopy {
         case .readingPatch: "读取补丁"
         case .preparingCommit: "准备提交"
         case .preparingUpdate: "准备更新"
+        case .preparingCheckout: "准备检出"
         case .sendingFiles: "正在发送文件"
         case .updatingFiles: "正在更新文件"
+        case .checkingOutFiles: "正在检出文件"
         case .transferring: "正在传输数据"
         case .awaitingServer: "等待服务器"
         case .editingWorkingCopy: "正在修改工作副本"

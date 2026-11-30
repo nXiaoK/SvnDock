@@ -44,6 +44,8 @@ svndock_isolated /bin/bash -euo pipefail -c '
     capturesMissingSectionAndRevertDark
     capturesHoveredRevertAndUndoLight
     capturesHoveredRevertAndUndoDark
+    capturesWelcomeAndCheckoutLight
+    capturesWelcomeAndCheckoutDark
   )
   # These native windows need fresh Swift Testing hosts on macOS 26.
   isolated_pattern="$(IFS="|"; echo "${window_snapshots[*]}|${separate_appearances[*]}|CompareWindowTests|sidebarWithFixtureCounts")"

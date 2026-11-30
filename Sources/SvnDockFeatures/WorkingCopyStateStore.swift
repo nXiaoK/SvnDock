@@ -53,6 +53,11 @@ actor WorkingCopyStateStore {
         try write(state, to: paths.stateFile(for: id))
     }
 
+    func removeCopyState(_ id: UUID) throws {
+        do { try FileManager.default.removeItem(at: paths.stateFile(for: id)) }
+        catch let error as CocoaError where error.code == .fileNoSuchFile { return }
+    }
+
     func loadComparisonOptions() -> ComparisonOptions {
         guard let data = try? Data(contentsOf: comparisonFile),
               let options = try? JSONDecoder().decode(ComparisonOptions.self, from: data) else { return .init() }

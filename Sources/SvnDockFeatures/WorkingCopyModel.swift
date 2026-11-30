@@ -9,7 +9,7 @@ public final class WorkingCopyModel: Identifiable {
     public enum Mode: String, CaseIterable, Codable, Sendable { case changes, history }
 
     public let id: UUID
-    public let name: String
+    public private(set) var name: String
     public let localPath: String
     public let changes: ChangesModel
     public let updateResults: UpdateResultsModel
@@ -26,9 +26,11 @@ public final class WorkingCopyModel: Identifiable {
     public private(set) var issues: [CopyIssue] = []
     public var operation: CopyWriteProgress? { write.progress }
     public var canCommit: Bool {
-        committer != nil && changes.commitBlock == nil && !hasUnconfirmedDraft
+        isManaged && committer != nil && changes.commitBlock == nil && !hasUnconfirmedDraft
     }
-    public var canUpdate: Bool { updater != nil && operation == nil }
+    public var canUpdate: Bool { isManaged && updater != nil && operation == nil }
+    public var canStopManaging: Bool { isManaged && operation == nil }
+    private(set) var isManaged = true
     public private(set) var latestUpdate: CopyUpdateReport?
     public private(set) var lastCommitResult: CommitResult?
     public private(set) var shownCommitSummary: CommitSummary?
@@ -95,7 +97,7 @@ public final class WorkingCopyModel: Identifiable {
         changes.onDraftChanged = { [weak self] in self?.saveDraftAfterDebounce() }
         changes.onCommitScopeChanged = { [weak self] in self?.refreshLineEndingPreview() }
         changes.onSelectionChanged = { [weak self] in self?.dismissOperationDetail() }
-        changes.canEditDraft = { [weak self] in self?.operation == nil }
+        changes.canEditDraft = { [weak self] in self?.isManaged == true && self?.operation == nil }
         changes.onRefreshFinished = { [weak self] result in
             self?.operationFinished(.refresh, result: result)
             self?.refreshLineEndingPreview()
@@ -125,6 +127,7 @@ public final class WorkingCopyModel: Identifiable {
     }
 
     public func refresh() async {
+        guard isManaged else { return }
         if let committer, !didRecoverJournal {
             didRecoverJournal = true
             do {
@@ -137,10 +140,11 @@ public final class WorkingCopyModel: Identifiable {
         await waitForSavedState()
     }
 
-    public func requestRefresh() { changes.refresh() }
+    public func requestRefresh() { if isManaged { changes.refresh() } }
 
     @discardableResult
     public func checkServer() -> Task<Void, Never> {
+        guard isManaged else { return Task {} }
         isCheckingServer = true
         return incomingTask.start { [weak self] in await self?.readIncoming() }
     }
@@ -246,6 +250,8 @@ public final class WorkingCopyModel: Identifiable {
         case .add, .revert, .markDeleted, .restoreMissing, .clearMissingAddition, .ignore, .restoreLineEndings,
              .cleanup, .revertHunk, .undoHunk:
             return changes.refresh()
+        case .registerCopy, .checkout, .stopManaging:
+            return nil
         }
     }
 
@@ -259,7 +265,7 @@ public final class WorkingCopyModel: Identifiable {
 
     func startWrite(_ action: ActivityAction, total: Int? = nil,
                     run: @escaping @MainActor () async -> Void) -> Task<Void, Never>? {
-        guard operation == nil else { return nil }
+        guard isManaged, operation == nil else { return nil }
         previewTask.cancel()
         previewKey = nil
         return write.start(action, total: total, run: run, didFinish: { [weak self] in self?.refreshLineEndingPreview() })
@@ -463,8 +469,27 @@ public final class WorkingCopyModel: Identifiable {
     }
 
     private func saveState() {
+        guard isManaged else { return }
         let state = WorkingCopyState(path: localPath, snapshot: changes.cached, mode: mode, incoming: incoming,
                                      changes: changes.savedOptions, draft: persistedDraft)
         saveTask.start { [store, id] in try? await store.save(state, id: id) }
+    }
+
+    func rename(to name: String) { self.name = name }
+
+    func setManaged(_ managed: Bool) {
+        isManaged = managed
+        if managed { saveState() }
+    }
+
+    func finishStoppingManagement() async {
+        incomingTask.cancel()
+        draftSaveTask.cancel()
+        previewTask.cancel()
+        saveTask.cancel()
+        changes.stopRefreshing()
+        localConfirmation = nil
+        hunkUndo = nil
+        await saveTask.wait()
     }
 }

@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import SvnDockFeatures
+import UniformTypeIdentifiers
 
 @MainActor
 struct MainWindow: View {
@@ -9,29 +10,11 @@ struct MainWindow: View {
     @State private var visibility = NavigationSplitViewVisibility.all
     @State private var outlineFocusedCopyID: UUID?
     @State private var revisionCopy: WorkingCopyModel?
+    @State private var choosingFolders = false
     @FocusState private var searchFocused: Bool
 
     var body: some View {
-        NavigationSplitView(columnVisibility: $visibility) {
-            WorkingCopySidebar(model: model)
-                .navigationSplitViewColumnWidth(min: DesignMetrics.sidebarMinimum, ideal: DesignMetrics.sidebarIdeal,
-                                                max: DesignMetrics.sidebarMaximum)
-        } content: {
-            content
-                .background {
-                    if restoresColumns {
-                        ColumnRestoration(widths: model.columnWidths, ready: model.loadState == .ready,
-                                          resized: model.rememberColumnWidths)
-                    }
-                }
-                .background(DesignColor.canvas)
-                .navigationSplitViewColumnWidth(min: DesignMetrics.contentMinimum, ideal: DesignMetrics.contentIdeal,
-                                                max: DesignMetrics.contentMaximum)
-        } detail: {
-            WorkspaceDetail(model: model)
-                .frame(minWidth: DesignMetrics.detailMinimum)
-                .background(DesignColor.canvas)
-        }
+        navigation
         .navigationSplitViewStyle(.balanced)
         .frame(minWidth: DesignMetrics.windowMinimum.width, minHeight: DesignMetrics.windowMinimum.height)
         .background { HunkUndoRegistration(copy: model.selected, token: model.selected?.hunkUndoID).frame(width: 0, height: 0) }
@@ -54,7 +37,12 @@ struct MainWindow: View {
         .focusedSceneValue(\.svndockSearch, focusSearchAction)
         .focusedSceneValue(\.svndockToggleSelection, toggleSelectionAction)
         .focusedSceneValue(\.svndockUpdateRevision, revisionAction)
+        .focusedSceneValue(\.svndockChooseFolders, model.canManageCopies ? chooseFolders : nil)
+        .fileImporter(isPresented: $choosingFolders, allowedContentTypes: [.folder], allowsMultipleSelection: true) { result in
+            if case let .success(folders) = result { model.addExistingCopies(folders) }
+        }
         .sheet(item: $revisionCopy) { UpdateRevisionSheet(copy: $0) }
+        .sheet(item: managementSheet) { management($0) }
         .sheet(item: localConfirmation) { request in
             if let copy = model.selected {
                 CopyConfirmationSheet(title: "\(LocalEditCopy.verb(request.action)) \(DesignFormat.count(request.itemCount)) 个项目？",
@@ -63,6 +51,84 @@ struct MainWindow: View {
                                       confirm: { copy.confirmLocal(request) }, dismiss: copy.cancelLocalConfirmation)
             }
         }
+    }
+
+    private var showsWelcome: Bool { model.loadState == .ready && model.workingCopies.isEmpty }
+
+    @ViewBuilder
+    private var navigation: some View {
+        if showsWelcome {
+            NavigationSplitView(columnVisibility: $visibility) {
+                sidebar
+            } detail: {
+                VStack(spacing: 0) {
+                    workspaceIssues
+                    WelcomePane(model: model, chooseFolders: chooseFolders)
+                }
+            }
+        } else {
+            NavigationSplitView(columnVisibility: $visibility) {
+                sidebar
+            } content: {
+                VStack(spacing: 0) {
+                    workspaceIssues
+                    content
+                }
+                .background {
+                    if restoresColumns {
+                        ColumnRestoration(widths: model.columnWidths, ready: model.loadState == .ready,
+                                          resized: model.rememberColumnWidths)
+                    }
+                }
+                .background(DesignColor.canvas)
+                .navigationSplitViewColumnWidth(min: DesignMetrics.contentMinimum, ideal: DesignMetrics.contentIdeal,
+                                                max: DesignMetrics.contentMaximum)
+            } detail: {
+                WorkspaceDetail(model: model)
+                    .frame(minWidth: DesignMetrics.detailMinimum)
+                    .background(DesignColor.canvas)
+            }
+        }
+    }
+
+    private var sidebar: some View {
+        WorkingCopySidebar(model: model, chooseFolders: chooseFolders)
+            .navigationSplitViewColumnWidth(min: DesignMetrics.sidebarMinimum, ideal: DesignMetrics.sidebarIdeal,
+                                            max: DesignMetrics.sidebarMaximum)
+    }
+
+    private func chooseFolders() {
+        if model.canManageCopies { choosingFolders = true }
+    }
+
+    private var managementSheet: Binding<CopyManagementSheet?> {
+        Binding(get: { model.managementSheet }, set: { if $0 == nil { model.dismissManagementSheet() } })
+    }
+
+    @ViewBuilder
+    private func management(_ sheet: CopyManagementSheet) -> some View {
+        switch sheet {
+        case .checkout:
+            CheckoutSheet(model: model)
+        case .rename(let id):
+            if let copy = model.workingCopies.first(where: { $0.id == id }) {
+                RenameCopySheet(model: model, copy: copy)
+            }
+        case .stopManaging(let id):
+            if let copy = model.workingCopies.first(where: { $0.id == id }) {
+                CopyConfirmationSheet(title: "停止管理 1 个工作副本？",
+                                      explanation: "磁盘上的“\(copy.name)”会保留。SvnDock 将清除它的草稿、缓存和界面状态，草稿无法恢复。",
+                                      actionTitle: "停止管理",
+                                      confirm: {
+                                          if model.stopManaging(id) != nil { model.dismissManagementSheet() }
+                                      }, dismiss: model.dismissManagementSheet)
+            }
+        }
+    }
+
+    private var workspaceIssues: some View {
+        CopyIssueBanner(issues: model.workspaceIssues, canRecover: { $0.recovery == .copyDetails },
+                        recover: { WorkspaceCopy.copyToPasteboard($0.detail) }, dismiss: model.dismissWorkspaceIssue)
     }
 
     @ViewBuilder
@@ -88,6 +154,21 @@ struct MainWindow: View {
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
+        if showsWelcome {
+            ToolbarItem(placement: .primaryAction) { activityButton }
+        } else {
+            copyToolbar
+        }
+    }
+
+    private var activityButton: some View {
+        Button { model.activity.setPanelPresented(!model.activity.isPanelPresented) } label: {
+            ActivityToolbarIcon(activity: model.activity)
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var copyToolbar: some ToolbarContent {
         ToolbarItem(placement: .principal) {
             Picker("工作副本视图", selection: mode) {
                 ForEach(WorkingCopyModel.Mode.allCases, id: \.self) { mode in
@@ -126,9 +207,7 @@ struct MainWindow: View {
         ToolbarItemGroup(placement: .primaryAction) {
             Button { model.selected?.requestRefresh() } label: { DesignIcon("arrow.clockwise", label: WorkspaceCopy.refresh) }
                 .disabled(model.selected == nil)
-            Button { model.activity.setPanelPresented(!model.activity.isPanelPresented) } label: {
-                ActivityToolbarIcon(activity: model.activity)
-            }
+            activityButton
             Menu {
                 if let copy = model.selected {
                     Button(WorkspaceCopy.checkServer) { copy.checkServer() }
@@ -235,26 +314,7 @@ private struct WorkspaceDetail: View {
             case .failed:
                 EmptyState("无法读取工作副本", symbol: "exclamationmark.triangle")
             case .ready:
-                if model.workingCopies.isEmpty {
-                    VStack(spacing: DesignMetrics.small) {
-                        Image(systemName: "folder.badge.plus")
-                            .font(.system(size: DesignMetrics.emptyIconSize))
-                            .foregroundStyle(.secondary)
-                            .accessibilityHidden(true)
-                        Text("没有工作副本")
-                            .font(DesignType.windowTitle)
-                            .accessibilityAddTraits(.isHeader)
-                        HStack(spacing: DesignMetrics.small) {
-                            Button(WorkspaceCopy.add) {}.buttonStyle(.borderedProminent)
-                            Button(WorkspaceCopy.checkout) {}.buttonStyle(.bordered)
-                        }
-                        .disabled(true)
-                        .font(DesignType.body)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    EmptyState("选择工作副本", symbol: "folder")
-                }
+                EmptyState("选择工作副本", symbol: "folder")
             }
         }
     }

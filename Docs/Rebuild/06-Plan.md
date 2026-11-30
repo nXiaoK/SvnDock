@@ -63,7 +63,7 @@ M0 不打包。
 | --- | --- | --- |
 | 1.1 设计系统 | 令牌与 02 §14.3 的组件；`WindowSnapshot` 工具 | `components-light/dark`（组件陈列页） |
 | 1.2 应用模型 | `AppModel`、`WorkingCopyModel`、`AppPaths`、状态落盘与恢复、启动流程（导入登记表 → 缓存快照 → 并发刷新） | — |
-| 1.3 主窗口与侧栏 | 三栏骨架、侧栏行与胶囊、排序、右键菜单（只读动作）、工具栏、菜单命令与快捷键、模式切换 | `main-empty`、`main-sidebar` |
+| 1.3 主窗口与侧栏 | 三栏骨架、侧栏行与胶囊、排序、右键菜单（只读动作）、工具栏、菜单命令与快捷键、模式切换 | `main-empty`（M2 起用 `welcome` 验证空窗口）、`main-sidebar` |
 | 1.4 变更列表 | `ChangesModel`、分区、行、平铺与树形、筛选、选择保持、分类中的状态 | `changes-eol-noise`（折叠态）、`changes-eol-expanded`、`changes-tree` |
 | 1.5 比较 | `CompareModel`、`AlignedTextGridView`、工具条、横幅、页脚、概览标尺、特殊内容分支 | `compare-side-by-side`、`compare-unified`、`compare-eol-only`、`compare-added`、`compare-binary`、`compare-properties`、`compare-gb18030` |
 | 1.6 概览与多选 | 概览页、数字卡、提示卡、多选摘要 | `overview`、`multi-selection` |

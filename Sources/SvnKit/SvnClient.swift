@@ -101,6 +101,37 @@ public struct SvnClient: Sendable {
         return try result.parse(SVNXMLParser.parseInfo)
     }
 
+    public func workingCopyRoot(at directory: URL) async throws(SvnError) -> URL {
+        guard directory.isFileURL else { throw SvnError(kind: .notAWorkingCopy) }
+        let selected = directory.resolvingSymlinksInPath().standardizedFileURL
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: selected.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            throw SvnError(kind: .notAWorkingCopy)
+        }
+        var candidate = selected
+        while true {
+            do throws(SvnError) {
+                let info = try await info(in: WorkingCopy(localPath: candidate))
+                guard info.kind == .directory, let reported = info.workingCopyRootURL, info.repositoryUUID != nil else {
+                    throw SvnError(kind: .notAWorkingCopy)
+                }
+                let root = reported.resolvingSymlinksInPath().standardizedFileURL
+                guard SVNPath.contains(selected.path, under: root.path) else { throw SvnError(kind: .notAWorkingCopy) }
+                return root
+            } catch {
+                guard error.kind == .pathNotFound || error.kind == .notAWorkingCopy || error.codes.contains(200009) else {
+                    throw error
+                }
+                var parent = candidate.deletingLastPathComponent()
+                while parent.path != "/", !FileManager.default.fileExists(atPath: parent.appendingPathComponent(".svn").path) {
+                    parent = parent.deletingLastPathComponent()
+                }
+                guard parent.path != "/", parent.path != candidate.path else { throw SvnError(kind: .notAWorkingCopy) }
+                candidate = parent
+            }
+        }
+    }
+
     public func repositoryInfo(at url: URL, directory: URL? = nil, credentials: SvnCredentials? = nil,
                                remember: Bool = false) async throws(SvnError) -> SVNInfo {
         let target = try Self.repositoryArgument(url, at: .head)

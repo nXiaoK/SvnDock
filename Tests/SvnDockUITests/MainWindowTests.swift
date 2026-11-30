@@ -11,20 +11,6 @@ import TestSupport
 @MainActor
 @Suite(.serialized)
 struct MainWindowTests {
-    @Test func emptyWindow() async throws {
-        let sandbox = try Sandbox()
-        let app = AppModel(paths: sandbox.paths, svnConfigDirectory: sandbox.configDirectory)
-        await app.start()
-        #expect(app.workingCopies.isEmpty)
-        #expect(app.selectedID == nil)
-        for appearance in WindowSnapshot.Appearance.allCases {
-            let snapshot = WindowSnapshot(MainWindow(model: app), appearance: appearance)
-            defer { snapshot.close() }
-            try await snapshot.save("main-empty")
-            try assertColumns(snapshot)
-        }
-    }
-
     @Test func sidebarWithFixtureCounts() async throws {
         let sandbox = try Sandbox()
         let app = try await fixtureApp(sandbox, start: false)

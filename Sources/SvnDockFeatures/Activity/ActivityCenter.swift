@@ -5,10 +5,11 @@ import SvnKit
 public enum ActivityAction: String, Codable, Sendable {
     case refresh, checkServer, compare, copyPatch, commit, update
     case add, revert, markDeleted, restoreMissing, clearMissingAddition, ignore, restoreLineEndings, cleanup, revertHunk, undoHunk
+    case registerCopy, checkout, stopManaging
 }
 public enum ActivityStage: Equatable, Sendable {
     case readingStatus, classifying, checkingServer, readingFile, comparing, readingPatch
-    case preparingCommit, preparingUpdate, sendingFiles, updatingFiles, transferring, awaitingServer
+    case preparingCommit, preparingUpdate, preparingCheckout, sendingFiles, updatingFiles, checkingOutFiles, transferring, awaitingServer
     case editingWorkingCopy, stopping, verifyingCommit, refreshingAfterWrite
 }
 public enum ActivityResult: String, Codable, Sendable { case succeeded, failed, cancelled }
@@ -151,6 +152,7 @@ public final class ActivityCenter {
 
     private var unread: Set<UUID> = []
     @ObservationIgnored private var stoppers: [UUID: @MainActor () -> Void] = [:]
+    @ObservationIgnored private var renamedCopies: [UUID: String] = [:]
     private let store: WorkingCopyStateStore
     private let log: ActivityInvocationLog
     private let saveTask = LatestTask()
@@ -187,11 +189,13 @@ public final class ActivityCenter {
 
     public func stop(_ id: UUID) { stoppers.removeValue(forKey: id)?() }
 
+    func renameCopy(_ id: UUID, to name: String) { renamedCopies[id] = name }
+
     func scope(copyID: UUID, name: String) -> CopyActivity {
         CopyActivity { [weak self] action, stage, detail, stop in
             let id = UUID()
             if let self {
-                running.append(ActivityProgress(id: id, copyID: copyID, copyName: name, action: action,
+                running.append(ActivityProgress(id: id, copyID: copyID, copyName: renamedCopies[copyID] ?? name, action: action,
                                                 detail: detail, startedAt: .now, stage: stage))
                 if !hasRunningOperations { hasRunningOperations = true }
                 stoppers[id] = stop
