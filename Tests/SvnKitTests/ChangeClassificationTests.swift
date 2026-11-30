@@ -26,7 +26,9 @@ struct ChangeClassificationTests {
         let coldStart = clock.now
         let cold = try await engine.classify(paths)
         let coldDuration = coldStart.duration(to: clock.now)
-        let beforeWarm = await log.entries().count
+        let coldEntries = await log.entries()
+        let beforeWarm = coldEntries.count
+        print("eol-noise classification subprocess seconds \(coldEntries.dropFirst(beforeCold).map(\.duration))")
         #expect(coldDuration <= .seconds(3))
         #expect(beforeWarm - beforeCold == 6)
         #expect(cold.values.filter { $0 == .lineEndingsOnly }.count == 1_970)

@@ -122,7 +122,8 @@ public enum ChangeNature: Sendable, Codable, Equatable {
 - 输入：状态为“已修改”的普通文件（非符号链接、非二进制、无冲突）。其它项目不需要分类。
 - 方法：按 400 个路径一批执行 `svn diff --internal-diff -x "-u --ignore-eol-style" --depth empty -- <paths>`，
   输出里出现（且带文本块）的文件是 `content` 候选；没有出现的是 `lineEndingsOnly`。
-  对候选再按批执行一次带 `-w` 的 diff 区分 `whitespaceOnly`。永远传显式文件列表。
+  对候选再按批执行一次带 `-w` 的 diff 区分 `whitespaceOnly`。永远传显式文件列表。一次分类最多并发三个批次，
+  批次共用一次读租约，占用对应数量的读许可，为同一工作副本的其它读取保留一个许可。
 - 缓存：键为（相对路径、文件大小、修改时间、inode、BASE 修订），值为 `ChangeNature`，随工作副本状态一起落盘。
   刷新时只对键变化的文件重新分类。分类以一次已观测的状态为准，先读状态再分类；重启后先刷新状态以校验 BASE，
   命中已有分类的文件无需再执行 diff。属性改动始终保留为实际变更，无法判定的结果不会写入缓存。

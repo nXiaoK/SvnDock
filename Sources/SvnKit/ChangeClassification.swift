@@ -59,18 +59,29 @@ struct ClassificationState: Codable, Sendable {
 }
 
 extension WorkingCopyEngine {
+    private static let classificationBatchSize = 400
+
     public func cachedStatus() -> StatusSnapshot? { classificationState.status }
 
     public func classify(_ paths: [RelativePath]) async throws -> [RelativePath: ChangeNature] {
         guard !paths.isEmpty else { return [:] }
-        return try await lane.withRead { try await self.classifyWithinLease(paths, scannedAt: nil).natures }
+        return try await classify(paths, scannedAt: nil).natures
     }
 
     /// Reuse exactly the scan the caller is presenting. Another scan may have
     /// superseded it while the caller was preparing its classification request.
     public func classify(_ paths: [RelativePath], observing scannedAt: Date) async throws
         -> (natures: [RelativePath: ChangeNature], cache: ClassificationCache) {
-        try await lane.withRead { try await self.classifyWithinLease(paths, scannedAt: scannedAt) }
+        try await classify(paths, scannedAt: scannedAt)
+    }
+
+    private func classify(_ paths: [RelativePath], scannedAt: Date?) async throws
+        -> (natures: [RelativePath: ChangeNature], cache: ClassificationCache) {
+        // Leave one read permit available for browsing while the batches run.
+        let permits = min(3, max(1, (paths.count + Self.classificationBatchSize - 1) / Self.classificationBatchSize))
+        return try await lane.withRead(permits: permits) {
+            try await self.classifyWithinLease(paths, scannedAt: scannedAt, permits: permits)
+        }
     }
 
     func scanStatus(includeIgnored: Bool = false) async throws -> (info: WorkingCopyInfo, snapshot: StatusSnapshot) {
@@ -81,7 +92,7 @@ extension WorkingCopyEngine {
         return (info, snapshot)
     }
 
-    private func classifyWithinLease(_ paths: [RelativePath], scannedAt: Date?) async throws
+    private func classifyWithinLease(_ paths: [RelativePath], scannedAt: Date?, permits: Int) async throws
         -> (natures: [RelativePath: ChangeNature], cache: ClassificationCache) {
         let snapshot: StatusSnapshot
         if let scannedAt {
@@ -130,7 +141,8 @@ extension WorkingCopyEngine {
         }
 
         var cacheChanged = classificationState.status?.scannedAt != snapshot.scannedAt
-        let evaluated = try await classifyUncached(uncached.sorted { $0.value.utf8.lexicographicallyPrecedes($1.value.utf8) })
+        let ordered = uncached.sorted { $0.value.utf8.lexicographicallyPrecedes($1.value.utf8) }
+        let evaluated = try await classifyUncached(ordered, permits: permits)
         try Task.checkCancellation()
         if let scannedAt, observedStatus?.scannedAt != scannedAt { throw SvnError(kind: .changedOnDisk) }
         for path in uncached {
@@ -155,10 +167,10 @@ extension WorkingCopyEngine {
         return (result, ClassificationCache(entries: classificationState.entries))
     }
 
-    private func classifyUncached(_ paths: [RelativePath]) async throws -> [RelativePath: ChangeNature] {
-        let first = try await diffKinds(paths, ignoringWhitespace: false)
+    private func classifyUncached(_ paths: [RelativePath], permits: Int) async throws -> [RelativePath: ChangeNature] {
+        let first = try await diffKinds(paths, ignoringWhitespace: false, permits: permits)
         let candidates = paths.filter { first[$0] == .text }
-        let second = try await diffKinds(candidates, ignoringWhitespace: true)
+        let second = try await diffKinds(candidates, ignoringWhitespace: true, permits: permits)
         return Dictionary(uniqueKeysWithValues: paths.map { path in
             let nature: ChangeNature
             switch first[path] {
@@ -175,20 +187,32 @@ extension WorkingCopyEngine {
         })
     }
 
-    private enum PatchKind { case text, binary, unavailable }
+    private enum PatchKind: Sendable { case text, binary, unavailable }
 
-    private func diffKinds(_ paths: [RelativePath], ignoringWhitespace: Bool) async throws -> [RelativePath: PatchKind] {
-        var result: [RelativePath: PatchKind] = [:]
-        for batch in Self.targetBatches(paths) {
+    private func diffKinds(_ paths: [RelativePath], ignoringWhitespace: Bool,
+                           permits: Int) async throws -> [RelativePath: PatchKind] {
+        guard !paths.isEmpty else { return [:] }
+        var batches = Self.targetBatches(paths).makeIterator()
+        let read: @Sendable ([RelativePath]) async throws -> [RelativePath: PatchKind] = { batch in
             do {
-                let found = try await classificationDiff(batch, ignoringWhitespace: ignoringWhitespace)
-                result.merge(found, uniquingKeysWith: { _, new in new })
+                return try await self.classificationDiff(batch, ignoringWhitespace: ignoringWhitespace)
             } catch let error as SvnError where error.kind != .cancelled {
                 // An incomplete diff is never evidence that the working bytes match.
-                for path in batch { result[path] = .unavailable }
+                return Dictionary(uniqueKeysWithValues: batch.map { ($0, .unavailable) })
             }
         }
-        return result
+        return try await withThrowingTaskGroup(of: [RelativePath: PatchKind].self) { group in
+            for _ in 0..<permits {
+                guard let batch = batches.next() else { break }
+                group.addTask { try await read(batch) }
+            }
+            var result: [RelativePath: PatchKind] = [:]
+            while let found = try await group.next() {
+                result.merge(found, uniquingKeysWith: { _, new in new })
+                if let batch = batches.next() { group.addTask { try await read(batch) } }
+            }
+            return result
+        }
     }
 
     private func classificationDiff(_ paths: [RelativePath],
@@ -229,7 +253,7 @@ extension WorkingCopyEngine {
         var bytes = 0
         for path in paths {
             let size = path.value.utf8.count + 1
-            if current.count == 400 || (!current.isEmpty && bytes + size > 64_000) {
+            if current.count == classificationBatchSize || (!current.isEmpty && bytes + size > 64_000) {
                 batches.append(current)
                 current = []
                 bytes = 0

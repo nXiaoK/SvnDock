@@ -3,11 +3,12 @@ import Testing
 import TestSupport
 
 struct WorkingCopyLaneTests {
-    @Test func admitsFourReadersAndKeepsTheWriterExclusive() async throws {
+    @Test(arguments: [[1, 1, 1, 1], [3, 1]])
+    func admitsFourReadPermitsAndKeepsTheWriterExclusive(_ permits: [Int]) async throws {
         let (enqueues, enqueue) = AsyncStream<Void>.makeStream()
         let lane = WorkingCopyLane { enqueue.yield(()) }
         let (started, announce) = AsyncStream<Int>.makeStream()
-        let readGates = (0..<4).map { _ in AsyncStream<Void>.makeStream() }
+        let readGates = permits.indices.map { _ in AsyncStream<Void>.makeStream() }
         let (writerStarted, announceWriter) = AsyncStream<Void>.makeStream()
         let (releaseWriter, releaseWrite) = AsyncStream<Void>.makeStream()
         defer {
@@ -16,23 +17,23 @@ struct WorkingCopyLaneTests {
         }
         let state = LeaseObservation()
 
-        let reads = (0..<4).map { number in
+        let reads = permits.enumerated().map { number, width in
             Task {
-                try await lane.withRead {
-                    await state.startRead()
+                try await lane.withRead(permits: width) {
+                    await state.startRead(permits: width)
                     announce.yield(number)
                     var iterator = readGates[number].stream.makeAsyncIterator()
                     _ = await iterator.next()
-                    await state.endRead()
+                    await state.endRead(permits: width)
                 }
             }
         }
         var numbers: Set<Int> = []
-        for _ in 0..<4 {
+        for _ in permits {
             numbers.insert(try await firstEvent(in: started))
             _ = try await firstEvent(in: enqueues)
         }
-        #expect(numbers == Set(0..<4))
+        #expect(numbers == Set(permits.indices))
 
         let writer = Task {
             try await lane.withWrite {
@@ -103,13 +104,13 @@ private actor LeaseObservation {
     private(set) var overlaps = 0
     private(set) var writerHasFinished = false
 
-    func startRead() {
+    func startRead(permits: Int = 1) {
         if writing { overlaps += 1 }
-        readers += 1
+        readers += permits
         maximumReaders = max(maximumReaders, readers)
     }
 
-    func endRead() { readers -= 1 }
+    func endRead(permits: Int = 1) { readers -= permits }
 
     func startWrite() {
         if readers > 0 || writing { overlaps += 1 }

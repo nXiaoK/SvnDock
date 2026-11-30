@@ -1,7 +1,8 @@
 import Foundation
 
 actor WorkingCopyLane {
-    private enum Mode { case read, write }
+    private enum Mode { case read(Int), write }
+    private static let readCapacity = 4
 
     private struct Waiter {
         let id: UUID
@@ -9,15 +10,17 @@ actor WorkingCopyLane {
         let continuation: CheckedContinuation<Void, any Error>
     }
 
-    private var readers = 0
+    private var occupiedReadPermits = 0
     private var writing = false
     private var queue: [Waiter] = []
     private let didEnqueue: (@Sendable () -> Void)?
 
     init(didEnqueue: (@Sendable () -> Void)? = nil) { self.didEnqueue = didEnqueue }
 
-    func withRead<Value: Sendable>(_ operation: @Sendable () async throws -> Value) async throws -> Value {
-        try await withLease(.read, operation)
+    func withRead<Value: Sendable>(permits: Int = 1,
+                                   _ operation: @Sendable () async throws -> Value) async throws -> Value {
+        precondition((1...Self.readCapacity).contains(permits))
+        return try await withLease(.read(permits), operation)
     }
 
     func withWrite<Value: Sendable>(_ operation: @Sendable () async throws -> Value) async throws -> Value {
@@ -39,7 +42,7 @@ actor WorkingCopyLane {
         }
         defer {
             switch mode {
-            case .read: readers -= 1
+            case .read(let permits): occupiedReadPermits -= permits
             case .write: writing = false
             }
             admitWaiting()
@@ -58,11 +61,11 @@ actor WorkingCopyLane {
         guard !writing else { return }
         while let first = queue.first {
             switch first.mode {
-            case .read:
-                guard readers < 4 else { return }
-                readers += 1
+            case .read(let permits):
+                guard occupiedReadPermits + permits <= Self.readCapacity else { return }
+                occupiedReadPermits += permits
             case .write:
-                guard readers == 0 else { return }
+                guard occupiedReadPermits == 0 else { return }
                 writing = true
             }
             queue.removeFirst().continuation.resume()

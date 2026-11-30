@@ -23,14 +23,27 @@ struct ChangesModelTests {
         let app = AppModel(paths: sandbox.paths, client: client)
         let clock = ContinuousClock()
         let heartbeat = MainActorHeartbeat()
+        let (registered, announceRegistry) = AsyncStream<Bool>.makeStream()
+        withObservationTracking { _ = app.loadState } onChange: { announceRegistry.yield(true) }
         let coldStart = clock.now
         try await registry.save(registrations)
-        await app.start()
+        let firstStartup = Task { await app.start() }
+        _ = try await firstEvent(in: registered)
+        let copy = try #require(app.selected)
+        while copy.phase != .failed && (copy.counts == nil || copy.isRefreshing) {
+            let (changed, announce) = AsyncStream<Bool>.makeStream()
+            withObservationTracking {
+                _ = copy.counts
+                _ = copy.phase
+            } onChange: {
+                announce.yield(true)
+            }
+            _ = try await firstEvent(in: changed)
+        }
         let cold = coldStart.duration(to: clock.now)
         #expect(cold <= .seconds(4))
-
-        let copy = try #require(app.selected)
         try assertEOLSections(copy)
+        await firstStartup.value
         let logAfterCold = await log.commands
         #expect(logAfterCold.contains("diff"))
         let selected = try #require(copy.changes.sections.first { $0.kind == .changes }?.rows.first?.path)
@@ -94,7 +107,7 @@ struct ChangesModelTests {
         #expect(reopening.contains("status"))
         #expect(!reopening.contains("diff"))
 
-        let longest = await heartbeat.stop()
+        let longest = try #require(await heartbeat.stop())
         #expect(longest <= .milliseconds(50))
         print("M1 eol-noise: cold \(cold); restored \(warm); revalidated \(warmValidated); longest main-actor gap \(longest)")
         print("M1 eol-noise: warm classification processes \(reopening.count { $0 == "diff" }); fresh switch processes 0")

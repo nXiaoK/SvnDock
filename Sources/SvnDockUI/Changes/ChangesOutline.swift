@@ -129,15 +129,19 @@ struct ChangesOutline: NSViewRepresentable {
             let indentationChanged = outline.indentationPerLevel != indentation
             if indentationChanged { outline.indentationPerLevel = indentation }
 
-            let phaseChanged = self.phase != phase
+            let classificationChanged = (self.phase == .classifying) != (phase == .classifying)
             self.phase = phase
             let projectionChanged = projectionID != projection.id
             if projectionChanged {
                 apply(projection.roots, to: outline)
                 projectionID = projection.id
             }
-            if phaseChanged, let changes = items[.section(.changes)], outline.row(forItem: changes) >= 0 {
-                outline.reloadItem(changes)
+            if classificationChanged, let changes = items[.section(.changes)] {
+                let row = outline.row(forItem: changes)
+                if row >= 0, let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: false) as? OutlineCellView {
+                    cell.render(OutlineCellContent(content: changes.content, phase: phase, selected: false,
+                                                   flat: indentation == 0))
+                }
             }
 
             let movedExpansion = syncExpansion(outline, selection: selection, expansion: expansion)
