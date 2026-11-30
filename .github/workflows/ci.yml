@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - 'rebuild/**'
   pull_request:
   workflow_dispatch:
 
@@ -15,12 +16,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-test-package:
-    name: Build, test and package
-    runs-on: macos-15
-    timeout-minutes: 35
+  verify:
+    name: Verify rebuild
+    runs-on: xcode-27
+    timeout-minutes: 20
     env:
-      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
 
     steps:
       - name: Check out source
@@ -29,70 +30,15 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Cache Swift build products
-        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4
-        with:
-          path: .build
-          key: swift-${{ runner.os }}-${{ runner.arch }}-xcode16.4-${{ hashFiles('Package.swift', '**/*.swift') }}
-          restore-keys: swift-${{ runner.os }}-${{ runner.arch }}-xcode16.4-
-
-      - name: Show toolchain
+      - name: Install Subversion
         run: |
-          xcodebuild -version
-          swift --version
-          xcrun --sdk macosx --show-sdk-version
-
-      - name: Ensure real SVN integration tests can run
-        run: |
-          if ! command -v svn >/dev/null || ! command -v svnadmin >/dev/null; then
+          if ! command -v svnserve >/dev/null; then
             brew install subversion
           fi
           svn --version --quiet
-          svnadmin --version --quiet
-          case "$(svn --version --quiet)" in 1.14.*) ;; *) exit 1 ;; esac
 
-      - name: Check regression registrations
-        run: |
-          python3 Scripts/check-test-registration.py
-          python3 Scripts/test-package-dist.py
+      - name: Check Swift source rules
+        run: Scripts/check-source.py
 
-      - name: Run unit tests
-        run: swift test --disable-sandbox
-
-      - name: Build all products with strict Swift 6 checks
-        run: |
-          swift build --disable-sandbox -c release \
-            -Xswiftc -swift-version -Xswiftc 6 \
-            -Xswiftc -strict-concurrency=complete \
-            -Xswiftc -warnings-as-errors
-
-      - name: Run core smoke and disposable SVN integration checks
-        run: python3 Scripts/test-core-integration.py
-
-      - name: Run Command Line Tools regression entry points
-        run: |
-          ./Scripts/test-app-regressions.sh
-          ./Scripts/test-finder-regressions.sh
-          ./Scripts/test-portable-shared-directory.sh
-
-      - name: Generate and compile Xcode test targets
-        run: |
-          brew install xcodegen
-          xcodegen --version
-          xcodegen generate
-          xcodebuild build-for-testing -project SvnDock.xcodeproj -scheme SvnDock \
-            -configuration Debug -destination 'platform=macOS' \
-            CURRENT_PROJECT_VERSION="$(git rev-list --count HEAD)" CODE_SIGNING_ALLOWED=NO \
-            SWIFT_TREAT_WARNINGS_AS_ERRORS=YES
-
-      - name: Validate property lists
-        run: |
-          plutil -lint SvnDockApp/Resources/Info.plist
-          plutil -lint FinderExtension/Info.plist
-          plutil -lint SvnDockAgent/Info.plist
-
-      - name: Validate local app packaging
-        run: ./Scripts/build-local-signed-app.sh "$RUNNER_TEMP/dist"
-
-      - name: Validate portable distribution package
-        run: ./Scripts/package-dist.sh --output-root "$RUNNER_TEMP/portable-dist"
+      - name: Run tests
+        run: Scripts/test.sh
