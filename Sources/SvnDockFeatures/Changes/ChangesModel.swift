@@ -17,7 +17,7 @@ public final class ChangesModel {
     public var style: ChangeViewStyle { options.style }
     public var sort: ChangeSortOrder { options.sort }
     public var showIgnored: Bool { options.showIgnored }
-    public var selection: Set<ChangePath> { options.selection }
+    public private(set) var selection: Set<ChangePath>
     public var selectionSummary: [SelectedStatusCount] {
         var counts: [ChangeRow.Status: Int] = [:]
         for path in selection {
@@ -56,6 +56,7 @@ public final class ChangesModel {
     init(restored: RestoredCopy, reader: any StatusReading & ChangeClassifying, slots: RefreshSlots, activity: CopyActivity) {
         let options = restored.state.changes ?? ChangesOptions()
         self.options = options
+        selection = options.selection
         savedAnchor = options.scrollAnchor
         appliedFilter = Self.trimmed(options.filter)
         cached = restored.state.snapshot
@@ -72,6 +73,7 @@ public final class ChangesModel {
 
     var savedOptions: ChangesOptions {
         var options = options
+        options.selection = selection
         options.scrollAnchor = savedAnchor
         return options
     }
@@ -127,8 +129,8 @@ public final class ChangesModel {
 
     public func setSelection(_ paths: Set<ChangePath>) {
         let selection = paths.intersection(data?.paths ?? [])
-        guard selection != options.selection else { return }
-        options.selection = selection
+        guard selection != self.selection else { return }
+        self.selection = selection
         updateComparison()
         onStateChanged?()
     }
@@ -213,7 +215,7 @@ public final class ChangesModel {
         cached = ClassifiedScan(scan: scan, classification: classification)
         data = settled
         let availableSelection = selection.intersection(settled.paths)
-        if selection != availableSelection { options.selection = availableSelection }
+        if selection != availableSelection { selection = availableSelection }
         comparisonNeedsRescan = !comparisonActive
         updateComparison(rescan: true)
         lastRefreshed = scan.status.scannedAt

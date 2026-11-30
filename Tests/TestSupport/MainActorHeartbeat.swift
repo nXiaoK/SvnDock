@@ -5,6 +5,7 @@ import Foundation
 public final class MainActorHeartbeat {
     private static let interval = 5
     private var longest: Duration?
+    public private(set) var longestProbeAt: ContinuousClock.Instant?
     private let timer: any DispatchSourceTimer
 
     public init() {
@@ -15,7 +16,7 @@ public final class MainActorHeartbeat {
             // delivering the timer itself do not count as a main-thread pause.
             let queued = ContinuousClock.now
             DispatchQueue.main.async { [weak self] in
-                self?.record(queued.duration(to: .now))
+                self?.record(probeAt: queued)
             }
         }
         timer.resume()
@@ -33,8 +34,12 @@ public final class MainActorHeartbeat {
         return longest.map { $0 + .milliseconds(Self.interval) }
     }
 
-    private func record(_ delay: Duration) {
-        longest = max(longest ?? .zero, delay)
+    private func record(probeAt: ContinuousClock.Instant) {
+        let delay = probeAt.duration(to: .now)
+        if delay > (longest ?? .zero) {
+            longest = delay
+            longestProbeAt = probeAt
+        }
     }
 
     deinit { timer.cancel() }

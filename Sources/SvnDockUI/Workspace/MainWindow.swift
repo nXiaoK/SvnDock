@@ -26,7 +26,7 @@ struct MainWindow: View {
                 .navigationSplitViewColumnWidth(min: DesignMetrics.contentMinimum, ideal: DesignMetrics.contentIdeal,
                                                 max: DesignMetrics.contentMaximum)
         } detail: {
-            detail
+            WorkspaceDetail(model: model)
                 .frame(minWidth: DesignMetrics.detailMinimum)
                 .background(DesignColor.canvas)
         }
@@ -65,53 +65,6 @@ struct MainWindow: View {
             }
         } else {
             DesignColor.canvas
-        }
-    }
-
-    @ViewBuilder
-    private var detail: some View {
-        if let copy = model.selected {
-            if copy.mode == .changes {
-                switch copy.changes.selection.count {
-                case 0:
-                    OverviewPane(copy: copy, activity: model.activity)
-                case 1:
-                    ComparePane(copy: copy, app: model).id(copy.id)
-                default:
-                    MultiSelectionPane(count: copy.changes.selection.count, summary: copy.changes.selectionSummary)
-                }
-            } else {
-                EmptyState("选择修订以查看详情", symbol: "clock")
-            }
-        } else {
-            switch model.loadState {
-            case .loading:
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityLabel("正在读取工作副本")
-            case .failed:
-                EmptyState("无法读取工作副本", symbol: "exclamationmark.triangle")
-            case .ready:
-                if model.workingCopies.isEmpty {
-                    VStack(spacing: DesignMetrics.small) {
-                        Image(systemName: "folder.badge.plus")
-                            .font(.system(size: DesignMetrics.emptyIconSize))
-                            .foregroundStyle(.secondary)
-                            .accessibilityHidden(true)
-                        Text("没有工作副本")
-                            .font(DesignType.windowTitle)
-                            .accessibilityAddTraits(.isHeader)
-                        HStack(spacing: DesignMetrics.small) {
-                            Button(WorkspaceCopy.add) {}.buttonStyle(.borderedProminent)
-                            Button(WorkspaceCopy.checkout) {}.buttonStyle(.bordered)
-                        }
-                        .disabled(true)
-                        .font(DesignType.body)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    EmptyState("选择工作副本", symbol: "folder")
-                }
-            }
         }
     }
 
@@ -204,6 +157,57 @@ struct MainWindow: View {
 
     private var mode: Binding<WorkingCopyModel.Mode> {
         Binding(get: { model.selected?.mode ?? .changes }, set: { model.selected?.setMode($0) })
+    }
+}
+
+@MainActor
+private struct WorkspaceDetail: View {
+    let model: AppModel
+
+    var body: some View {
+        if let copy = model.selected {
+            if copy.mode == .changes {
+                switch copy.changes.selection.count {
+                case 0:
+                    OverviewPane(copy: copy, activity: model.activity)
+                case 1:
+                    ComparePane(copy: copy, app: model).id(copy.id)
+                default:
+                    MultiSelectionPane(count: copy.changes.selection.count, summary: copy.changes.selectionSummary)
+                }
+            } else {
+                EmptyState("选择修订以查看详情", symbol: "clock")
+            }
+        } else {
+            switch model.loadState {
+            case .loading:
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityLabel("正在读取工作副本")
+            case .failed:
+                EmptyState("无法读取工作副本", symbol: "exclamationmark.triangle")
+            case .ready:
+                if model.workingCopies.isEmpty {
+                    VStack(spacing: DesignMetrics.small) {
+                        Image(systemName: "folder.badge.plus")
+                            .font(.system(size: DesignMetrics.emptyIconSize))
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                        Text("没有工作副本")
+                            .font(DesignType.windowTitle)
+                            .accessibilityAddTraits(.isHeader)
+                        HStack(spacing: DesignMetrics.small) {
+                            Button(WorkspaceCopy.add) {}.buttonStyle(.borderedProminent)
+                            Button(WorkspaceCopy.checkout) {}.buttonStyle(.bordered)
+                        }
+                        .disabled(true)
+                        .font(DesignType.body)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    EmptyState("选择工作副本", symbol: "folder")
+                }
+            }
+        }
     }
 }
 

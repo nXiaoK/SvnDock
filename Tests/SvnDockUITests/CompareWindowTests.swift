@@ -135,9 +135,11 @@ struct CompareWindowTests {
         let model = copy.changes.compare
         let clock = ContinuousClock()
         var bytesReadAt: ContinuousClock.Instant?
-        var installedDisplay: (id: UUID, time: ContinuousClock.Instant)?
+        let (installations, installed) = AsyncStream<(id: UUID, time: ContinuousClock.Instant)>.makeStream(
+            bufferingPolicy: .bufferingNewest(1)
+        )
         model.onBytesRead = { bytesReadAt = clock.now }
-        mountedGrid.onPresented = { installedDisplay = ($0, clock.now) }
+        mountedGrid.onPresented = { installed.yield(($0, clock.now)) }
         defer {
             model.onBytesRead = nil
             mountedGrid.onPresented = nil
@@ -146,28 +148,35 @@ struct CompareWindowTests {
         let section = try #require(copy.changes.outline.roots.first { $0.id == .section(.changes) })
         let row = try #require(section.children.firstIndex { $0.id == .path(ChangePath(path)) }) + 1
         let heartbeat = MainActorHeartbeat()
+        let selectedAt = clock.now
         outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        let selectionReturnedAt = clock.now
         #expect(copy.changes.selection == [ChangePath(path)])
         let (presentation, ready) = AsyncStream<ContinuousClock.Instant>.makeStream(bufferingPolicy: .bufferingNewest(1))
         withObservationTracking { _ = model.content } onChange: { ready.yield(clock.now) }
         var pendingPresentation = presentation.makeAsyncIterator()
         let modelReadyAt = try #require(await pendingPresentation.next())
         let currentDisplay = try #require(model.display)
-        // This measures when the native canvas is laid out. Explicitly
-        // flushing the offscreen snapshot to WindowServer is separate work.
-        await window.layoutContent()
+        // Wait for production layout. Capture and any explicit layout flushes
+        // run outside the opening benchmark.
+        var pendingInstallation = installations.makeAsyncIterator()
+        let installation = try #require(await pendingInstallation.next())
+        let longestGap = try #require(await heartbeat.stop())
+        let bytesReadyAt = try #require(bytesReadAt)
+        let timeToOpen = bytesReadyAt.duration(to: installation.time)
+        let modelTime = bytesReadyAt.duration(to: modelReadyAt)
+        if let probe = heartbeat.longestProbeAt {
+            print("M1 opening timeline: select \(selectedAt.duration(to: selectionReturnedAt)); "
+                  + "bytes \(selectedAt.duration(to: bytesReadyAt)); "
+                  + "native layout \(selectedAt.duration(to: installation.time)); "
+                  + "longest heartbeat queued \(selectedAt.duration(to: probe))")
+        }
         let grid = try grid(in: window)
         #expect(grid === mountedGrid)
-        await grid.waitForLayoutPreparation()
-        window.window.contentView?.layoutSubtreeIfNeeded()
-        let installed = try #require(installedDisplay)
-        #expect(installed.id == currentDisplay.id)
+        #expect(installation.id == currentDisplay.id)
         #expect(!grid.isHidden)
         #expect(grid.panes.count == 2)
         #expect(grid.panes.allSatisfy { $0.textView.logicalRowCount > 0 && $0.frame.width > 0 })
-        let timeToOpen = try #require(bytesReadAt).duration(to: installed.time)
-        let modelTime = try #require(bytesReadAt).duration(to: modelReadyAt)
-        let longestGap = try #require(await heartbeat.stop())
         #if !DEBUG
         #expect(timeToOpen <= .milliseconds(50))
         #expect(longestGap <= .milliseconds(50))

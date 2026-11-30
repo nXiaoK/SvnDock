@@ -52,9 +52,13 @@ jobs:
       - name: Verify native outline without other fixture workloads
         run: Scripts/test.sh -c release --skip-build --filter sidebarWithFixtureCounts
 
-      - name: Verify comparison windows without other fixture workloads
+      - name: Measure comparison in a fresh window test process
         if: ${{ !cancelled() && steps.tests.outcome == 'success' }}
-        run: Scripts/test.sh -c release --skip-build --filter CompareWindowTests
+        run: Scripts/test.sh -c release --skip-build --filter comparesTwoThousandLinesAndKeepsTheViewportThroughRefreshAndResize
+
+      - name: Verify comparison snapshots and long-document scrolling
+        if: ${{ !cancelled() && steps.tests.outcome == 'success' }}
+        run: Scripts/test.sh -c release --skip-build --filter 'comparisonSnapshotsUseFixtureContent|scrollsAFullTenThousandLineDocumentDrawingOnlyVisibleRows'
 
       - name: Build the ad-hoc application
         id: application
