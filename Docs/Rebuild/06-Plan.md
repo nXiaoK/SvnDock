@@ -68,7 +68,7 @@ M0 不打包。
 | 1.5 比较 | `CompareModel`、`AlignedTextGridView`、工具条、横幅、页脚、概览标尺、特殊内容分支 | `compare-side-by-side`、`compare-unified`、`compare-eol-only`、`compare-added`、`compare-binary`、`compare-properties`、`compare-gb18030` |
 | 1.6 概览与多选 | 概览页、数字卡、提示卡、多选摘要 | `overview`、`multi-selection` |
 | 1.7 活动与问题 | `ActivityCenter`、活动面板、问题横幅、激活时刷新 | `activity-popover`、`issue-banner` |
-| 1.8 打包 | 版本 0.9.0，`Scripts/package.sh` | — |
+| 1.8 打包 | 版本 0.9.0，`Scripts/package.sh`；使用预览期标识（03 §8），可与已安装的旧版并存 | — |
 
 验收（全部在 `eol-noise` 及其它夹具上，由测试自动完成）：
 

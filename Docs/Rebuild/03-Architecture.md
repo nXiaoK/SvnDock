@@ -298,7 +298,10 @@ BASE 的行尾符全部是同一种 X；工作文件的行尾符全部是另一�
   不安装、不覆盖已有包。
 - `Scripts/test.sh`：设置 `DEVELOPER_DIR`（Xcode 27.2）后运行 `swift test`；这是本机和 CI 唯一的测试入口。
 - M0 应用壳的 `--self-check` 打印 App 版本、构建号与检测到的 svn 可执行路径，不启动 svn、窗口或共享存储。
-- Bundle ID 保持 `com.svndock.app` 与 `com.svndock.app.finder`，URL scheme 保持 `svndock`。
+- 标识分两个阶段。**预览期（M1–M4）**：Bundle ID 为 `com.svndock.app.preview`，显示名称“SvnDock Preview”，
+  不声明任何 URL scheme，不内嵌 Finder 扩展。这样预览版可以与维护者已安装的 0.5.0 并存，不会抢走 `svndock://`，
+  也不影响旧的 Finder 扩展。预览版只读取旧的 `registered-roots.json`，自己的数据只写入 `Shared/` 与 `State/`。
+  **M5 起**恢复 `com.svndock.app` 与 `com.svndock.app.finder`、URL scheme `svndock`，并接管旧版本。
 - 删除：`build-local-signed-app.sh`、`build-release-app.sh`、`package-dist.sh`、`test-app-regressions.sh`、
   `test-finder-regressions.sh`、`check-test-registration.py` 及其辅助脚本；同步更新 `AGENTS.md` 中的脚本名。
 - CI（`.github/workflows/ci.yml`）：使用带 Xcode 27.2 的 runner；触发于 `main`、`rebuild/**` 的 push 和 PR；
