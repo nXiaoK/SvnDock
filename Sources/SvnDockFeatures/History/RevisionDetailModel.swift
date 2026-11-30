@@ -24,6 +24,7 @@ public final class RevisionDetailModel {
     private let projectTask = LatestTask()
     private let patchTask = LatestTask()
     private var revision: Int?
+    private var scope: HistoryScope?
     private var loadFailed = false
     @ObservationIgnored private var failedPatch: (@MainActor (String) -> Void)?
     @ObservationIgnored var onFinished: ((ActivityAction, Result<Void, any Error>) -> Void)?
@@ -48,9 +49,10 @@ public final class RevisionDetailModel {
 
     public func waitForDetail() async { await loadTask.wait() }
 
-    func show(_ revision: Int?) {
-        guard self.revision != revision else { return }
+    func show(_ revision: Int?, scope: HistoryScope? = nil) {
+        guard self.revision != revision || self.scope != scope else { return }
         self.revision = revision
+        self.scope = scope
         loadTask.cancel()
         projectTask.cancel()
         patchTask.cancel()
@@ -165,13 +167,13 @@ public final class RevisionDetailModel {
         guard let reader else { return nil }
         isLoading = true
         loadFailed = false
-        return loadTask.start { [weak self] in
+        return loadTask.start { [weak self, scope] in
             guard let self else { return }
             let stop = loadTask.stopper { [weak self] in self?.isLoading = false }
             do {
                 let (entry, files) = try await activity.perform(.revisionDetail, stage: .readingHistory,
                                                                 detail: String(revision), stop: stop) {
-                    let entry = try await reader.readRevision(revision)
+                    let entry = try await reader.readRevision(revision, scope: scope)
                     let files = await RevisionFiles.project(entry.changes, filter: trimmedFileFilter, style: style)
                     return (entry, files)
                 }
@@ -179,7 +181,8 @@ public final class RevisionDetailModel {
                 self.entry = entry
                 self.files = files
                 isLoading = false
-                let prefer = entry.changes.first { !$0.isDirectory && $0.status == .modified }
+                let prefer = entry.primaryPath.flatMap { path in entry.changes.first { $0.id == path } }
+                    ?? entry.changes.first { !$0.isDirectory && $0.status == .modified }
                     ?? entry.changes.first { !$0.isDirectory } ?? entry.changes.first
                 selectFile(prefer?.id)
                 onFinished?(.revisionDetail, .success(()))

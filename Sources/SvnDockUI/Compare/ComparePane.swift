@@ -108,6 +108,9 @@ struct ComparePane: View {
                         .controlSize(.small)
                 }
             }
+            if let file = historyFile, copy.history.scope?.isDirectory == false, !file.isDirectory {
+                Button("追溯") { copy.history.showBlame(for: file) }.controlSize(.small).fixedSize()
+            }
             Menu {
                 if isLocalComparison && hasWorkingFile(row) {
                     Button("在 Finder 中显示") { NSWorkspace.shared.activateFileViewerSelecting([url(row)]) }
@@ -117,9 +120,18 @@ struct ComparePane: View {
                     Button("复制相对路径") { WorkspaceCopy.copyToPasteboard(row.path.value) }
                 } else {
                     Button("复制路径") { WorkspaceCopy.copyToPasteboard(url(row).path) }
+                    if let target = copy.changes.historyRow(for: row.path) {
+                        Button("查看历史") { copy.showFileHistory(target.path, isDirectory: target.isDirectory) }
+                        if !target.isDirectory {
+                            Button("追溯") { copy.showFileHistory(target.path, annotate: true) }
+                        }
+                    }
                     if copy.canUndoHunk(for: row.path) {
                         Button("撤销还原此块") { copy.undoHunk() }
                     }
+                }
+                if let file = historyFile, copy.history.scope == nil {
+                    Button("查看文件历史") { copy.history.scopeToFile(file) }
                 }
             } label: {
                 DesignIcon("ellipsis", label: "文件操作")

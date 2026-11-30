@@ -134,7 +134,7 @@ public actor WorkingCopyEngine {
         }
     }
 
-    public func log(_ query: LogQuery) async throws -> LogPage {
+    public func log(_ query: LogQuery, pinnedTo pin: RepositoryPin? = nil) async throws -> LogPage {
         try await lane.withRead {
             let info = try await self.validateRoot()
             let credentials = await self.client.session.credential(for: info.repositoryRootURL)
@@ -144,15 +144,17 @@ public actor WorkingCopyEngine {
             if let cursor = query.beforeRevision, cursor <= 1 {
                 return .init(entries: [], nextBeforeRevision: nil, startsAtBase: false)
             }
+            let target = try Self.pinnedTarget(pin, root: info.repositoryRootURL)
             if query.isFiltered {
-                return try await self.filteredLog(query, info: info, credentials: credentials)
+                return try await self.filteredLog(query, info: info, target: target, credentials: credentials)
             }
             let entries: [SVNLogEntry]
             let startsAtBase: Bool
             do {
-                entries = try await self.client.log(query, in: self.copy, credentials: credentials)
+                entries = try await self.client.log(query, in: self.copy, target: target, credentials: credentials)
                 startsAtBase = false
-            } catch let error as SvnError where error.kind == .pathNotFound && query.beforeRevision == nil && query.path != .root {
+            } catch let error as SvnError where error.kind == .pathNotFound && pin == nil
+                && query.beforeRevision == nil && query.startingRevision == nil && query.path != .root {
                 let fallback = LogQuery(path: query.path, limit: query.limit)
                 entries = try await self.client.log(fallback, in: self.copy, startAtBase: true, credentials: credentials)
                 startsAtBase = true

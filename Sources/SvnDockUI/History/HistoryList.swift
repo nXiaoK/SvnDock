@@ -41,8 +41,6 @@ struct HistoryList: NSViewRepresentable {
             table.intercellSpacing = .zero
             table.rowHeight = DesignMetrics.historyRowHeight
             table.backgroundColor = .textBackgroundColor
-            table.gridStyleMask = .solidHorizontalGridLineMask
-            table.gridColor = .separatorColor
             table.allowsMultipleSelection = true
             table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
             table.setAccessibilityLabel("修订列表")
@@ -194,6 +192,14 @@ private final class HistoryListRowView: NSTableRowView {
     override var isEmphasized: Bool {
         get { true }
         set { super.isEmphasized = true }
+    }
+
+    override func drawBackground(in dirtyRect: NSRect) {
+        super.drawBackground(in: dirtyRect)
+        let height = 1 / (window?.backingScaleFactor ?? 1)
+        let y = isFlipped ? bounds.maxY - height : bounds.minY
+        NSColor.separatorColor.setFill()
+        NSBezierPath(rect: NSRect(x: bounds.minX, y: y, width: bounds.width, height: height)).fill()
     }
 }
 

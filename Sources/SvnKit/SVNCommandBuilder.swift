@@ -335,7 +335,7 @@ public struct SVNCommandBuilder: Sendable {
                 arguments.append(contentsOf: ["--", path])
             }
 
-        case let .log(paths, limit, beforeRevision, startAtBase, search, startingRevision, requestedEarliest):
+        case let .log(paths, limit, beforeRevision, startAtBase, search, startingRevision, requestedEarliest, target):
             guard (1...10_000).contains(limit) else {
                 throw SVNCommandBuilderError.invalidLogLimit(limit)
             }
@@ -357,6 +357,9 @@ public struct SVNCommandBuilder: Sendable {
                     throw SVNCommandBuilderError.invalidRevision(startingRevision)
                 }
                 revisionRange = "\(startingRevision):\(earliestRevision)"
+            } else if let target, case .number(let pin) = target.revision {
+                try validateHistoryRevision(pin)
+                revisionRange = "\(pin):\(earliestRevision)"
             } else {
                 revisionRange = "\(startAtBase == true ? "BASE" : "HEAD"):\(earliestRevision)"
             }
@@ -374,12 +377,17 @@ public struct SVNCommandBuilder: Sendable {
             }
             appendCommonOptions(to: &arguments)
             arguments.append("--")
-            arguments.append(contentsOf: try safePaths(
-                paths,
-                root: root,
-                emptyMeansRoot: true,
-                escapePegRevision: true
-            ))
+            if let target {
+                guard case .number(let pin) = target.revision else {
+                    throw SVNCommandBuilderError.invalidArgument("repository history requires a numeric peg revision")
+                }
+                try validateHistoryRevision(pin)
+                arguments.append(try repositoryTarget(target.url, revision: pin))
+            } else {
+                arguments.append(contentsOf: try safePaths(
+                    paths, root: root, emptyMeansRoot: true, escapePegRevision: true
+                ))
+            }
 
         case let .resolve(paths, accept):
             arguments = ["resolve", "--accept", accept.rawValue, "--depth", "empty"]

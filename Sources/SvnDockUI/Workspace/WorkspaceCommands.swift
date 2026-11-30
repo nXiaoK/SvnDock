@@ -126,7 +126,20 @@ struct WorkspaceCommands: Commands {
             if let copy = model.selected, let changes {
                 LocalIgnoreMenu(copy: copy, paths: changes.selection)
             }
-            disabled("查看所选的历史", key: "y")
+        }
+        CommandMenu(WorkspaceCopy.history) {
+            Button("查看所选的历史") { showSelectedHistory?() }
+                .keyboardShortcut("y")
+                .disabled(showSelectedHistory == nil)
+            Button("显示整个工作副本的历史") { model.selected?.history.clearScope() }
+                .disabled(model.selected?.mode != .history || model.selected?.history.scope == nil)
+            Button("追溯") {
+                if let copy = model.selected, let file = copy.history.detail.selectedFile {
+                    copy.history.showBlame(for: file)
+                }
+            }
+            .disabled(model.selected?.mode != .history || model.selected?.history.scope?.isDirectory != false
+                      || revisionFiles?.selectedFile?.isDirectory != false)
         }
         CommandMenu("比较") {
             Button("下一处更改") { compare?.navigate(1) }
@@ -164,8 +177,18 @@ struct WorkspaceCommands: Commands {
     }
 
     private var revisionFiles: RevisionDetailModel? {
-        guard let copy = model.selected, copy.mode == .history, copy.history.detail.selectedFile != nil else { return nil }
+        guard let copy = model.selected, copy.mode == .history, copy.history.blame.version == nil,
+              copy.history.detail.selectedFile != nil else { return nil }
         return copy.history.detail
+    }
+
+    private var showSelectedHistory: (@MainActor () -> Void)? {
+        guard let copy = model.selected else { return nil }
+        if let changes, changes.selection.count == 1, let path = changes.selection.first, let row = changes.historyRow(for: path) {
+            return { copy.showFileHistory(path, isDirectory: row.isDirectory) }
+        }
+        if let file = revisionFiles?.selectedFile { return { copy.history.scopeToFile(file) } }
+        return nil
     }
 
     private func setFont(_ size: Int) {
@@ -183,10 +206,4 @@ struct WorkspaceCommands: Commands {
         if let changes { model.selected?.performLocal(action, at: changes.selection) }
     }
 
-    private func disabled(_ title: String, key: KeyEquivalent? = nil,
-                          modifiers: EventModifiers = .command) -> some View {
-        Button(title) {}
-            .keyboardShortcut(key.map { KeyboardShortcut($0, modifiers: modifiers) })
-            .disabled(true)
-    }
 }

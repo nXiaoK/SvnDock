@@ -100,6 +100,12 @@ struct CommitExecutionTests {
         copy.changes.setSelection([siblingPath])
         await copy.changes.compare.waitForContent()
         let initialDisplay = try #require(copy.changes.compare.display)
+        copy.setMode(.history)
+        await copy.history.waitForPage()
+        copy.history.setSelection([1])
+        await copy.history.detail.waitForDetail()
+        let cachedHistory = try #require(copy.history.detail.entry)
+        copy.setMode(.changes)
 
         let gate = try CommitHookGate(fixture, phase: committed ? .afterCommit : .beforeCommit)
         let ready = gate.observe()
@@ -129,8 +135,17 @@ struct CommitExecutionTests {
         copy.changes.setSelection([stoppedPath])
         #expect(copy.changes.selection == [stoppedPath])
 
+        copy.setMode(.history)
+        app.select(copy.id)
+        let reload = try #require(copy.history.refresh())
+        #expect(copy.operation?.action == .commit)
+        #expect(copy.history.isLoading)
+        #expect(copy.history.revisions.map(\.number) == [1])
+        #expect(copy.history.detail.entry?.revision == cachedHistory.revision)
+
         copy.stopWrite()
         await commit.value
+        await reload.value
         if committed {
             #expect(copy.lastCommitResult == .committed(.init(revision: 2, count: 1, verified: true)))
             #expect(copy.changes.commitMessage.isEmpty)

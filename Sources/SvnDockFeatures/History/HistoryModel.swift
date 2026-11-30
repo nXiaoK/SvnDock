@@ -55,6 +55,12 @@ public struct HistoryReveal: Sendable {
     public let revision: Int
 }
 
+public struct HistoryScope: Codable, Equatable, Sendable {
+    public let path: ChangePath
+    public let isDirectory: Bool
+    let pin: HistoryFileVersion?
+}
+
 struct HistoryPreferences: Codable, Sendable {
     var selection: Set<Int> = []
     var anchor: HistoryScrollAnchor?
@@ -62,6 +68,7 @@ struct HistoryPreferences: Codable, Sendable {
     var search: String?
     var filters: HistoryFilters?
     var startingRevision: Int?
+    var scope: HistoryScope?
 }
 
 struct HistoryPageRequest: Equatable, Sendable {
@@ -73,6 +80,8 @@ struct HistoryPageRequest: Equatable, Sendable {
     var filters = HistoryFilters()
     var locatesRevision = false
     var resetsSelection = false
+    var scope: HistoryScope?
+    var selectsFirst = false
 }
 
 struct HistoryPage: Sendable {
@@ -89,6 +98,7 @@ protocol HistoryReading: Sendable {
 @Observable
 public final class HistoryModel {
     public let detail: RevisionDetailModel
+    public let blame: BlameModel
     public private(set) var revisions: [RevisionRow] = []
     public private(set) var items: [HistoryListItem] = []
     public private(set) var listID = UUID()
@@ -102,6 +112,7 @@ public final class HistoryModel {
     public private(set) var startingRevision: Int?
     public private(set) var missingRevision: Int?
     public private(set) var pendingReveal: HistoryReveal?
+    public private(set) var scope: HistoryScope?
     public var hasMore: Bool { nextBeforeRevision != nil }
     public var canRetryPage: Bool { failedPage != nil && !isLoading }
     public var isAvailable: Bool { reader != nil }
@@ -118,11 +129,12 @@ public final class HistoryModel {
     @ObservationIgnored var onFinished: ((ActivityAction, Result<Void, any Error>) -> Void)?
     @ObservationIgnored var onStateChanged: (() -> Void)?
 
-    init(root: URL, reader: (any HistoryReading)?, revisionReader: (any RevisionHistoryReading)?,
+    init(root: URL, reader: (any HistoryReading)?, revisionReader: (any RevisionHistoryReading)?, blameReader: (any BlameReading)?,
          preferences: HistoryPreferences, workingRevision: Int?, activity: CopyActivity) {
         self.reader = reader
         self.activity = activity
         detail = RevisionDetailModel(root: root, reader: revisionReader, activity: activity)
+        blame = BlameModel(reader: blameReader, activity: activity)
         self.workingRevision = workingRevision
         selection = Set(preferences.selection.sorted().suffix(2))
         scrollAnchor = preferences.anchor
@@ -132,11 +144,12 @@ public final class HistoryModel {
         searchText = search
         filters = preferences.filters ?? .init()
         startingRevision = preferences.startingRevision
+        scope = preferences.scope
     }
 
     var preferences: HistoryPreferences {
         .init(selection: selection, anchor: scrollAnchor, loadedCount: didLoad ? revisions.count : restoredCount,
-              search: activeSearch, filters: filters, startingRevision: startingRevision)
+              search: activeSearch, filters: filters, startingRevision: startingRevision, scope: scope)
     }
 
     func loadIfNeeded() {
@@ -148,13 +161,13 @@ public final class HistoryModel {
     public func refresh() -> Task<Void, Never>? {
         let limit = min(10_000, max(HistoryPageRequest.pageSize, didLoad ? revisions.count : restoredCount))
         return load(.init(limit: limit, startingRevision: startingRevision, search: activeSearch, filters: filters,
-                          locatesRevision: missingRevision != nil))
+                          locatesRevision: missingRevision != nil, scope: scope))
     }
 
     @discardableResult
     public func loadNextPage() -> Task<Void, Never>? {
         guard !isLoading, failedPage == nil, let nextBeforeRevision else { return nil }
-        return load(.init(beforeRevision: nextBeforeRevision, search: activeSearch, filters: filters))
+        return load(.init(beforeRevision: nextBeforeRevision, search: activeSearch, filters: filters, scope: scope))
     }
 
     @discardableResult
@@ -175,40 +188,93 @@ public final class HistoryModel {
             return jump(to: revision)
         }
         searchText = text
-        return changeQuery(search: text, filters: filters)
+        return changeQuery(search: text, filters: filters, scope: scope)
     }
 
     @discardableResult
     public func clearSearch() -> Task<Void, Never>? {
         searchText = ""
-        return changeQuery(search: "", filters: filters)
+        return changeQuery(search: "", filters: filters, scope: scope)
     }
 
     @discardableResult
     public func setFilters(_ filters: HistoryFilters) -> Task<Void, Never>? {
-        changeQuery(search: activeSearch, filters: filters)
+        changeQuery(search: activeSearch, filters: filters, scope: scope)
     }
 
     @discardableResult
     public func clearQuery() -> Task<Void, Never>? {
         searchText = ""
-        return changeQuery(search: "", filters: .init())
+        return changeQuery(search: "", filters: .init(), scope: scope)
     }
 
     @discardableResult
     func showLatest() -> Task<Void, Never>? {
         searchText = ""
-        return changeQuery(search: "", filters: .init(), force: true)
+        return changeQuery(search: "", filters: .init(), scope: nil, force: true)
     }
 
     @discardableResult
     public func jump(to revision: Int) -> Task<Void, Never>? {
+        jump(to: revision, scope: scope)
+    }
+
+    func jumpInWorkingCopy(to revision: Int) -> Task<Void, Never>? {
+        jump(to: revision, scope: nil)
+    }
+
+    private func jump(to revision: Int, scope: HistoryScope?) -> Task<Void, Never>? {
         searchText = "r" + String(revision)
-        if !isLoading, activeSearch.isEmpty, filters.isEmpty, revisions.contains(where: { $0.number == revision }) {
+        if !isLoading, self.scope == scope, activeSearch.isEmpty, filters.isEmpty, revisions.contains(where: { $0.number == revision }) {
             reveal(revision)
             return nil
         }
-        return changeQuery(search: "", filters: .init(), revision: revision, force: true)
+        return changeQuery(search: "", filters: .init(), scope: scope, revision: revision, force: true)
+    }
+
+    @discardableResult
+    public func clearScope() -> Task<Void, Never>? {
+        searchText = ""
+        return changeQuery(search: "", filters: .init(), scope: nil)
+    }
+
+    @discardableResult
+    public func scopeToFile(_ file: RevisionFileChange) -> Task<Void, Never>? {
+        guard let version = file.after ?? file.before else { return nil }
+        let scope = HistoryScope(path: file.displayPath, isDirectory: file.isDirectory, pin: version)
+        return openScope(scope)
+    }
+
+    func openWorkingFile(_ path: ChangePath, isDirectory: Bool, annotate: Bool) -> Task<Void, Never>? {
+        let scope = HistoryScope(path: path, isDirectory: isDirectory, pin: nil)
+        let page = openScope(scope)
+        guard annotate, !isDirectory else { return page }
+        return Task { [weak self] in
+            await page?.value
+            guard let self, self.scope == scope else { return }
+            await detail.waitForDetail()
+            guard self.scope == scope, let file = detail.selectedFile else { return }
+            await showBlame(for: file)?.value
+        }
+    }
+
+    private func openScope(_ scope: HistoryScope) -> Task<Void, Never>? {
+        searchText = ""
+        return changeQuery(search: "", filters: .init(), scope: scope, selectsFirst: true, force: true)
+    }
+
+    @discardableResult
+    public func showBlame(for file: RevisionFileChange) -> Task<Void, Never>? {
+        guard scope?.isDirectory == false, !file.isDirectory, file.id == detail.selectedFile?.id,
+              let version = file.after ?? file.before, let repository = detail.entry?.repository else { return nil }
+        return blame.show(.init(version: version, repository: repository))
+    }
+
+    @discardableResult
+    public func followBlame(_ line: BlameRow) -> Task<Void, Never>? {
+        guard let revision = line.revision else { return nil }
+        blame.close()
+        return jump(to: revision)
     }
 
     public func didReveal(_ request: HistoryReveal) {
@@ -222,9 +288,12 @@ public final class HistoryModel {
         onStateChanged?()
     }
 
-    private func changeQuery(search: String, filters: HistoryFilters, revision: Int? = nil,
-                             force: Bool = false) -> Task<Void, Never>? {
-        guard force || activeSearch != search || self.filters != filters || startingRevision != revision else { return nil }
+    private func changeQuery(search: String, filters: HistoryFilters, scope: HistoryScope?, revision: Int? = nil,
+                             selectsFirst: Bool = false, force: Bool = false) -> Task<Void, Never>? {
+        guard force || activeSearch != search || self.filters != filters || self.scope != scope
+            || startingRevision != revision else { return nil }
+        if self.scope != scope { blame.close() }
+        self.scope = scope
         activeSearch = search
         self.filters = filters
         startingRevision = revision
@@ -234,18 +303,19 @@ public final class HistoryModel {
         countedIncoming = nil
         updateList()
         return load(.init(startingRevision: revision, search: search, filters: filters,
-                          locatesRevision: revision != nil, resetsSelection: true))
+                          locatesRevision: revision != nil, resetsSelection: true, scope: scope, selectsFirst: selectsFirst))
     }
 
     public func setSelection(_ selection: Set<Int>) {
         guard selection.count <= 2, self.selection != selection else { return }
         self.selection = selection
+        blame.close()
         updateDetail()
         onStateChanged?()
     }
 
     private func updateDetail() {
-        detail.show(selection.count == 1 ? selection.first : nil)
+        detail.show(selection.count == 1 ? selection.first : nil, scope: scope)
     }
 
     public func rememberScroll(_ anchor: HistoryScrollAnchor?, persist: Bool = false) {
@@ -263,6 +333,7 @@ public final class HistoryModel {
         pageTask.cancel()
         isLoading = false
         detail.show(nil)
+        blame.close()
     }
 
     private func load(_ request: HistoryPageRequest) -> Task<Void, Never>? {
@@ -275,7 +346,7 @@ public final class HistoryModel {
             let stop = pageTask.stopper { [weak self] in self?.isLoading = false }
             do {
                 let page = try await activity.perform(.history, stage: .readingHistory, stop: stop) {
-                    let markerBase = request.search.isEmpty && request.filters.isEmpty
+                    let markerBase = request.scope == nil && request.search.isEmpty && request.filters.isEmpty
                         && request.startingRevision == nil && request.beforeRevision == nil ? base : nil
                     return try await reader.readHistoryPage(request, workingRevision: markerBase)
                 }
@@ -300,7 +371,11 @@ public final class HistoryModel {
                     reveal(revision)
                 } else if request.resetsSelection {
                     scrollAnchor = nil
-                    setSelection(selection.intersection(page.rows.map(\.number)))
+                    let selection = request.selectsFirst
+                        ? Set(page.rows.prefix(1).map(\.number))
+                        : selection.intersection(page.rows.map(\.number))
+                    setSelection(selection)
+                    updateDetail()
                 }
                 if request.resetsSelection { onStateChanged?() }
                 onFinished?(.history, .success(()))
@@ -316,7 +391,7 @@ public final class HistoryModel {
     private func updateList() {
         var items = revisions.map(HistoryListItem.revision)
         var count: Int?
-        if activeSearch.isEmpty, filters.isEmpty, startingRevision == nil,
+        if scope == nil, activeSearch.isEmpty, filters.isEmpty, startingRevision == nil,
            let base = workingRevision, !revisions.isEmpty {
             if let boundary = revisions.firstIndex(where: { $0.number <= base }) {
                 items.insert(.workingCopy(base), at: boundary)

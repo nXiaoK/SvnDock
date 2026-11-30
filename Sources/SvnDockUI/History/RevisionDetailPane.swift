@@ -9,7 +9,9 @@ struct RevisionDetailPane: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let entry = model.entry {
+            if let version = copy.history.blame.version {
+                BlamePane(history: copy.history, version: version)
+            } else if let entry = model.entry {
                 revisionHeader(entry)
                 paths
                 if let file = model.selectedFile {
@@ -123,8 +125,7 @@ struct RevisionDetailPane: View {
     }
 
     private static func byline(_ row: RevisionRow) -> String {
-        let date = row.date?.formatted(.dateTime.year().month(.twoDigits).day(.twoDigits).hour().minute()
-            .locale(Locale(identifier: "zh_CN"))) ?? "未知时间"
+        let date = row.date.map(DesignFormat.historyDate) ?? "未知时间"
         return (row.author ?? "未知作者") + " · " + date
     }
 }

@@ -8,6 +8,37 @@ import TestSupport
 @Suite(.serialized)
 struct RevisionHistoryWindowTests {
     @Test(arguments: WindowSnapshot.testDarkModes)
+    func capturesFileHistoryAndBlame(dark: Bool) async throws {
+        let (copy, app, expected, fixture) = try await revisionWorkspace()
+        let history = copy.history
+        await copy.showFileHistory(ChangePath(expected.moved))?.value
+        await history.detail.waitForDetail()
+        await history.detail.compare.waitForContent()
+        let window = WindowSnapshot(MainWindow(model: app), appearance: dark ? .dark : .light)
+        defer { window.close() }
+        try await assertAndSaveRevision("file-history", in: window, expectsIncoming: false)
+        #expect(try historyTable(in: window).numberOfRows == expected.fileRevisions.count)
+        #expect(history.detail.selectedFile?.localPath == ChangePath(expected.moved))
+
+        let file = try #require(history.detail.selectedFile)
+        await history.showBlame(for: file)?.value
+        try await assertAndSaveRevision("blame", in: window, expectsIncoming: false)
+        let rows = try #require(history.blame.lines)
+        let table = try #require(window.window.contentView?.descendants(of: NSTableView.self).first {
+            $0.numberOfColumns == 5 && $0.numberOfRows == rows.count
+        })
+        #expect(table.numberOfRows > 70)
+        let first = try #require(rows.first)
+        #expect(first.revision == 1)
+        table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        await window.layout()
+        await history.detail.waitForDetail()
+        #expect(history.blame.version == nil)
+        #expect(history.selection == [1])
+        #expect(FileManager.default.fileExists(atPath: fixture.workingCopy.path))
+    }
+
+    @Test(arguments: WindowSnapshot.testDarkModes)
     func capturesRevisionDetailAndPathsTree(dark: Bool) async throws {
         let (copy, app, expected, fixture) = try await revisionWorkspace()
         let detail = copy.history.detail
@@ -88,13 +119,16 @@ func revisionWorkspace() async throws -> (WorkingCopyModel, AppModel, HistoryFix
 }
 
 @MainActor
-func assertAndSaveRevision(_ name: String, in window: WindowSnapshot, includingSheet: Bool = false) async throws {
+func assertAndSaveRevision(_ name: String, in window: WindowSnapshot, includingSheet: Bool = false,
+                           expectsIncoming: Bool = true) async throws {
     await window.layout()
     if let grid = window.window.contentView?.descendants(of: AlignedTextGridView.self).first {
         await grid.waitForLayoutPreparation()
     }
     let png = try await window.save(name, milestone: "M3", includingSheet: includingSheet)
     try assertHistoryPNG(png)
-    let scroll = try #require(historyTable(in: window).enclosingScrollView)
-    #expect(try window.bannerDefects(above: scroll, in: png).isEmpty)
+    if expectsIncoming {
+        let scroll = try #require(historyTable(in: window).enclosingScrollView)
+        #expect(try window.bannerDefects(above: scroll, in: png).isEmpty)
+    }
 }

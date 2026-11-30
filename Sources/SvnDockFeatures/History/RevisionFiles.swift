@@ -1,7 +1,7 @@
 import Foundation
 import SvnKit
 
-public struct HistoryFileVersion: Equatable, Sendable {
+public struct HistoryFileVersion: Codable, Equatable, Sendable {
     public let path: ChangePath
     public let revision: Int
 }
@@ -61,6 +61,7 @@ public struct RevisionEntry: Sendable {
     public let revision: RevisionRow
     public let message: String
     public let changes: [RevisionFileChange]
+    let primaryPath: ChangePath?
     let repository: URL
 }
 

@@ -263,6 +263,11 @@ public final class ChangesModel {
         }
     }
 
+    public func historyRow(for path: ChangePath) -> ChangeRow? {
+        guard let target = data?.comparisonTargets[path], target.hasBase else { return nil }
+        return target.row
+    }
+
     public func setSelection(_ paths: Set<ChangePath>) {
         let selection = paths.intersection(data?.paths ?? [])
         onSelectionChanged?()

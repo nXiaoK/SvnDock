@@ -42,6 +42,7 @@ svndock_isolated /bin/bash -euo pipefail -c '
     capturesHistoryListWithNativePagination
     capturesHistorySearchAndDirectJump
     capturesRevisionDetailAndPathsTree
+    capturesFileHistoryAndBlame
   )
   separate_appearances=(
     capturesMissingSectionAndRevertLight

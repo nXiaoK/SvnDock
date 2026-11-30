@@ -26,6 +26,10 @@ enum DesignMetrics {
     static let historyFilterWidth: CGFloat = 260
     static let historyMessageMaximum: CGFloat = 115
     static let revisionFilterWidth: CGFloat = 126
+    static let blameLineNumberWidth: CGFloat = 28
+    static let blameRevisionWidth: CGFloat = 54
+    static let blameAuthorWidth: CGFloat = 62
+    static let blameDateWidth: CGFloat = 106
     static let sectionHeight: CGFloat = 28
     static let toolbarHeight: CGFloat = 34
     static let fileHeaderHeight: CGFloat = 40
@@ -114,6 +118,10 @@ enum DesignColor {
     static let incomingFill = Color.accentColor.opacity(0.12)
     static let panelShadow = Color.black.opacity(0.18)
 
+    static func blameFill(recency: Double) -> Color {
+        Color.accentColor.opacity(0.04 + 0.14 * max(0, min(1, recency)))
+    }
+
     struct Palette: Equatable {
         let foreground: Color
         let background: Color
@@ -177,4 +185,9 @@ enum DesignFormat {
     }
 
     static func revision(_ value: Int) -> String { "r" + String(value) }
+
+    static func historyDate(_ value: Date) -> String {
+        value.formatted(.dateTime.year().month(.twoDigits).day(.twoDigits).hour().minute()
+            .locale(Locale(identifier: "zh_CN")))
+    }
 }

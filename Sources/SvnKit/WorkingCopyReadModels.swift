@@ -19,7 +19,7 @@ public struct StatusSnapshot: Sendable, Codable {
     }
 }
 
-public struct RepositoryTarget: Sendable, Hashable {
+public struct RepositoryTarget: Codable, Sendable, Hashable {
     public let url: URL
     public let revision: RevisionSpec
 
@@ -48,6 +48,16 @@ public struct RepositoryTarget: Sendable, Hashable {
         }
         guard let url = components.url else { throw SvnError(kind: .other, paths: [path], detail: "invalid repository path") }
         self.init(url: url, revision: revision)
+    }
+}
+
+public struct RepositoryPin: Sendable, Equatable {
+    public let path: RelativePath
+    public let revision: Int
+
+    public init(path: RelativePath, revision: Int) {
+        self.path = path
+        self.revision = revision
     }
 }
 

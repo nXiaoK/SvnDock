@@ -171,6 +171,7 @@ enum ActivityCopy {
         case .revisionDetail: "读取修订详情"
         case .historyComparison: "比较历史文件"
         case .revisionPatch: "复制修订补丁"
+        case .blame: "追溯文件"
         case .checkServer: WorkspaceCopy.checkServer
         case .compare: "读取比较"
         case .copyPatch: "复制补丁"
@@ -197,6 +198,7 @@ enum ActivityCopy {
         switch stage {
         case .readingStatus: "读取状态"
         case .readingHistory: "读取修订历史"
+        case .readingBlame: "读取逐行历史"
         case .classifying: "识别实际变更"
         case .checkingServer: "读取传入更改"
         case .readingFile: "读取文件内容"

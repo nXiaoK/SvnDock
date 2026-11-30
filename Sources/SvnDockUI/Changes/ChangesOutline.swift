@@ -448,6 +448,9 @@ struct ChangesOutline: NSViewRepresentable {
             menu.addItem(menuItem("复制相对路径", action: #selector(copyPaths(_:)),
                                   value: paths.map(\.value).sorted().joined(separator: "\n")))
             if paths.count == 1 {
+                if let target = model.historyRow(for: path) {
+                    menu.addItem(menuItem("查看历史", action: #selector(showHistory(_:)), value: target))
+                }
                 if case let .row(row) = item.content, row.change?.status != .missing, row.change?.status != .deleted {
                     let file = copy.localURL.appendingPathComponent(path.value)
                     menu.addItem(menuItem("在 Finder 中显示", action: #selector(reveal(_:)), value: file))
@@ -492,6 +495,12 @@ struct ChangesOutline: NSViewRepresentable {
 
         @objc private func copyPaths(_ item: NSMenuItem) {
             if let paths = item.representedObject as? String { WorkspaceCopy.copyToPasteboard(paths) }
+        }
+
+        @objc private func showHistory(_ item: NSMenuItem) {
+            if let row = item.representedObject as? ChangeRow {
+                copy.showFileHistory(row.path, isDirectory: row.isDirectory)
+            }
         }
 
         @objc private func reveal(_ item: NSMenuItem) {

@@ -9,14 +9,20 @@ struct HistoryPane: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PaneHeader(WorkspaceCopy.history, subtitle: "整个工作副本") {
+            PaneHeader(WorkspaceCopy.history, subtitle: scopeLabel) {
+                if history.scope != nil {
+                    Button { history.clearScope() } label: {
+                        DesignIcon("xmark.circle.fill", label: "显示整个工作副本的历史")
+                    }
+                    .buttonStyle(.borderless).foregroundStyle(.secondary)
+                }
                 Button { showsFilters.toggle() } label: {
                     DesignIcon("line.3.horizontal.decrease", label: "筛选历史")
                         .foregroundStyle(history.filters.isEmpty ? Color.secondary : Color.accentColor)
                 }
                 .buttonStyle(.borderless)
                 .popover(isPresented: $showsFilters, arrowEdge: .bottom) {
-                    HistoryFilterPopover(filters: history.filters) { filters in
+                    HistoryFilterPopover(filters: history.filters, scopeToSelection: scopeToSelection) { filters in
                         showsFilters = false
                         history.setFilters(filters)
                     }
@@ -45,6 +51,19 @@ struct HistoryPane: View {
                         .frame(height: DesignMetrics.toolbarHeight)
                 }
             }
+        }
+    }
+
+    private var scopeLabel: String {
+        guard let scope = history.scope else { return "整个工作副本" }
+        return (scope.isDirectory ? "目录：" : "文件：") + scope.path.name
+    }
+
+    private var scopeToSelection: (() -> Void)? {
+        guard let selected = history.detail.selectedFile else { return nil }
+        return {
+            showsFilters = false
+            history.scopeToFile(selected)
         }
     }
 
@@ -99,14 +118,16 @@ private struct HistoryFilterPopover: View {
     @State private var filtersThrough: Bool
     @State private var from: Date
     @State private var through: Date
+    let scopeToSelection: (() -> Void)?
     let apply: (HistoryFilters) -> Void
 
-    init(filters: HistoryFilters, apply: @escaping (HistoryFilters) -> Void) {
+    init(filters: HistoryFilters, scopeToSelection: (() -> Void)?, apply: @escaping (HistoryFilters) -> Void) {
         _author = State(initialValue: filters.author ?? "")
         _filtersFrom = State(initialValue: filters.from != nil)
         _filtersThrough = State(initialValue: filters.before != nil)
         _from = State(initialValue: filters.from ?? .now)
         _through = State(initialValue: filters.before?.addingTimeInterval(-1) ?? .now)
+        self.scopeToSelection = scopeToSelection
         self.apply = apply
     }
 
@@ -132,6 +153,10 @@ private struct HistoryFilterPopover: View {
                 Button("应用") { applyFilters() }
                     .keyboardShortcut(.defaultAction)
                     .disabled(filtersFrom && filtersThrough && Calendar.current.startOfDay(for: from) > through)
+            }
+            if let scopeToSelection {
+                Divider()
+                Button("只看影响所选路径的修订", action: scopeToSelection)
             }
         }
         .padding(DesignMetrics.medium)

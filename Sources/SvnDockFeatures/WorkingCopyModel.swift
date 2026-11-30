@@ -91,6 +91,7 @@ public final class WorkingCopyModel: Identifiable {
         changes = ChangesModel(restored: restored, reader: reader, slots: slots, activity: activity)
         history = HistoryModel(root: URL(fileURLWithPath: localPath, isDirectory: true),
                                reader: reader as? any HistoryReading, revisionReader: reader as? any RevisionHistoryReading,
+                               blameReader: reader as? any BlameReading,
                                preferences: restored.state.history ?? .init(),
                                workingRevision: restored.state.snapshot?.scan.info.revision, activity: activity)
         updateResults = UpdateResultsModel(root: URL(fileURLWithPath: localPath, isDirectory: true), store: store,
@@ -119,6 +120,7 @@ public final class WorkingCopyModel: Identifiable {
         }
         history.onFinished = { [weak self] action, result in self?.operationFinished(action, result: result) }
         history.detail.onFinished = history.onFinished
+        history.blame.onFinished = history.onFinished
         history.onStateChanged = { [weak self] in self?.saveState() }
     }
 
@@ -185,8 +187,15 @@ public final class WorkingCopyModel: Identifiable {
     @discardableResult
     public func showHistory(at revision: Int? = nil) -> Task<Void, Never>? {
         setMode(.history)
-        if let revision { return history.jump(to: revision) }
+        if let revision { return history.jumpInWorkingCopy(to: revision) }
         return history.showLatest()
+    }
+
+    @discardableResult
+    public func showFileHistory(_ path: ChangePath, isDirectory: Bool = false, annotate: Bool = false) -> Task<Void, Never>? {
+        guard isManaged, history.isAvailable else { return nil }
+        setMode(.history)
+        return history.openWorkingFile(path, isDirectory: isDirectory, annotate: annotate)
     }
 
     public func dismissUpdateResult() { updateResults.show(nil) }
@@ -287,6 +296,7 @@ public final class WorkingCopyModel: Identifiable {
         case .update: return canUpdate && failedUpdate?.issue == issue.id
         case .compare, .copyPatch: return issue.path != nil
         case .history: return history.canRetryPage
+        case .blame: return history.blame.canRetry
         case .revisionDetail, .historyComparison, .revisionPatch: return history.detail.canRetry(issue.action)
         case .registerCopy, .checkout, .stopManaging: return false
         default: return true
@@ -302,6 +312,7 @@ public final class WorkingCopyModel: Identifiable {
         case .refresh: return changes.refresh()
         case .checkServer: return checkServer()
         case .history: return history.retryPage()
+        case .blame: return history.blame.retry()
         case .revisionDetail, .historyComparison, .revisionPatch: return history.detail.retry(issue.action)
         case .commit:
             guard let failedCommit, let committer else { return nil }

@@ -97,11 +97,11 @@ extension SvnClient {
     }
 
     public func log(_ query: LogQuery, in copy: WorkingCopy, startAtBase: Bool = false, earliestRevision: Int? = nil,
-                    credentials: SvnCredentials? = nil) async throws(SvnError) -> [SVNLogEntry] {
+                    target: RepositoryTarget? = nil, credentials: SvnCredentials? = nil) async throws(SvnError) -> [SVNLogEntry] {
         let result = try await run(
             .log(paths: [query.path.value], limit: query.limit, beforeRevision: query.beforeRevision,
                  startAtBase: startAtBase, search: query.search, startingRevision: query.startingRevision,
-                 earliestRevision: earliestRevision),
+                 earliestRevision: earliestRevision, target: target),
             in: copy, paths: [query.path], network: true, credentials: credentials
         )
         return try result.parse(SVNXMLParser.parseLog)
@@ -142,13 +142,31 @@ extension SvnClient {
 
     public func blame(of path: RelativePath, at revision: RevisionSpec, in copy: WorkingCopy,
                       credentials: SvnCredentials? = nil) async throws(SvnError) -> [BlameLine] {
+        try await blame(path.pegEscaped, at: revision, in: copy, paths: [path], credentials: credentials)
+    }
+
+    func blame(_ target: RepositoryTarget, in copy: WorkingCopy, credentials: SvnCredentials?) async throws(SvnError) -> [BlameLine] {
+        let path = try Self.repositoryArgument(target.url, at: target.revision)
+        return try await blame(path, at: target.revision, in: copy, paths: [], credentials: credentials)
+    }
+
+    private func blame(_ target: String, at revision: RevisionSpec, in copy: WorkingCopy, paths: [RelativePath],
+                       credentials: SvnCredentials?) async throws(SvnError) -> [BlameLine] {
         if case let .number(number) = revision, number < 1 {
-            throw SvnError(kind: .other, paths: [path], detail: "invalid blame revision")
+            throw SvnError(kind: .other, paths: paths, detail: "invalid blame revision")
         }
-        let command = invocation(["blame", "--xml", "--revision", "1:" + revision.commandLineValue, "--", path.pegEscaped],
+        let command = invocation(["blame", "--xml", "--revision", "1:" + revision.commandLineValue, "--", target],
                                  directory: copy.localPath)
-        let result = try await execute(command, workingCopyID: copy.id, paths: [path], network: true, credentials: credentials)
+        let result = try await execute(command, workingCopyID: copy.id, paths: paths, network: true, credentials: credentials)
         return try result.parse(SVNXMLParser.parseBlame)
+    }
+
+    func historicalInfo(of path: RelativePath, target: RepositoryTarget?, at revision: Int, in copy: WorkingCopy,
+                        credentials: SvnCredentials?) async throws(SvnError) -> SVNInfo {
+        let peg = if let target { try Self.repositoryArgument(target.url, at: target.revision) } else { path.pegEscaped }
+        let command = invocation(["info", "--xml", "--revision", String(revision), "--", peg], directory: copy.localPath)
+        let result = try await execute(command, workingCopyID: copy.id, paths: [path], network: true, credentials: credentials)
+        return try result.parse(SVNXMLParser.parseInfo)
     }
 
     public func properties(of paths: [RelativePath], in copy: WorkingCopy,
