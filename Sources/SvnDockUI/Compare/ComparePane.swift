@@ -19,10 +19,11 @@ struct ComparePane: View {
                     if let display = model.layoutDisplay {
                         let loading = model.display == nil
                         text(display, row: row, loading: loading)
-                            .opacity(loading ? 0 : 1)
-                            .disabled(loading)
+                            .allowsHitTesting(!loading)
                             .accessibilityHidden(loading)
-                            .overlay { if loading { loadingLabel } }
+                            .overlay {
+                                if loading { DesignColor.canvas.overlay { loadingLabel } }
+                            }
                     } else {
                         loadingLabel
                     }
@@ -143,12 +144,15 @@ struct ComparePane: View {
             Button("重置为 12 pt") { bind(\.fontSize).wrappedValue = 12 }.disabled(options.fontSize == 12)
         }
         Divider()
-        Button("复制补丁") { model.copyPatch(WorkspaceCopy.copyToPasteboard) }
+        Button("复制补丁") {
+            if model.display != nil { model.copyPatch(WorkspaceCopy.copyToPasteboard) }
+        }
             .disabled(!model.canCopyPatch)
     }
 
     private func bind<Value>(_ key: WritableKeyPath<ComparisonOptions, Value>) -> Binding<Value> {
         Binding(get: { options[keyPath: key] }, set: { value in
+            guard model.display != nil else { return }
             var updated = options
             updated[keyPath: key] = value
             app.setComparisonOptions(updated)

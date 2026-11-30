@@ -3,6 +3,7 @@ import CompareKit
 import Observation
 @testable import SvnDockFeatures
 @testable import SvnDockUI
+import SwiftUI
 import Testing
 import TestSupport
 
@@ -126,11 +127,19 @@ struct CompareWindowTests {
         // been opened, and loads both its working bytes and BASE normally.
         try await select("legacy/gbk.properties", in: copy)
         var options = app.comparisonOptions
-        let window = WindowSnapshot(MainWindow(model: app), appearance: .light, orderForCapture: false)
+        let workspace = HStack(spacing: 0) {
+            WorkingCopySidebar(model: app).frame(width: DesignMetrics.sidebarIdeal)
+            Divider()
+            ChangesPane(copy: copy).frame(width: DesignMetrics.contentIdeal)
+            Divider()
+            ComparePane(copy: copy, app: app).frame(minWidth: DesignMetrics.detailMinimum)
+        }
+        let window = WindowSnapshot(workspace, appearance: .light, orderForCapture: false)
         defer { window.close() }
         await window.layout()
         #expect(!window.window.isVisible)
         let mountedGrid = try grid(in: window)
+        let mountedPanes = mountedGrid.panes
 
         let model = copy.changes.compare
         let clock = ContinuousClock()
@@ -177,6 +186,8 @@ struct CompareWindowTests {
         #expect(!grid.isHidden)
         #expect(grid.panes.count == 2)
         #expect(grid.panes.allSatisfy { $0.textView.logicalRowCount > 0 && $0.frame.width > 0 })
+        #expect(zip(grid.panes, mountedPanes).allSatisfy { current, mounted in current === mounted })
+        #expect(grid.panes.last?.textView.string.contains("修改") == true)
         #if !DEBUG
         #expect(timeToOpen <= .milliseconds(50))
         #expect(longestGap <= .milliseconds(50))

@@ -122,15 +122,45 @@ final class AlignedTextGridView: NSView {
         let selected = sameContent ? panes.map { $0.textView.selectedRanges } : []
         isSynchronizing = true
         self.display = display
+        let reusesPanes = panes.count == prepared.count && zip(panes, prepared).allSatisfy { pane, column in
+            pane.side == column.column.side
+        }
+        if reusesPanes {
+            for (pane, column) in zip(panes, prepared) {
+                pane.replaceDocument(with: column)
+            }
+        } else {
+            replacePanes(with: prepared)
+        }
+        for (pane, ranges) in zip(panes, selected) {
+            pane.textView.selectedRanges = ranges
+        }
+        bodyWidth = prepared.map(\.neededWidth).max() ?? 0
+        if let first = prepared.first { ruler.update(display, rowHeight: first.rowHeight, theme: first.theme) }
+        isHidden = false
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+        if let anchor {
+            move(to: display.row(for: anchor), fraction: anchor.fraction, x: origin.x)
+        } else if reusesPanes {
+            for pane in panes { scroll(pane, to: .zero) }
+        }
+        applyScrollRequest()
+        isSynchronizing = false
+        updateDecorations()
+        rememberViewport()
+        onPresented?(display.id)
+    }
+
+    private func replacePanes(with prepared: [PreparedGridText]) {
         for pane in panes {
             NotificationCenter.default.removeObserver(self, name: NSView.boundsDidChangeNotification,
                                                       object: pane.scrollView.contentView)
             pane.removeFromSuperview()
         }
-        panes = prepared.enumerated().map { index, content in
+        panes = prepared.map { content in
             let pane = TextGridPane(content)
             pane.textView.onExpand = { [weak self] row, count in self?.onExpand?(row, count) }
-            if selected.indices.contains(index) { pane.textView.selectedRanges = selected[index] }
             let clip = pane.scrollView.contentView
             clip.postsBoundsChangedNotifications = true
             NotificationCenter.default.addObserver(self, selector: #selector(scrolled(_:)),
@@ -138,17 +168,6 @@ final class AlignedTextGridView: NSView {
             addSubview(pane)
             return pane
         }
-        bodyWidth = prepared.map(\.neededWidth).max() ?? 0
-        if let first = prepared.first { ruler.update(display, rowHeight: first.rowHeight, theme: first.theme) }
-        isHidden = false
-        needsLayout = true
-        layoutSubtreeIfNeeded()
-        if let anchor { move(to: display.row(for: anchor), fraction: anchor.fraction, x: origin.x) }
-        applyScrollRequest()
-        isSynchronizing = false
-        updateDecorations()
-        rememberViewport()
-        onPresented?(display.id)
     }
 
     private func applyScrollRequest() {
@@ -262,14 +281,14 @@ final class AlignedTextGridView: NSView {
 final class TextGridPane: NSView {
     let side: CompareDisplay.Side
     let scrollView = NSScrollView()
-    let textView: GridTextView
+    private(set) var textView: GridTextView
     let gutter: GridGutterView
 
     init(_ content: PreparedGridText) {
         side = content.column.side
         textView = GridTextView(content)
-        gutter = GridGutterView(text: textView, unified: side == .unified)
-        gutter.install(content.column, theme: content.theme)
+        gutter = GridGutterView(unified: side == .unified)
+        gutter.install(content.column, text: textView, theme: content.theme)
         super.init(frame: .zero)
         clipsToBounds = true
         wantsLayer = true
@@ -293,6 +312,15 @@ final class TextGridPane: NSView {
 
     required init?(coder: NSCoder) { nil }
     override var isFlipped: Bool { true }
+
+    func replaceDocument(with content: PreparedGridText) {
+        let replacement = GridTextView(content)
+        replacement.onExpand = textView.onExpand
+        replacement.wantsLayer = true
+        textView = replacement
+        gutter.install(content.column, text: replacement, theme: content.theme)
+        scrollView.documentView = replacement
+    }
 
     func place(sharedWidth: CGFloat) {
         let gutterWidth = gutter.width
@@ -329,8 +357,7 @@ final class GridGutterView: NSView {
         DesignMetrics.compareNumberWidth * (unified ? 2 : 1) + DesignMetrics.compareSignWidth
     }
 
-    init(text: GridTextView, unified: Bool) {
-        self.text = text
+    init(unified: Bool) {
         self.unified = unified
         super.init(frame: .zero)
         clipsToBounds = true
@@ -340,7 +367,8 @@ final class GridGutterView: NSView {
     required init?(coder: NSCoder) { nil }
     override var isFlipped: Bool { true }
 
-    func install(_ column: CompareDisplay.Column, theme: GridTheme) {
+    func install(_ column: CompareDisplay.Column, text: GridTextView, theme: GridTheme) {
+        self.text = text
         cells = column.cells
         self.theme = theme
         needsDisplay = true
