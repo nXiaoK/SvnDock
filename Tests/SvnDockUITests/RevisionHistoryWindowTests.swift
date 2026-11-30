@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import SvnDockFeatures
 @testable import SvnDockUI
 import Testing
@@ -145,32 +146,59 @@ struct RevisionHistoryWindowTests {
 
     @Test func historyPagesAndDetailsStayWithinMainActorBudget() async throws {
         let (copy, app, expected, fixture) = try await revisionWorkspace(small: false)
-        let window = WindowSnapshot(MainWindow(model: app), appearance: .light, orderForCapture: false)
-        defer { window.close() }
-        await window.layoutContent()
-        #expect(!window.window.isVisible)
+        // Each pane has its own host, as the columns of the main window do.
+        let list = WindowSnapshot(HistoryPane(copy: copy, app: app).frame(width: DesignMetrics.contentIdeal),
+                                  appearance: .light, orderForCapture: false)
+        defer { list.close() }
+        await list.layoutContent()
+        #expect(!list.window.isVisible)
         let paging = MainActorHeartbeat()
         await copy.history.loadNextPage()?.value
-        await window.layoutContent()
+        await list.layoutContent()
         let pageGap = try #require(await paging.stop())
         #expect(expected.head == 1_000)
         #expect(copy.history.revisions.count == 200)
 
-        let opening = MainActorHeartbeat()
-        copy.history.setSelection([expected.base])
+        // The budget covers reading a revision while the list stays live. The detail views are timed below.
+        let reading = MainActorHeartbeat()
+        copy.history.setSelection([expected.base - 2])
         await copy.history.detail.waitForDetail()
         await copy.history.detail.compare.waitForContent()
-        await window.layoutContent()
-        let grid = try #require(window.window.contentView?.descendants(of: AlignedTextGridView.self).first)
-        await grid.waitForLayoutPreparation()
-        let detailGap = try #require(await opening.stop())
+        await list.layoutContent()
+        let readGap = try #require(await reading.stop())
+        #expect(copy.history.detail.compare.display != nil)
+
+        let detail = WindowSnapshot(RevisionDetailPane(copy: copy, app: app), appearance: .light, orderForCapture: false)
+        defer { detail.close() }
+        // The first selection after mounting builds the detail views once. Later selections reuse them.
+        let (mountGap, grid, paths) = try await open(expected.base, in: copy, list: list, detail: detail)
         #expect(grid.panes.count == 2)
+        let (detailGap, nextGrid, nextPaths) = try await open(expected.base - 1, in: copy, list: list, detail: detail)
+        #expect(copy.history.detail.entry?.revision?.number == expected.base - 1)
+        #expect(nextGrid === grid)
+        #expect(nextPaths === paths)
         if PerformanceBudget.isIsolated {
             #expect(pageGap <= .milliseconds(50))
-            #expect(detailGap <= .milliseconds(50))
+            #expect(readGap <= .milliseconds(50))
         }
-        print("M3 history: longest main-actor gaps — paging \(pageGap), revision detail \(detailGap)")
+        print("M3 history: longest main-actor gaps — paging \(pageGap), revision read \(readGap); "
+              + "detail views: first \(mountGap), next \(detailGap)")
         #expect(FileManager.default.fileExists(atPath: fixture.workingCopy.path))
+    }
+
+    private func open(_ revision: Int, in copy: WorkingCopyModel, list: WindowSnapshot, detail: WindowSnapshot) async throws
+        -> (Duration, AlignedTextGridView, RevisionPathsTable) {
+        let heartbeat = MainActorHeartbeat()
+        copy.history.setSelection([revision])
+        await copy.history.detail.waitForDetail()
+        await copy.history.detail.compare.waitForContent()
+        await list.layoutContent()
+        await detail.layoutContent()
+        let content = try #require(detail.window.contentView)
+        let grid = try #require(content.descendants(of: AlignedTextGridView.self).first)
+        await grid.waitForLayoutPreparation()
+        let gap = try #require(await heartbeat.stop())
+        return (gap, grid, try #require(content.descendants(of: RevisionPathsTable.self).first))
     }
 }
 

@@ -39,6 +39,12 @@ public final class RevisionDetailModel {
     public private(set) var isCopyingPatch = false
     public let compare: CompareModel
 
+    /// Keeps the previous selection's views mounted and hidden while the next one loads.
+    public var layoutEntry: RevisionEntry? { entry ?? retained?.entry }
+    public var layoutFiles: RevisionFiles { entry == nil ? retained?.files ?? files : files }
+    public var layoutFile: RevisionFileChange? { entry == nil ? retained?.selectedFile : selectedFile }
+
+    private var retained: (entry: RevisionEntry, files: RevisionFiles, selectedFile: RevisionFileChange?)?
     private let reader: (any RevisionHistoryReading)?
     private let activity: CopyActivity
     private let loadTask = LatestTask()
@@ -78,12 +84,16 @@ public final class RevisionDetailModel {
         loadTask.cancel()
         projectTask.cancel()
         patchTask.cancel()
+        let retained = request == nil ? nil
+            : entry.map { (entry: $0, files: files, selectedFile: selectedFile) } ?? self.retained
         entry = nil
         files = .empty
         fileStatistics = [:]
         selectedFile = nil
         usesWorkingCopy = false
-        compare.showCaptured(nil)
+        // Stop the previous comparison. Its row keeps the text views in place for the next file.
+        compare.showCaptured(retained == nil ? nil : compare.row)
+        self.retained = retained
         isLoading = false
         isCopyingPatch = false
         loadFailed = false
@@ -191,7 +201,10 @@ public final class RevisionDetailModel {
         loadFailed = false
         return loadTask.start { [weak self, scope] in
             guard let self else { return }
-            let stop = loadTask.stopper { [weak self] in self?.isLoading = false }
+            let stop = loadTask.stopper { [weak self] in
+                self?.dropRetained()
+                self?.isLoading = false
+            }
             do {
                 let (entry, files) = try await activity.perform(request.action, stage: .readingHistory, stop: stop) {
                     let entry: RevisionEntry
@@ -205,19 +218,27 @@ public final class RevisionDetailModel {
                 try Task.checkCancellation()
                 self.entry = entry
                 self.files = files
+                retained = nil
                 isLoading = false
-                let prefer = entry.primaryPath.flatMap { path in entry.changes.first { $0.id == path } }
+                selectedFile = entry.primaryPath.flatMap { path in entry.changes.first { $0.id == path } }
                     ?? entry.changes.first { !$0.isDirectory && $0.status == .modified }
                     ?? entry.changes.first { !$0.isDirectory } ?? entry.changes.first
-                selectFile(prefer?.id)
+                showComparison()
                 onFinished?(request.action, .success(()))
             } catch {
                 guard !Task.isCancelled else { return }
+                dropRetained()
                 isLoading = false
                 loadFailed = true
                 onFinished?(request.action, .failure(error))
             }
         }
+    }
+
+    private func dropRetained() {
+        guard retained != nil else { return }
+        retained = nil
+        compare.showCaptured(nil)
     }
 
     private var trimmedFileFilter: String { fileFilter.trimmingCharacters(in: .whitespacesAndNewlines) }

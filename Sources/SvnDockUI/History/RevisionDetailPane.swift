@@ -11,21 +11,28 @@ struct RevisionDetailPane: View {
         VStack(spacing: 0) {
             if let version = copy.history.blame.version {
                 BlamePane(history: copy.history, version: version)
-            } else if let entry = model.entry {
-                if let row = entry.revision { revisionHeader(row, message: entry.message) }
-                if let range = entry.range { rangeHeader(range) }
-                paths
-                if let file = model.selectedFile {
-                    let before = model.usesWorkingCopy ? file.after?.revision : file.before?.revision
-                    let after = model.usesWorkingCopy ? nil : file.after?.revision
-                    ComparePane(copy: copy, app: app, context: .history(before: before, after: after,
-                                                                        workingCopy: model.usesWorkingCopy))
-                } else {
-                    EmptyState("选择文件以查看修订差异", symbol: "arrow.left.and.right.text.vertical")
+            } else if let entry = model.layoutEntry {
+                let replacing = model.entry == nil
+                VStack(spacing: 0) {
+                    if let row = entry.revision { revisionHeader(row, message: entry.message) }
+                    if let range = entry.range { rangeHeader(range) }
+                    paths
+                    if let file = model.layoutFile {
+                        let before = model.usesWorkingCopy ? file.after?.revision : file.before?.revision
+                        let after = model.usesWorkingCopy ? nil : file.after?.revision
+                        ComparePane(copy: copy, app: app, context: .history(before: before, after: after,
+                                                                            workingCopy: model.usesWorkingCopy))
+                    } else {
+                        EmptyState("选择文件以查看修订差异", symbol: "arrow.left.and.right.text.vertical")
+                    }
+                }
+                .allowsHitTesting(!replacing)
+                .accessibilityHidden(replacing)
+                .overlay {
+                    if replacing { DesignColor.canvas.overlay { loadingIndicator } }
                 }
             } else if model.isLoading {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityLabel("正在读取修订详情")
+                loadingIndicator
             } else if !copy.history.selection.isEmpty {
                 EmptyState(copy.history.selection.count == 2 ? "无法读取修订间差异" : "无法读取修订详情",
                            symbol: "exclamationmark.triangle")
@@ -40,6 +47,11 @@ struct RevisionDetailPane: View {
                 UpdateRevisionSheet(copy: copy, revision: updateRevision)
             }
         }
+    }
+
+    private var loadingIndicator: some View {
+        ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityLabel("正在读取修订详情")
     }
 
     private func revisionHeader(_ row: RevisionRow, message text: String) -> some View {
@@ -116,10 +128,10 @@ struct RevisionDetailPane: View {
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             }
-            if model.files.rowCount > 0 {
-                let naturalHeight = DesignMetrics.fileRowHeight * CGFloat(min(8, model.files.rowCount))
+            if model.layoutFiles.rowCount > 0 {
+                let naturalHeight = DesignMetrics.fileRowHeight * CGFloat(min(8, model.layoutFiles.rowCount))
                 let height = min(naturalHeight, model.filesHeight ?? naturalHeight)
-                RevisionPathsOutline(copy: copy, files: model.files, selected: model.selectedFile?.id,
+                RevisionPathsOutline(copy: copy, files: model.layoutFiles, selected: model.layoutFile?.id,
                                      collapsed: model.collapsedGroups, statistics: model.fileStatistics, style: model.style)
                     .frame(height: height)
                 RevisionFilesResizer(height: height, maximum: naturalHeight, resize: model.rememberFilesHeight)
@@ -133,9 +145,9 @@ struct RevisionDetailPane: View {
     }
 
     private var pathsSubtitle: String {
-        let count = DesignFormat.count(model.files.pathCount)
-        guard !model.files.commonDirectory.isEmpty else { return count }
-        return count + " · " + model.files.commonDirectory
+        let count = DesignFormat.count(model.layoutFiles.pathCount)
+        guard !model.layoutFiles.commonDirectory.isEmpty else { return count }
+        return count + " · " + model.layoutFiles.commonDirectory
     }
 
     private static func byline(_ row: RevisionRow) -> String {
