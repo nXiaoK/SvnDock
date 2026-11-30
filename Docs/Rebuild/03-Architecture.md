@@ -91,6 +91,7 @@ public actor WorkingCopyEngine {
 ```
 
 - `RelativePath` 包装工作副本内的相对路径，保留 svn 报告的原始拼写（不做 Unicode 规范化、不经 `URL` 转换）。
+- 文件内容与原始补丁的读取结果使用 `Data`；需要展示文件正文时由 `SvnDockFeatures` 使用 `CompareKit.TextDocument` 解码。
 - 所有写用例在获得写车道后**重新读取并校验**相关路径的状态，再执行；校验失败抛出 `SvnError.changedOnDisk`。
 - 旧服务层（`Legacy/SvnDockApp/Store/CoreSvnDockService.swift`）里的业务规则必须移植并带上测试：
   按 `--depth empty` 提交所选节点及其必要的新增上级；显式选择的目录行按 `empty` 深度还原，

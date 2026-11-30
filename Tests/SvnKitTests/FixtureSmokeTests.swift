@@ -59,17 +59,12 @@ struct FixtureSmokeTests {
     @Test func unicode() async throws {
         struct Expected: Decodable {
             let modifiedNames: [String]
-            let gb18030: [String]
             let utf8WithBOM: [String]
         }
         let fixture = try await Sandbox().fixture(.unicode)
         let expected: Expected = try fixture.expected()
         let modified = try await status(fixture).filter { $0.status == .modified }.map { Data($0.path.utf8) }
         #expect(Set(modified) == Set(expected.modifiedNames.map { Data($0.utf8) }))
-        for path in expected.gb18030 {
-            let data = try Data(contentsOf: fixture.workingCopy.appendingPathComponent(path))
-            #expect(try SVNTextDecoder.decode(data).encoding == .gb18030)
-        }
         for path in expected.utf8WithBOM {
             let data = try Data(contentsOf: fixture.workingCopy.appendingPathComponent(path))
             #expect(data.starts(with: [0xef, 0xbb, 0xbf]))

@@ -1,3 +1,4 @@
+import CoreFoundation
 import CryptoKit
 import Darwin
 import Foundation
@@ -135,13 +136,24 @@ enum LineEndingConversion {
     }
 
     static func preserving(base: Data, working: Data) -> Data? {
-        guard !base.prefix(65_536).contains(0), !working.prefix(65_536).contains(0),
-              (try? SVNTextDecoder.decode(base)) != nil, (try? SVNTextDecoder.decode(working)) != nil,
+        guard isConvertibleText(base), isConvertibleText(working),
               let baseEnding = uniformEnding(in: base), let workingEnding = uniformEnding(in: working),
               baseEnding != workingEnding else { return nil }
         let converted = convert(working, to: baseEnding)
         guard converted != base, convert(converted, to: workingEnding) == working else { return nil }
         return converted
+    }
+
+    // This byte-only conversion supports the same encodings as before. Leave
+    // binary files and multibyte line separators outside the conversion.
+    private static func isConvertibleText(_ data: Data) -> Bool {
+        guard !data.prefix(65_536).contains(0) else { return false }
+        if String(data: data, encoding: .utf8) != nil { return true }
+        let gb18030 = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(
+            CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
+        return data.split(separator: 0x0A).allSatisfy { line in
+            String(data: line, encoding: .utf8) != nil || String(data: line, encoding: gb18030) != nil
+        }
     }
 
     private static func uniformEnding(in data: Data) -> Ending? {

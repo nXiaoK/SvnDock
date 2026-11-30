@@ -11,6 +11,10 @@ public struct AppPaths: Sendable {
 
     public var state: URL { applicationSupport.appendingPathComponent("State", isDirectory: true) }
 
+    public func stateFile(for id: UUID) -> URL {
+        state.appendingPathComponent(id.uuidString + ".json")
+    }
+
     public static func standard() -> Self {
         let environment = ProcessInfo.processInfo.environment
         precondition(

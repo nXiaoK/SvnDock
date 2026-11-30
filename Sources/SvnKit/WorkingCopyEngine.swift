@@ -12,12 +12,15 @@ public actor WorkingCopyEngine {
     let journalDirectory: URL?
     var pendingCommits: [UUID: PendingCommit] = [:]
 
-    public init(root: URL, id: WorkingCopyID, client: SvnClient, stateFile: URL? = nil, journalDirectory: URL? = nil) {
+    public init(root: URL, id: WorkingCopyID, client: SvnClient, stateFile: URL? = nil, journalDirectory: URL? = nil,
+                classificationCache: ClassificationCache? = nil) {
         copy = WorkingCopy(id: id, localPath: root)
         self.client = client
         self.stateFile = stateFile
         self.journalDirectory = journalDirectory
-        classificationState = ClassificationState.load(from: stateFile)
+        var state = ClassificationState.load(from: stateFile)
+        if let classificationCache { state.entries = classificationCache.entries }
+        self.classificationState = state
     }
 
     public func info() async throws -> WorkingCopyInfo {
@@ -25,6 +28,10 @@ public actor WorkingCopyEngine {
     }
 
     public func status(includeIgnored: Bool = false) async throws -> StatusSnapshot {
+        try await statusWithInfo(includeIgnored: includeIgnored).snapshot
+    }
+
+    public func statusWithInfo(includeIgnored: Bool = false) async throws -> (info: WorkingCopyInfo, snapshot: StatusSnapshot) {
         try await lane.withRead {
             try await self.scanStatus(includeIgnored: includeIgnored)
         }

@@ -12,6 +12,11 @@ public extension StatusEntry {
 public struct StatusSnapshot: Sendable, Codable {
     public let entries: [StatusEntry]
     public let scannedAt: Date
+
+    public init(entries: [StatusEntry], scannedAt: Date) {
+        self.entries = entries
+        self.scannedAt = scannedAt
+    }
 }
 
 public struct RepositoryTarget: Sendable, Hashable {

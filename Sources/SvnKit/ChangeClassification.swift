@@ -5,7 +5,8 @@ public enum ChangeNature: String, Sendable, Codable {
     case content, whitespaceOnly, lineEndingsOnly, propertiesOnly, unknown
 }
 
-struct ClassificationState: Codable, Sendable {
+/// The opaque fingerprint cache can be embedded in an application's per-copy state.
+public struct ClassificationCache: Codable, Sendable {
     struct Entry: Codable, Sendable {
         let fingerprint: Fingerprint
         let nature: ChangeNature
@@ -29,9 +30,17 @@ struct ClassificationState: Codable, Sendable {
         }
     }
 
+    var entries: [RelativePath: Entry] = [:]
+
+    public init() {}
+
+    init(entries: [RelativePath: Entry]) { self.entries = entries }
+}
+
+struct ClassificationState: Codable, Sendable {
     var schemaVersion = 1
     var status: StatusSnapshot?
-    var entries: [RelativePath: Entry] = [:]
+    var entries: [RelativePath: ClassificationCache.Entry] = [:]
 
     static func load(from url: URL?) -> Self {
         guard let url, let data = try? Data(contentsOf: url),
@@ -54,19 +63,35 @@ extension WorkingCopyEngine {
 
     public func classify(_ paths: [RelativePath]) async throws -> [RelativePath: ChangeNature] {
         guard !paths.isEmpty else { return [:] }
-        return try await lane.withRead { try await self.classifyWithinLease(paths) }
+        return try await lane.withRead { try await self.classifyWithinLease(paths, scannedAt: nil).natures }
     }
 
-    func scanStatus(includeIgnored: Bool = false) async throws -> StatusSnapshot {
-        _ = try await validateRoot()
+    /// Reuse exactly the scan the caller is presenting. Another scan may have
+    /// superseded it while the caller was preparing its classification request.
+    public func classify(_ paths: [RelativePath], observing scannedAt: Date) async throws
+        -> (natures: [RelativePath: ChangeNature], cache: ClassificationCache) {
+        try await lane.withRead { try await self.classifyWithinLease(paths, scannedAt: scannedAt) }
+    }
+
+    func scanStatus(includeIgnored: Bool = false) async throws -> (info: WorkingCopyInfo, snapshot: StatusSnapshot) {
+        let info = try await validateRoot()
         let snapshot = try await client.status(in: copy, options: .init(includeIgnored: includeIgnored, ignoreExternals: true))
+        try Task.checkCancellation()
         observedStatus = snapshot
-        return snapshot
+        return (info, snapshot)
     }
 
-    private func classifyWithinLease(_ paths: [RelativePath]) async throws -> [RelativePath: ChangeNature] {
+    private func classifyWithinLease(_ paths: [RelativePath], scannedAt: Date?) async throws
+        -> (natures: [RelativePath: ChangeNature], cache: ClassificationCache) {
         let snapshot: StatusSnapshot
-        if let observedStatus { snapshot = observedStatus } else { snapshot = try await scanStatus() }
+        if let scannedAt {
+            guard let observedStatus, observedStatus.scannedAt == scannedAt else { throw SvnError(kind: .changedOnDisk) }
+            snapshot = observedStatus
+        } else if let observedStatus {
+            snapshot = observedStatus
+        } else {
+            snapshot = try await scanStatus().snapshot
+        }
 
         let statuses = Dictionary(snapshot.entries.compactMap { entry in
             entry.relativePath.map { ($0, entry) }
@@ -74,7 +99,7 @@ extension WorkingCopyEngine {
         let root = copy.canonicalPath
         let physicalRoot = Self.physicalPath(copy.localPath)
         var safeDirectories: [RelativePath: Bool] = [:]
-        var fingerprints: [RelativePath: ClassificationState.Fingerprint] = [:]
+        var fingerprints: [RelativePath: ClassificationCache.Fingerprint] = [:]
         var result: [RelativePath: ChangeNature] = [:]
         var uncached: [RelativePath] = []
 
@@ -92,7 +117,7 @@ extension WorkingCopyEngine {
                 Self.physicalPath(copy.localPath.appendingPathComponent(parent.value)), under: physicalRoot
             )
             safeDirectories[parent] = safe
-            guard safe, let fingerprint = ClassificationState.Fingerprint(root: root, path: path, baseRevision: revision) else {
+            guard safe, let fingerprint = ClassificationCache.Fingerprint(root: root, path: path, baseRevision: revision) else {
                 result[path] = .unknown
                 continue
             }
@@ -105,10 +130,12 @@ extension WorkingCopyEngine {
         }
 
         var cacheChanged = classificationState.status?.scannedAt != snapshot.scannedAt
-        let evaluated = try await classifyUncached(uncached.sorted { $0.value < $1.value })
+        let evaluated = try await classifyUncached(uncached.sorted { $0.value.utf8.lexicographicallyPrecedes($1.value.utf8) })
+        try Task.checkCancellation()
+        if let scannedAt, observedStatus?.scannedAt != scannedAt { throw SvnError(kind: .changedOnDisk) }
         for path in uncached {
             guard let fingerprint = fingerprints[path], let entry = statuses[path],
-                  fingerprint == ClassificationState.Fingerprint(root: root, path: path, baseRevision: fingerprint.baseRevision)
+                  fingerprint == ClassificationCache.Fingerprint(root: root, path: path, baseRevision: fingerprint.baseRevision)
             else {
                 result[path] = .unknown
                 continue
@@ -125,7 +152,7 @@ extension WorkingCopyEngine {
             classificationState.status = snapshot
             try classificationState.save(to: stateFile)
         }
-        return result
+        return (result, ClassificationCache(entries: classificationState.entries))
     }
 
     private func classifyUncached(_ paths: [RelativePath]) async throws -> [RelativePath: ChangeNature] {
