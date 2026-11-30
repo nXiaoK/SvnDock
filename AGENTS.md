@@ -1,5 +1,25 @@
 # Project instructions
 
+## Rebuild in progress (branch `rebuild/v1`)
+
+- SvnDock is being rebuilt on `rebuild/v1`. `Docs/Rebuild/README.md` is the
+  source of truth. Read it before making any change and obey its rules R1-R10.
+- Never run write operations against real working copies and never touch real
+  user data: `~/Library/Application Support/SvnDock`, `~/Library/Preferences`,
+  `~/.subversion`, Keychain items, `/Applications`, Finder or `pluginkit` state.
+  Tests and manual checks use disposable fixtures created by
+  `Scripts/fixtures/make-fixtures.py` inside temporary directories.
+- A slice is complete only when the acceptance checks listed for it in
+  `Docs/Rebuild/06-Plan.md` were actually run and passed. UI slices also need
+  the real-window snapshots named there. Report unrun checks as unrun.
+- During the rebuild the packaging and push rules below apply once per
+  milestone instead of once per change: commit every slice locally, push
+  `rebuild/v1` (never `main`) with a normal push when the milestone is done,
+  and package only from milestone M1 onward. Milestone M0 produces no package.
+- `Legacy/` is read-only reference material. No target may compile or import it.
+- When a build or test script is replaced, update the script names in this
+  file in the same commit.
+
 ## Automatic Git commits
 
 - After resolving each issue or completing a coherent requested change, run the

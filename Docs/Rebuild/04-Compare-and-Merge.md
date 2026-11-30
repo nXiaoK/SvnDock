@@ -1,0 +1,207 @@
+# 比较与合并
+
+SvnDock 自己实现文本比较和三方合并，不调用任何外部比较工具，也不把 `svn diff` 的文本输出当作界面的数据来源。
+`svn diff` 只用于：批量变更分类、属性差异、“复制补丁”。
+
+## 1. 数据来源
+
+比较视图比较的是**两份完整内容**：
+
+| 场景 | 左 | 右 |
+| --- | --- | --- |
+| 本地更改 | `svn cat -r BASE <path>`（离线） | 工作文件字节 |
+| 历史中的文件 | `svn cat <URL>@<rev-1>`（复制、移动时取来源路径与修订） | `svn cat <URL>@<rev>` |
+| 修订间比较 | `svn cat <URL>@<A>` | `svn cat <URL>@<B>` |
+| 更新结果 | 更新前的 BASE 内容（更新前按需缓存，或 `svn cat @旧修订`） | 更新后的 BASE 内容 |
+| 冲突 | 三份：`prev-base-file`（基础）、`prev-wc-file`（我的）、`cur-base-file`（他们的） | |
+
+有了完整内容，折叠与展开未更改区域、切换忽略选项、行内高亮、按块还原都在本地完成，不再调用 svn。
+
+## 2. CompareKit 接口
+
+```swift
+public struct TextDocument: Sendable, Equatable {
+    public enum Encoding: Sendable { case utf8, utf8BOM, utf16LE, utf16BE, gb18030 }
+    public enum LineEnding: Sendable { case lf, crlf, cr }
+    public struct LineEndingProfile: Sendable, Equatable {       // 各类行尾符的数量
+        public var lf: Int, crlf: Int, cr: Int
+        public var uniform: LineEnding?                          // 只出现一种时返回它
+    }
+    public let lines: [Substring]            // 不含行尾符
+    public let encoding: Encoding
+    public let lineEndings: LineEndingProfile
+    public let endsWithNewline: Bool
+
+    public static func decode(_ data: Data, preferring: Encoding? = nil) throws -> TextDocument   // 二进制抛出 .binary
+    public func encoded(lineEnding: LineEnding? = nil) -> Data   // nil 表示沿用原行尾符
+}
+
+public struct CompareOptions: Sendable, Hashable {
+    public enum Whitespace: Sendable { case exact, ignoreTrailing, ignoreAmount, ignoreAll }
+    public var whitespace: Whitespace = .exact
+    public var ignoreCase = false
+    public var ignoreLineEndings = true       // 行尾符差异是否算作不同
+}
+
+public enum LineDiff {
+    public struct Change: Sendable, Equatable {                  // 左 [a0, a1) 被右 [b0, b1) 替换
+        public let left: Range<Int>, right: Range<Int>
+    }
+    public static func compare(_ left: TextDocument, _ right: TextDocument,
+                               options: CompareOptions = .init()) -> [Change]
+}
+
+public enum InlineDiff {                                         // 成对行的词级差异，UTF-16 偏移
+    public static func ranges(old: Substring, new: Substring, budget: inout Int) -> (old: [Range<Int>], new: [Range<Int>])
+}
+
+public struct SideBySideLayout: Sendable {
+    public enum RowKind: Sendable { case equal, changed, added, removed, folded(count: Int) }
+    public struct Row: Sendable { public let kind: RowKind; public let left: Int?; public let right: Int? }
+    public let rows: [Row]                                       // 两侧行数恒等：缺的一侧为 nil（占位行）
+    public init(left: TextDocument, right: TextDocument, changes: [LineDiff.Change], context: Int?)
+    public func expanding(_ foldedRowIndex: Int, by count: Int?) -> SideBySideLayout
+}
+
+public struct UnifiedLayout: Sendable { /* 单栏：删除行在前，新增行在后 */ }
+
+public enum ThreeWayMerge {
+    public static func merge(base: TextDocument, mine: TextDocument, theirs: TextDocument,
+                             options: CompareOptions = .init()) -> MergeDocument
+}
+```
+
+### 2.1 解码
+
+- 含 NUL 字节（前 64 KiB 内）视为二进制。
+- 依次尝试：BOM 指明的编码 → 严格 UTF-8 → 严格 GB18030；都失败则视为二进制，不做有损替换。
+- 行按 `\r\n`、`\n`、`\r` 切分，同时统计各自数量。`encoded` 用原编码写回；指定行尾符时全部改写为该行尾符。
+- 往返保证：`decode(d).encoded() == d` 对所有能解码且行尾符统一的输入成立（有测试）。
+
+### 2.2 行比较
+
+- 算法：Myers O(ND)。先裁掉公共前缀和后缀；每行按 `CompareOptions` 归一化后求 64 位散列并转成整数序列再比较。
+- 预算：当编辑距离超过 `max(4096, (N + M) / 4)` 时放弃求精确最短脚本，把剩余区间作为一个整体替换返回。
+- 后处理：把更改块在不改变结果的前提下滑动，使其边界尽量落在空行或缩进更浅的行上（可读性）。
+- `ignoreLineEndings = false` 时，行尾符不同的行算作不同；为 true 时，文档级的行尾符差异只通过
+  `left.lineEndings != right.lineEndings` 暴露给界面（用于横幅）。
+
+### 2.3 行内差异
+
+- 仅对“替换”块计算。块内左右行数相等时按顺序配对；不等时按相似度做顺序对齐，配不上的行整行着色。
+- 分词：字母数字下划线的连续串、空白的连续串、其余每个字符（含每个汉字）各为一个词。词序列用同一个 Myers 实现比较。
+- 单行超过 1,000 个字符或整次比较的行内预算用尽时退化为整行着色。
+
+### 2.4 布局
+
+- `context == nil` 表示不折叠。否则每个更改块前后保留 `context` 行，其余连续未更改行折叠为一行 `folded(count)`；
+  少于 `2 × context + 4` 行的间隔不折叠。
+- 行数统计 `+n −m` 直接由更改块得出，与 svn 无关。
+
+## 3. 比较模型（SvnDockFeatures）
+
+`CompareModel` 持有：两侧的 `ContentSource`、解码后的两份 `TextDocument`、当前 `CompareOptions`、上下文行数、
+显示模式、计算好的布局、当前更改序号。内容加载和比较都在主线程之外；切换选项只重算比较，不重新读内容。
+
+- 文件切换用 `LatestTask`：新选择到来即取消旧加载。
+- 工作文件的指纹（大小、修改时间、inode）变化时重新读取右侧并重算，保持第一可见行。
+- “还原此块”：以左侧内容替换右侧对应行，按工作文件原有的编码与行尾符写回（`WorkingCopyEngine.revertHunk`），
+  写前校验指纹；返回的 `UndoToken` 支持撤销一次。
+- 特殊内容（新增、删除、二进制、仅属性、目录、过大）由 `CompareModel.Content` 的不同分支表示，界面按分支渲染。
+
+## 4. 对齐文本网格（AlignedTextGridView）
+
+比较和合并共用的 AppKit 组件，显示 2 或 3 栏。**对齐靠构造保证，不靠测量。**
+
+不变量：
+
+1. 每一栏的文档行数完全相同（缺行用占位行补齐，折叠行在每一栏占同一行号）。
+2. 行高固定：段落样式的最小行高等于最大行高；中文、表情等回退字体不得改变行高。
+3. 并排与合并模式下**不自动换行**，文本容器宽度不受限，超长行水平滚动。
+4. 各栏垂直滚动严格同步；水平滚动同步。
+5. 因此第 i 行在每一栏的纵坐标恒为 `i × 行高`，行背景按行号直接绘制，不查询排版。
+
+实现约束：
+
+- 每栏一个 `NSScrollView` + `NSTextView`（TextKit 1，允许非连续排版），只读、可选择。行号栏是独立的定宽视图，
+  不占文本容器宽度。
+- 行背景（新增、删除、占位斜纹、折叠、自动合并、冲突、已解决）在文本视图的背景绘制阶段按可见行号范围绘制。
+- 复制只复制所在栏的源文本：不含行号、占位行和折叠行。
+- 折叠行可点击展开（全部或再展开 20 行），展开后保持视口锚点。
+- 右侧概览标尺显示全部更改块的位置和当前视口，点击跳转。
+- “合并”显示模式（单栏、删除在前新增在后）可以自动换行，续行悬挂缩进到该行的缩进位置。
+- 字号变化、外观切换、窗口缩放都不得破坏上述不变量。
+
+必须有的结构测试：任意行号在各栏的纵坐标相等；最长行的最后一个字符在滚动到最右时完整可见；
+10,000 行文档滚动时每帧只处理可见行。
+
+## 5. 三方合并
+
+### 5.1 合并文档
+
+```swift
+public struct MergeDocument: Sendable {
+    public enum Resolution: Sendable, Equatable {
+        case mine, theirs, mineThenTheirs, theirsThenMine, base, custom([String])
+    }
+    public enum BlockKind: Sendable {
+        case unchanged                       // 三方相同
+        case mineOnly                        // 只有我改了：自动取我的
+        case theirsOnly                      // 只有对方改了：自动取对方的
+        case sameChange                      // 双方做了相同的修改：自动
+        case conflict(Resolution?)           // 双方都改且不同：需要决定
+    }
+    public struct Block: Sendable {
+        public let kind: BlockKind
+        public let base: Range<Int>, mine: Range<Int>, theirs: Range<Int>
+    }
+    public private(set) var blocks: [Block]
+    public var unresolvedCount: Int { get }
+    public mutating func resolve(_ blockIndex: Int, with resolution: Resolution)
+    public mutating func resolveAll(with resolution: Resolution)             // 只作用于冲突块
+    public func resultLines(markingUnresolved: Bool) -> [String]             // 未解决块可输出 svn 风格的冲突标记
+}
+```
+
+算法是标准 diff3：分别求 `base→mine` 与 `base→theirs` 的行比较，沿 base 同步推进；两边都未触及的区间为 `unchanged`；
+只被一边触及的为 `mineOnly` / `theirsOnly`；两边触及且重叠的区间合并为一个块，若两边结果逐行相同为 `sameChange`，
+否则为 `conflict`。相邻的冲突块合并。比较选项固定为精确比较（不忽略空白）；行尾符按 §5.3 处理。
+
+### 5.2 合并窗口
+
+- 三栏使用对齐文本网格：左“我的”、中“结果”、右“他们的”。每个块在三栏占相同的行数
+  （取三者中的最大值，其余用占位行补齐）。
+- 块的呈现：`mineOnly` 与 `theirsOnly` 用“自动合并”底色并在结果栏显示来源；未解决的冲突用冲突底色，
+  结果栏在该块位置显示动作条（采用我的、采用他们的、两者 ▾、编辑…）；已解决的块用“已解决”底色，沟槽里显示对勾。
+- “编辑…”在该块位置展开一个小的可编辑文本区，预填当前结果，确认后成为 `custom`。任何块（不只是冲突块）都可以这样改。
+- “自由编辑”模式：结果栏切换为整份结果的可编辑文本（未解决的块带冲突标记），左右栏变为只读参考、不再逐行对齐。
+  从自由编辑返回“按块解决”会丢弃自由编辑的修改，需确认。
+- 导航：上一处 / 下一处冲突（⌥⌘↑ / ⌥⌘↓）；⌘1 采用我的，⌘2 采用他们的，⌘3 两者（我的在前）；⌘S 保存。
+- 撤销 / 重做覆盖全部解决动作。关闭窗口时若有未保存的决定，询问是否放弃。
+
+### 5.3 保存
+
+1. 结果文本的编码取“我的”的编码；行尾符取**基础版本**的统一行尾符（没有统一行尾符时取“我的”的）。
+2. 在写车道内确认该路径仍处于同一个冲突（三份冲突文件的指纹未变、工作文件未被改动），否则中止并说明。
+3. 原子写回工作文件（同目录临时文件加 `rename`，保留权限、扩展属性）。
+4. 执行 `svn resolve --accept working <path>`，再读状态确认不再冲突。
+5. 任何一步失败都如实报告；已写回但未能标记时，说明文件内容已是合并结果、还需要标记已解决。
+
+### 5.4 非文本冲突
+
+| 类型 | 处理 |
+| --- | --- |
+| 二进制文件 | 选择“保留我的”（`--accept mine-full`）或“使用他们的”（`--accept theirs-full`） |
+| 属性冲突 | 逐属性选择我的值、他们的值或输入新值，写入后 `--accept working` |
+| 树冲突 | 展示双方操作，列出可行的处理（保留本地状态并标记已解决、放弃本地修改接受仓库的结果等），每项写明后果 |
+
+## 6. 测试要求
+
+- 行比较：把得到的更改应用到左侧必须得到右侧（随机输入，固定种子，至少 2,000 组）；相同输入结果为空；
+  各 `Whitespace` 选项的语义；预算退化路径。
+- 行内差异：汉字、制表符、超长行、组合字符；偏移以 UTF-16 计并有断言。
+- 解码：UTF-8、带 BOM、UTF-16、GB18030、混合行尾符、无末尾换行、二进制判定、往返。
+- 三方合并：`merge(base, x, base)` 全为 `mineOnly` 且结果等于 x；`merge(base, x, x)` 无冲突；
+  对称性（交换我的与他们的，冲突块位置不变）；逐个解决后结果正确；夹具 `conflicts` 中的文本冲突得到
+  1 个冲突块、1 个来自对方的自动合并、1 个来自我的自动合并。
+- 性能预算见 03-Architecture §9。
