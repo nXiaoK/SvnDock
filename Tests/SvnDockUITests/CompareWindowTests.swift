@@ -120,10 +120,13 @@ struct CompareWindowTests {
         try await installText(path, base: base, working: working, in: fixture)
         let app = try await appWithFixtures([fixture])
         let copy = try #require(app.selected)
+        // Browse from a different fixture file. The measured file has not
+        // been opened, and loads both its working bytes and BASE normally.
+        try await select("legacy/gbk.properties", in: copy)
         var options = app.comparisonOptions
         let window = WindowSnapshot(MainWindow(model: app), appearance: .light, orderForCapture: false)
         defer { window.close() }
-        await window.layoutContent()
+        await window.layout()
 
         let model = copy.changes.compare
         let clock = ContinuousClock()
@@ -163,9 +166,9 @@ struct CompareWindowTests {
         options.context = .all
         app.setComparisonOptions(options)
         await model.waitForContent()
-        await window.layout()
+        await window.layoutContent()
         await grid.waitForLayoutPreparation()
-        await window.layout()
+        await window.layoutContent()
         let display = try #require(model.display)
         let left = grid.panes[0]
         let right = grid.panes[1]
@@ -178,7 +181,7 @@ struct CompareWindowTests {
             try assertRowGeometry(grid, rows: [0, 20, 130, longestIndex, 1_101, display.rowCount - 1])
             grid.scrollTo(row: longestIndex)
             scrollToRight(left.scrollView)
-            await window.layout()
+            await window.layoutContent()
             let glyph = try #require(left.textView.lastGlyph(in: longestIndex))
             let visible = left.scrollView.documentVisibleRect
             #expect(glyph.maxX <= visible.maxX + 0.5)
@@ -202,7 +205,7 @@ struct CompareWindowTests {
             #expect(outline.isEnabled)
             await refresh.value
             await model.waitForContent()
-            await window.layout()
+            await window.layoutContent()
             #expect(copy.changes.selection == [ChangePath(path)])
             #expect(copy.changes.expansion[.section(.changes)] == true)
             #expect(model.display?.id == display.id)
@@ -219,10 +222,10 @@ struct CompareWindowTests {
         options.wrapsUnified = true
         app.setComparisonOptions(options)
         await model.waitForContent()
-        await window.layout()
+        await window.layoutContent()
         let unified = try self.grid(in: window)
         await unified.waitForLayoutPreparation()
-        await window.layout()
+        await window.layoutContent()
         let wrapped = try #require(unified.panes.first?.textView)
         let unifiedLongRow = try #require(model.display?.columns[0].cells.firstIndex { $0.text == longest[...] })
         let longFrame = try #require(wrapped.layoutFrame(at: unifiedLongRow))
