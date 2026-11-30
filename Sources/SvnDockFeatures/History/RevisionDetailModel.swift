@@ -5,6 +5,27 @@ import Observation
 @MainActor
 @Observable
 public final class RevisionDetailModel {
+    private enum Request: Equatable {
+        case revision(Int), range(RevisionRange)
+
+        init?(_ selection: Set<Int>) {
+            let sorted = selection.sorted()
+            guard let older = sorted.first, older > 0 else { return nil }
+            switch sorted.count {
+            case 1: self = .revision(older)
+            case 2: self = .range(.init(older: older, newer: sorted[1]))
+            default: return nil
+            }
+        }
+
+        var action: ActivityAction {
+            switch self {
+            case .revision: .revisionDetail
+            case .range: .revisionRange
+            }
+        }
+    }
+
     public private(set) var entry: RevisionEntry?
     public private(set) var isLoading = false
     public private(set) var files = RevisionFiles.empty
@@ -23,7 +44,7 @@ public final class RevisionDetailModel {
     private let loadTask = LatestTask()
     private let projectTask = LatestTask()
     private let patchTask = LatestTask()
-    private var revision: Int?
+    private var request: Request?
     private var scope: HistoryScope?
     private var loadFailed = false
     @ObservationIgnored private var failedPatch: (@MainActor (String) -> Void)?
@@ -41,17 +62,18 @@ public final class RevisionDetailModel {
     }
 
     public var canCompareWorkingCopy: Bool {
-        guard let file = selectedFile else { return false }
+        guard entry?.revision != nil, let file = selectedFile else { return false }
         return !file.isDirectory && file.localPath != nil
     }
 
-    public var canCopyPatch: Bool { entry != nil && !isCopyingPatch }
+    public var canCopyPatch: Bool { entry?.revision != nil && !isCopyingPatch }
 
     public func waitForDetail() async { await loadTask.wait() }
 
-    func show(_ revision: Int?, scope: HistoryScope? = nil) {
-        guard self.revision != revision || self.scope != scope else { return }
-        self.revision = revision
+    func show(_ selection: Set<Int>, scope: HistoryScope? = nil) {
+        let request = Request(selection)
+        guard self.request != request || self.scope != scope else { return }
+        self.request = request
         self.scope = scope
         loadTask.cancel()
         projectTask.cancel()
@@ -66,10 +88,10 @@ public final class RevisionDetailModel {
         isCopyingPatch = false
         loadFailed = false
         failedPatch = nil
-        for action in [ActivityAction.revisionDetail, .historyComparison, .revisionPatch] {
+        for action in [ActivityAction.revisionDetail, .revisionRange, .historyComparison, .revisionPatch] {
             onFinished?(action, .success(()))
         }
-        if let revision { load(revision) }
+        if let request { load(request) }
     }
 
     @discardableResult
@@ -120,7 +142,7 @@ public final class RevisionDetailModel {
 
     @discardableResult
     public func copyPatch(_ receive: @escaping @MainActor (String) -> Void) -> Task<Void, Never>? {
-        guard canCopyPatch, let revision, let reader else { return nil }
+        guard canCopyPatch, case .revision(let revision) = request, let reader else { return nil }
         isCopyingPatch = true
         failedPatch = nil
         return patchTask.start { [weak self] in
@@ -145,7 +167,7 @@ public final class RevisionDetailModel {
 
     func canRetry(_ action: ActivityAction) -> Bool {
         switch action {
-        case .revisionDetail: loadFailed && !isLoading && revision != nil
+        case .revisionDetail, .revisionRange: loadFailed && !isLoading && request?.action == action
         case .historyComparison:
             if case .failed = compare.content { true } else { false }
         case .revisionPatch: failedPatch != nil && !isCopyingPatch
@@ -155,7 +177,7 @@ public final class RevisionDetailModel {
 
     func retry(_ action: ActivityAction) -> Task<Void, Never>? {
         switch action {
-        case .revisionDetail: return revision.flatMap(load)
+        case .revisionDetail, .revisionRange: return request.flatMap(load)
         case .historyComparison: return compare.retry()
         case .revisionPatch: return failedPatch.flatMap(copyPatch)
         default: return nil
@@ -163,7 +185,7 @@ public final class RevisionDetailModel {
     }
 
     @discardableResult
-    private func load(_ revision: Int) -> Task<Void, Never>? {
+    private func load(_ request: Request) -> Task<Void, Never>? {
         guard let reader else { return nil }
         isLoading = true
         loadFailed = false
@@ -171,9 +193,12 @@ public final class RevisionDetailModel {
             guard let self else { return }
             let stop = loadTask.stopper { [weak self] in self?.isLoading = false }
             do {
-                let (entry, files) = try await activity.perform(.revisionDetail, stage: .readingHistory,
-                                                                detail: String(revision), stop: stop) {
-                    let entry = try await reader.readRevision(revision, scope: scope)
+                let (entry, files) = try await activity.perform(request.action, stage: .readingHistory, stop: stop) {
+                    let entry: RevisionEntry
+                    switch request {
+                    case .revision(let number): entry = try await reader.readRevision(number, scope: scope)
+                    case .range(let range): entry = try await reader.readRevisionRange(range, scope: scope)
+                    }
                     let files = await RevisionFiles.project(entry.changes, filter: trimmedFileFilter, style: style)
                     return (entry, files)
                 }
@@ -185,12 +210,12 @@ public final class RevisionDetailModel {
                     ?? entry.changes.first { !$0.isDirectory && $0.status == .modified }
                     ?? entry.changes.first { !$0.isDirectory } ?? entry.changes.first
                 selectFile(prefer?.id)
-                onFinished?(.revisionDetail, .success(()))
+                onFinished?(request.action, .success(()))
             } catch {
                 guard !Task.isCancelled else { return }
                 isLoading = false
                 loadFailed = true
-                onFinished?(.revisionDetail, .failure(error))
+                onFinished?(request.action, .failure(error))
             }
         }
     }

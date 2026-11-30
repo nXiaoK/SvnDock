@@ -73,6 +73,12 @@ public struct RepositoryFile: Sendable {
     public let isBinary: Bool
 }
 
+public struct RepositoryRevisionRange: Sendable {
+    public let repositoryRootURL: URL
+    public let changes: [SVNChangedPath]
+    public let checkoutPath: String?
+}
+
 public struct LogQuery: Sendable {
     public let path: RelativePath
     public let limit: Int

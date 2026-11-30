@@ -315,7 +315,7 @@ public final class HistoryModel {
     }
 
     private func updateDetail() {
-        detail.show(selection.count == 1 ? selection.first : nil, scope: scope)
+        detail.show(selection, scope: scope)
     }
 
     public func rememberScroll(_ anchor: HistoryScrollAnchor?, persist: Bool = false) {
@@ -332,7 +332,7 @@ public final class HistoryModel {
     func stop() {
         pageTask.cancel()
         isLoading = false
-        detail.show(nil)
+        detail.show([])
         blame.close()
     }
 

@@ -64,7 +64,13 @@ public struct SVNRevisionDetails: Hashable, Sendable {
     /// and copied descendants deleted before they ever existed at the destination.
     public static func combining(repositoryRootURL root: URL, entry: SVNLogEntry,
                                  summary: [SVNDiffSummaryEntry]) throws -> SVNRevisionDetails {
-        let explicit = Dictionary(entry.changedPaths.map { ($0.path, $0) }, uniquingKeysWith: { _, last in last })
+        let changes = try combiningChanges(repositoryRootURL: root, loggedPaths: entry.changedPaths, summary: summary)
+        return SVNRevisionDetails(repositoryRootURL: root, entry: entry, changes: changes)
+    }
+
+    static func combiningChanges(repositoryRootURL root: URL, loggedPaths: [SVNChangedPath],
+                                 summary: [SVNDiffSummaryEntry]) throws -> [SVNChangedPath] {
+        let explicit = Dictionary(loggedPaths.map { ($0.path, $0) }, uniquingKeysWith: { _, last in last })
         var items = try summary.map { item in
             (path: try SVNRepositoryPath.path(for: item.url, in: root), action: item.action, kind: item.kind,
              propertiesOnly: item.propertiesOnly)
@@ -131,9 +137,7 @@ public struct SVNRevisionDetails: Hashable, Sendable {
         }
         // A move is one navigable item with both paths; retain unmatched deletes.
         let moveSources = Set(changes.filter(\.isMove).compactMap(\.copyFromPath))
-        return SVNRevisionDetails(repositoryRootURL: root, entry: entry, changes: changes.filter {
-            !($0.action == .deleted && moveSources.contains($0.path))
-        }.sorted(by: Self.changeOrder))
+        return changes.filter { !($0.action == .deleted && moveSources.contains($0.path)) }.sorted(by: Self.changeOrder)
     }
 
     /// Expanding an ancestor already supplies every descendant from the same

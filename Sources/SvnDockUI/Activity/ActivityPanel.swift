@@ -169,6 +169,7 @@ enum ActivityCopy {
         case .refresh: "刷新变更"
         case .history: "读取历史"
         case .revisionDetail: "读取修订详情"
+        case .revisionRange: "比较两个修订"
         case .historyComparison: "比较历史文件"
         case .revisionPatch: "复制修订补丁"
         case .blame: "追溯文件"

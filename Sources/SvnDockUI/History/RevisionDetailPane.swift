@@ -12,7 +12,8 @@ struct RevisionDetailPane: View {
             if let version = copy.history.blame.version {
                 BlamePane(history: copy.history, version: version)
             } else if let entry = model.entry {
-                revisionHeader(entry)
+                if let row = entry.revision { revisionHeader(row, message: entry.message) }
+                if let range = entry.range { rangeHeader(range) }
                 paths
                 if let file = model.selectedFile {
                     let before = model.usesWorkingCopy ? file.after?.revision : file.before?.revision
@@ -25,10 +26,11 @@ struct RevisionDetailPane: View {
             } else if model.isLoading {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityLabel("正在读取修订详情")
-            } else if copy.history.selection.count == 1 {
-                EmptyState("无法读取修订详情", symbol: "exclamationmark.triangle")
+            } else if !copy.history.selection.isEmpty {
+                EmptyState(copy.history.selection.count == 2 ? "无法读取修订间差异" : "无法读取修订详情",
+                           symbol: "exclamationmark.triangle")
             } else {
-                EmptyState("选择修订以查看详情", symbol: "clock")
+                EmptyState("选择修订以查看详情", symbol: "clock", description: "按住 ⌘ 选择两个修订，比较其间更改")
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -40,8 +42,7 @@ struct RevisionDetailPane: View {
         }
     }
 
-    private func revisionHeader(_ entry: RevisionEntry) -> some View {
-        let row = entry.revision
+    private func revisionHeader(_ row: RevisionRow, message text: String) -> some View {
         return VStack(alignment: .leading, spacing: DesignMetrics.small) {
             HStack(spacing: DesignMetrics.small) {
                 Text(DesignFormat.revision(row.number)).font(DesignType.revision)
@@ -55,7 +56,7 @@ struct RevisionDetailPane: View {
                     Button("更新到此修订…") { updateRevision = row.number }.disabled(!copy.canUpdate)
                     Divider()
                     Button("复制修订号") { WorkspaceCopy.copyToPasteboard(DesignFormat.revision(row.number)) }
-                    Button("复制说明") { WorkspaceCopy.copyToPasteboard(entry.message) }.disabled(entry.message.isEmpty)
+                    Button("复制说明") { WorkspaceCopy.copyToPasteboard(text) }.disabled(text.isEmpty)
                     Button("复制补丁") { model.copyPatch(WorkspaceCopy.copyToPasteboard) }.disabled(!model.canCopyPatch)
                 } label: {
                     DesignIcon("ellipsis", label: "修订操作")
@@ -66,14 +67,25 @@ struct RevisionDetailPane: View {
             }
             .controlSize(.small)
             ViewThatFits(in: .vertical) {
-                message(entry.message).fixedSize(horizontal: false, vertical: true)
-                ScrollView { message(entry.message).frame(maxWidth: .infinity, alignment: .leading) }
+                message(text).fixedSize(horizontal: false, vertical: true)
+                ScrollView { message(text).frame(maxWidth: .infinity, alignment: .leading) }
             }
             .frame(maxHeight: DesignMetrics.historyMessageMaximum, alignment: .topLeading)
             .fixedSize(horizontal: false, vertical: true)
         }
         .padding(DesignMetrics.normal)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .bottom) { Divider() }
+    }
+
+    private func rangeHeader(_ range: RevisionRange) -> some View {
+        HStack(spacing: DesignMetrics.small) {
+            Text("修订间比较").font(DesignType.paneTitle).accessibilityAddTraits(.isHeader)
+            Text("\(DesignFormat.revision(range.older)) → \(DesignFormat.revision(range.newer))")
+                .font(DesignType.revision)
+            Spacer()
+        }
+        .padding(DesignMetrics.normal)
         .overlay(alignment: .bottom) { Divider() }
     }
 

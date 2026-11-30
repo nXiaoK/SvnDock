@@ -1,6 +1,19 @@
 import Foundation
 
 extension WorkingCopyEngine {
+    public func revisionRange(older: Int, newer: Int) async throws -> RepositoryRevisionRange {
+        try await lane.withRead {
+            let info = try await self.validateRoot()
+            guard let root = info.repositoryRootURL else { throw SvnError(kind: .notAWorkingCopy) }
+            let credentials = await self.client.session.credential(for: root)
+            let summary = try await self.client.revisionRangeSummary(older: older, newer: newer, repositoryRoot: root,
+                                                                     in: self.copy, credentials: credentials)
+            let changes = try SVNRevisionDetails.combiningChanges(repositoryRootURL: root, loggedPaths: [], summary: summary)
+            let checkoutPath = try info.url.map { try SVNRepositoryPath.path(for: $0.absoluteString, in: root) }
+            return .init(repositoryRootURL: root, changes: changes, checkoutPath: checkoutPath)
+        }
+    }
+
     public func historicalPath(of path: RelativePath, pinnedTo pin: RepositoryPin?, at revision: Int) async throws -> RelativePath? {
         guard revision > 0 else { return nil }
         return try await lane.withRead {

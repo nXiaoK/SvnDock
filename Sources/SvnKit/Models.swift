@@ -439,6 +439,7 @@ public enum SVNOperationKind: Codable, Hashable, Sendable {
              startingRevision: Int? = nil, earliestRevision: Int? = nil, target: RepositoryTarget? = nil)
     case revisionLog(repositoryRoot: URL, revision: Int)
     case revisionSummary(repositoryRoot: URL, revision: Int)
+    case revisionRangeSummary(repositoryRoot: URL, older: Int, newer: Int)
     case revisionCopyDeletionSummary(repositoryRoot: URL, revision: Int, change: SVNChangedPath)
     case revisionDiff(repositoryRoot: URL, revision: Int, change: SVNChangedPath)
     case resolve(paths: [String], accept: SVNConflictChoice)
@@ -449,7 +450,8 @@ public enum SVNOperationKind: Codable, Hashable, Sendable {
         switch self {
         case .update, .commit, .add, .delete, .revert, .restoreFile, .cleanup, .upgrade, .resolve, .setIgnore:
             return true
-        case .status, .info, .infoTargets, .historicalInfo, .diff, .classifiedDiff, .log, .revisionLog, .revisionSummary, .revisionCopyDeletionSummary, .revisionDiff, .properties:
+        case .status, .info, .infoTargets, .historicalInfo, .diff, .classifiedDiff, .log, .revisionLog,
+             .revisionSummary, .revisionRangeSummary, .revisionCopyDeletionSummary, .revisionDiff, .properties:
             return false
         }
     }

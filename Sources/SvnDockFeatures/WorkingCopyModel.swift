@@ -297,7 +297,7 @@ public final class WorkingCopyModel: Identifiable {
         case .compare, .copyPatch: return issue.path != nil
         case .history: return history.canRetryPage
         case .blame: return history.blame.canRetry
-        case .revisionDetail, .historyComparison, .revisionPatch: return history.detail.canRetry(issue.action)
+        case .revisionDetail, .revisionRange, .historyComparison, .revisionPatch: return history.detail.canRetry(issue.action)
         case .registerCopy, .checkout, .stopManaging: return false
         default: return true
         }
@@ -313,7 +313,7 @@ public final class WorkingCopyModel: Identifiable {
         case .checkServer: return checkServer()
         case .history: return history.retryPage()
         case .blame: return history.blame.retry()
-        case .revisionDetail, .historyComparison, .revisionPatch: return history.detail.retry(issue.action)
+        case .revisionDetail, .revisionRange, .historyComparison, .revisionPatch: return history.detail.retry(issue.action)
         case .commit:
             guard let failedCommit, let committer else { return nil }
             let intent = failedCommit.intent

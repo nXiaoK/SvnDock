@@ -263,7 +263,7 @@ struct ComparePane: View {
                 if model.display != nil { model.copyPatch(WorkspaceCopy.copyToPasteboard) }
             }
             .disabled(!model.canCopyPatch)
-        } else if historyFile != nil {
+        } else if historyFile != nil, copy.history.detail.entry?.revision != nil {
             Divider()
             Button("复制修订补丁") { copy.history.detail.copyPatch(WorkspaceCopy.copyToPasteboard) }
                 .disabled(!copy.history.detail.canCopyPatch)

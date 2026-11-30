@@ -8,6 +8,28 @@ import TestSupport
 @Suite(.serialized)
 struct RevisionHistoryWindowTests {
     @Test(arguments: WindowSnapshot.testDarkModes)
+    func capturesComparisonBetweenTwoNativeSelections(dark: Bool) async throws {
+        let (copy, app, expected, fixture) = try await revisionWorkspace()
+        let window = WindowSnapshot(MainWindow(model: app), appearance: dark ? .dark : .light)
+        defer { window.close() }
+        await window.layout()
+        let history = try historyTable(in: window)
+        history.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+        history.selectRowIndexes(IndexSet(integer: 5), byExtendingSelection: true)
+        let detail = copy.history.detail
+        await detail.waitForDetail()
+        await detail.compare.waitForContent()
+        try await assertAndSaveRevision("revision-range", in: window)
+        #expect(copy.history.selection == [expected.base + 2, expected.base - 1])
+        #expect(detail.entry?.range?.older == expected.base - 1)
+        let view = try #require(window.window.contentView)
+        #expect(view.descendants(of: RevisionPathsTable.self).first?.numberOfRows == 5)
+        let grid = try #require(view.descendants(of: AlignedTextGridView.self).first)
+        #expect(grid.panes.map { $0.textView.accessibilityLabel() } == ["r126", "r129"])
+        #expect(FileManager.default.fileExists(atPath: fixture.workingCopy.path))
+    }
+
+    @Test(arguments: WindowSnapshot.testDarkModes)
     func capturesFileHistoryAndBlame(dark: Bool) async throws {
         let (copy, app, expected, fixture) = try await revisionWorkspace()
         let history = copy.history
@@ -77,7 +99,7 @@ struct RevisionHistoryWindowTests {
     }
 
     @Test func historyPagesAndDetailsStayWithinMainActorBudget() async throws {
-        let (copy, app, expected, fixture) = try await revisionWorkspace()
+        let (copy, app, expected, fixture) = try await revisionWorkspace(small: false)
         let window = WindowSnapshot(MainWindow(model: app), appearance: .light, orderForCapture: false)
         defer { window.close() }
         await window.layoutContent()
@@ -86,7 +108,8 @@ struct RevisionHistoryWindowTests {
         await copy.history.loadNextPage()?.value
         await window.layoutContent()
         let pageGap = try #require(await paging.stop())
-        #expect(copy.history.revisions.count == expected.head)
+        #expect(expected.head == 1_000)
+        #expect(copy.history.revisions.count == 200)
 
         let opening = MainActorHeartbeat()
         copy.history.setSelection([expected.base])
@@ -107,8 +130,8 @@ struct RevisionHistoryWindowTests {
 }
 
 @MainActor
-func revisionWorkspace() async throws -> (WorkingCopyModel, AppModel, HistoryFixtureExpected, Fixture) {
-    let fixture = try await Sandbox().fixture(.history, small: true)
+func revisionWorkspace(small: Bool = true) async throws -> (WorkingCopyModel, AppModel, HistoryFixtureExpected, Fixture) {
+    let fixture = try await Sandbox().fixture(.history, small: small)
     let expected: HistoryFixtureExpected = try fixture.expected()
     let app = try await appWithFixtures([fixture])
     let copy = try #require(app.selected)

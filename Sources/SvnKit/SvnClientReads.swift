@@ -133,6 +133,13 @@ extension SvnClient {
         return try result.parse(SVNXMLParser.parseDiffSummary)
     }
 
+    func revisionRangeSummary(older: Int, newer: Int, repositoryRoot: URL, in copy: WorkingCopy,
+                              credentials: SvnCredentials?) async throws(SvnError) -> [SVNDiffSummaryEntry] {
+        let result = try await run(.revisionRangeSummary(repositoryRoot: repositoryRoot, older: older, newer: newer),
+                                   in: copy, network: true, credentials: credentials)
+        return try result.parse(SVNXMLParser.parseDiffSummary)
+    }
+
     func deletedCopySummary(_ change: SVNChangedPath, revision: Int, repositoryRoot: URL, in copy: WorkingCopy,
                             credentials: SvnCredentials? = nil) async throws(SvnError) -> [SVNDiffSummaryEntry] {
         let result = try await run(.revisionCopyDeletionSummary(repositoryRoot: repositoryRoot, revision: revision, change: change),

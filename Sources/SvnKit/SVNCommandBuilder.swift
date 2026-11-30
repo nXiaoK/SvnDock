@@ -274,10 +274,12 @@ public struct SVNCommandBuilder: Sendable {
 
         case let .revisionSummary(repositoryRoot, revision):
             try validateHistoryRevision(revision)
-            arguments = ["diff", "--summarize", "--xml", "--notice-ancestry",
-                         "--old", try repositoryTarget(repositoryRoot, revision: revision - 1),
-                         "--new", try repositoryTarget(repositoryRoot, revision: revision)]
-            appendCommonOptions(to: &arguments)
+            arguments = try revisionSummaryArguments(repositoryRoot, older: revision - 1, newer: revision)
+
+        case let .revisionRangeSummary(repositoryRoot, older, newer):
+            try validateHistoryRevision(older)
+            guard older < newer else { throw SVNCommandBuilderError.invalidRevision(newer) }
+            arguments = try revisionSummaryArguments(repositoryRoot, older: older, newer: newer)
 
         case let .revisionCopyDeletionSummary(repositoryRoot, revision, change):
             try validateHistoryRevision(revision)
@@ -453,6 +455,14 @@ public struct SVNCommandBuilder: Sendable {
 
     private func validateHistoryRevision(_ revision: Int) throws {
         guard revision > 0 else { throw SVNCommandBuilderError.invalidRevision(revision) }
+    }
+
+    private func revisionSummaryArguments(_ root: URL, older: Int, newer: Int) throws -> [String] {
+        var arguments = ["diff", "--summarize", "--xml", "--notice-ancestry",
+                         "--old", try repositoryTarget(root, revision: older),
+                         "--new", try repositoryTarget(root, revision: newer)]
+        appendCommonOptions(to: &arguments)
+        return arguments
     }
 
     private func repositoryTarget(_ url: URL, revision: Int) throws -> String {

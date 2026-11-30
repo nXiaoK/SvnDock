@@ -24,7 +24,7 @@ public struct RevisionFileChange: Identifiable, Equatable, Sendable {
         .init(path: displayPath, status: isMove ? .replaced : status, isDirectory: isDirectory, whitespaceOnly: false)
     }
 
-    init(_ change: SVNChangedPath, at revision: Int, checkoutPath: String?) throws {
+    init(_ change: SVNChangedPath, older: Int, newer: Int, checkoutPath: String?) throws {
         let path = ChangePath(try SVNRepositoryPath.validate(change.path))
         self.path = path
         localPath = Self.localPath(change.path, under: checkoutPath)
@@ -43,8 +43,8 @@ public struct RevisionFileChange: Identifiable, Equatable, Sendable {
         } else {
             origin = nil
         }
-        before = origin ?? (change.action == .added ? nil : .init(path: path, revision: revision - 1))
-        after = change.action == .deleted ? nil : .init(path: path, revision: revision)
+        before = origin ?? (change.action == .added ? nil : .init(path: path, revision: older))
+        after = change.action == .deleted ? nil : .init(path: path, revision: newer)
     }
 
     private static func localPath(_ path: String, under root: String?) -> ChangePath? {
@@ -57,12 +57,29 @@ public struct RevisionFileChange: Identifiable, Equatable, Sendable {
     }
 }
 
+public struct RevisionRange: Equatable, Sendable {
+    public let older: Int
+    public let newer: Int
+}
+
 public struct RevisionEntry: Sendable {
-    public let revision: RevisionRow
+    enum Subject: Sendable {
+        case revision(RevisionRow), range(RevisionRange)
+    }
+
+    let subject: Subject
     public let message: String
     public let changes: [RevisionFileChange]
     let primaryPath: ChangePath?
     let repository: URL
+
+    public var revision: RevisionRow? {
+        if case .revision(let row) = subject { row } else { nil }
+    }
+
+    public var range: RevisionRange? {
+        if case .range(let range) = subject { range } else { nil }
+    }
 }
 
 public struct RevisionFileNode: Identifiable, Sendable {

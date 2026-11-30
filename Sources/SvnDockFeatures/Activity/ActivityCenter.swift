@@ -3,7 +3,8 @@ import Observation
 import SvnKit
 
 public enum ActivityAction: String, Codable, Sendable {
-    case refresh, checkServer, compare, copyPatch, commit, update, history, revisionDetail, historyComparison, revisionPatch, blame
+    case refresh, checkServer, compare, copyPatch, commit, update, history
+    case revisionDetail, revisionRange, historyComparison, revisionPatch, blame
     case add, revert, markDeleted, restoreMissing, clearMissingAddition, ignore, restoreLineEndings, cleanup, revertHunk, undoHunk
     case registerCopy, checkout, stopManaging, upgrade
 }

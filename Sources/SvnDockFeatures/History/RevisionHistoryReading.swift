@@ -10,6 +10,7 @@ struct RevisionComparisonRequest: Sendable {
 
 protocol RevisionHistoryReading: Sendable {
     func readRevision(_ number: Int, scope: HistoryScope?) async throws -> RevisionEntry
+    func readRevisionRange(_ range: RevisionRange, scope: HistoryScope?) async throws -> RevisionEntry
     func compareRevisionFile(_ request: RevisionComparisonRequest, limit: Int?) async throws -> CapturedComparison
     func readRevisionPatch(_ number: Int) async throws -> String
 }
@@ -18,18 +19,31 @@ extension EngineReader: RevisionHistoryReading {
     func readRevision(_ number: Int, scope: HistoryScope?) async throws -> RevisionEntry {
         let engine = try await workingCopyEngine()
         async let reading = engine.revision(number)
-        let primary: ChangePath?
-        if let scope {
-            let path = scope.pin == nil ? try RelativePath(scope.path.value) : .root
-            let historical = try await engine.historicalPath(of: path, pinnedTo: scope.repositoryPin(), at: number)
-            primary = historical.map { ChangePath($0.value) }
-        } else {
-            primary = nil
-        }
+        let primary = try await path(in: scope, at: number, using: engine)
         let detail = try await reading
-        let changes = try detail.changes.map { try RevisionFileChange($0, at: number, checkoutPath: detail.checkoutPath) }
-        return .init(revision: RevisionRow(detail.entry), message: detail.entry.message, changes: changes,
+        let changes = try detail.changes.map {
+            try RevisionFileChange($0, older: number - 1, newer: number, checkoutPath: detail.checkoutPath)
+        }
+        return .init(subject: .revision(RevisionRow(detail.entry)), message: detail.entry.message, changes: changes,
                      primaryPath: primary, repository: detail.repositoryRootURL)
+    }
+
+    func readRevisionRange(_ range: RevisionRange, scope: HistoryScope?) async throws -> RevisionEntry {
+        let engine = try await workingCopyEngine()
+        async let reading = engine.revisionRange(older: range.older, newer: range.newer)
+        let primary = try await path(in: scope, at: range.newer, using: engine)
+        let detail = try await reading
+        let changes = try detail.changes.map {
+            try RevisionFileChange($0, older: range.older, newer: range.newer, checkoutPath: detail.checkoutPath)
+        }
+        return .init(subject: .range(range), message: "", changes: changes, primaryPath: primary,
+                     repository: detail.repositoryRootURL)
+    }
+
+    private func path(in scope: HistoryScope?, at revision: Int, using engine: WorkingCopyEngine) async throws -> ChangePath? {
+        guard let scope else { return nil }
+        let path = scope.pin == nil ? try RelativePath(scope.path.value) : .root
+        return try await engine.historicalPath(of: path, pinnedTo: scope.repositoryPin(), at: revision).map { ChangePath($0.value) }
     }
 
     func readRevisionPatch(_ number: Int) async throws -> String {
