@@ -20,12 +20,42 @@ svndock_verify_xcode() {
   fi
 }
 
+svndock_xcode_mounts() {
+  python3 -c '
+import sys
+
+prefix = sys.argv[1] + "/"
+mounts = []
+for line in sys.stdin:
+    _, separator, location = line.partition(" on ")
+    mount, options, _ = location.rpartition(" (")
+    if separator and options and mount.startswith(prefix):
+        mounts.append(mount)
+for mount in sorted(mounts, key=len, reverse=True):
+    print(mount)
+' "$1"
+}
+
+svndock_remove_temporary_environment() {
+  local directory="$1" components mount_point mount_points
+  components="$directory/home/Library/Developer/DVTDownloads"
+  if [[ -d "$components" ]]; then
+    # Xcode can mount optional toolchains read-only under its temporary home.
+    # Detach only mounts from this invocation before deleting the directory.
+    mount_points="$(/sbin/mount | svndock_xcode_mounts "$components")"
+    while IFS= read -r mount_point; do
+      if [[ -n "$mount_point" ]]; then /usr/bin/hdiutil detach "$mount_point"; fi
+    done <<< "$mount_points"
+  fi
+  /bin/rm -rf -x "$directory"
+}
+
 svndock_isolated() (
   set -euo pipefail
   local temp real_home
   real_home="$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')"
   temp="$(mktemp -d "${TMPDIR:-/tmp}/svndock-build-env.XXXXXXXX")"
-  trap 'rm -rf "$temp"' EXIT
+  trap 'svndock_remove_temporary_environment "$temp"' EXIT
   temp="$(cd "$temp" && pwd -P)"
   mkdir -p "$temp/home" "$temp/tmp" "$temp/probe"
   printf 'sandbox probe\n' > "$temp/probe/existing"
