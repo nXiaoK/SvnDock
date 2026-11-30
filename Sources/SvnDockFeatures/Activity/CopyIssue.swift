@@ -1,0 +1,77 @@
+import Foundation
+import SvnKit
+
+public struct CopyIssue: Identifiable, Sendable {
+    public enum Reason: Sendable, Equatable {
+        case outOfDate, conflicted(Int), authentication, forbidden, untrustedCertificate, network, timeout
+        case workingCopyLocked, hookRejected, lockedByOther, workingCopyUnavailable, fileUnavailable
+        case changedOnDisk, executableMissing, unsupportedVersion, workingCopyFormat, other
+    }
+
+    public enum Recovery: Sendable, Equatable {
+        case updateAndRetry, resolveConflicts, signIn, switchAccount, certificateHelp, retry
+        case cleanupAndRetry, editAndRetry, settings, upgradeWorkingCopy, copyDetails
+    }
+
+    public let id = UUID()
+    public let action: ActivityAction
+    public let path: ChangePath?
+    public let reason: Reason
+    public let detail: String
+    public let codes: [Int]
+
+    public var recovery: Recovery? {
+        switch reason {
+        case .outOfDate: .updateAndRetry
+        case .conflicted: .resolveConflicts
+        case .authentication: .signIn
+        case .forbidden: .switchAccount
+        case .untrustedCertificate: .certificateHelp
+        case .network, .timeout, .workingCopyUnavailable, .fileUnavailable, .changedOnDisk: .retry
+        case .workingCopyLocked: .cleanupAndRetry
+        case .hookRejected: .editAndRetry
+        case .lockedByOther: nil
+        case .executableMissing, .unsupportedVersion: .settings
+        case .workingCopyFormat: .upgradeWorkingCopy
+        case .other: .copyDetails
+        }
+    }
+
+    init?(error: any Error, action: ActivityAction, path: ChangePath? = nil, conflictCount: Int = 0) {
+        guard !Task.isCancelled, !(error is CancellationError) else { return nil }
+        self.action = action
+        self.path = path
+        if let error = error as? SvnError {
+            detail = error.detail.trimmingCharacters(in: .whitespacesAndNewlines)
+            codes = error.codes
+            switch error.kind {
+            case .outOfDate: reason = .outOfDate
+            case .conflicted: reason = .conflicted(max(1, conflictCount, error.paths.count))
+            case .authenticationRequired, .authenticationFailed: reason = .authentication
+            case .forbidden: reason = .forbidden
+            case .certificateUntrusted: reason = .untrustedCertificate
+            case .network: reason = .network
+            case .timeout: reason = .timeout
+            case .workingCopyLocked: reason = .workingCopyLocked
+            case .hookRejected: reason = .hookRejected
+            case .lockedByOther: reason = .lockedByOther
+            case .notAWorkingCopy: reason = .workingCopyUnavailable
+            case .pathNotFound: reason = .fileUnavailable
+            case .changedOnDisk: reason = .changedOnDisk
+            case .executableMissing: reason = .executableMissing
+            case .unsupportedVersion: reason = .unsupportedVersion
+            case .workingCopyFormatUnsupported: reason = .workingCopyFormat
+            case .cancelled: return nil
+            case .other: reason = .other
+            }
+        } else if let error = error as? CompareReadError {
+            reason = error == .changedOnDisk ? .changedOnDisk : .fileUnavailable
+            detail = ""
+            codes = []
+        } else {
+            reason = .other
+            detail = error.localizedDescription
+            codes = []
+        }
+    }
+}

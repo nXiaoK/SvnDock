@@ -42,20 +42,22 @@ public final class CompareModel {
     @ObservationIgnored private var options = ComparisonOptions()
     @ObservationIgnored private var forceLoad = false
     @ObservationIgnored private var firstVisibleRow = 0
-    @ObservationIgnored var onFailure: ((any Error) -> Void)?
+    @ObservationIgnored var onFinished: ((ActivityAction, ChangePath, Result<Void, any Error>) -> Void)?
     @ObservationIgnored var onBytesRead: (() -> Void)?
 
     private let root: URL
     private let reader: (any ContentReading)?
+    private let activity: CopyActivity
     private let loadTask = LatestTask()
     private let renderTask = LatestTask()
     private let patchTask = LatestTask()
     private nonisolated static let byteLimit = 8 * 1_024 * 1_024
     private nonisolated static let lineLimit = 200_000
 
-    init(root: URL, reader: (any ContentReading)?) {
+    init(root: URL, reader: (any ContentReading)?, activity: CopyActivity) {
         self.root = root
         self.reader = reader
+        self.activity = activity
     }
 
     func show(_ target: CompareTarget?, paths: [ChangePath], rescan: Bool = false) {
@@ -80,7 +82,7 @@ public final class CompareModel {
         if row != target?.row { row = target?.row }
         if revision != target?.baseRevision { revision = target?.baseRevision }
         guard let target else { return }
-        load(target)
+        load(target, recording: !rescan || input == nil)
     }
 
     func apply(_ options: ComparisonOptions) {
@@ -96,6 +98,13 @@ public final class CompareModel {
         await renderTask.wait()
     }
 
+    @discardableResult
+    func retry() -> Task<Void, Never>? {
+        guard let target else { return nil }
+        if input == nil { content = .loading }
+        return load(target, recording: true)
+    }
+
     public func loadLargeFile() {
         guard case .oversized = content, let target else { return }
         forceLoad = true
@@ -103,7 +112,7 @@ public final class CompareModel {
            [files.base, files.working].compactMap({ $0 }).allSatisfy({ $0.bytes != nil }) {
             render()
         } else {
-            load(target)
+            load(target, recording: true)
         }
     }
 
@@ -122,14 +131,19 @@ public final class CompareModel {
         guard canCopyPatch, let row, let reader else { return }
         isCopyingPatch = true
         patchTask.start { [weak self] in
+            guard let self else { return }
+            let stop = patchTask.stopper { [weak self] in self?.isCopyingPatch = false }
             do {
-                let data = try await reader.readPatch(row.path)
+                let data = try await activity.perform(.copyPatch, stage: .readingPatch, detail: row.path.value, stop: stop) {
+                    try await reader.readPatch(row.path)
+                }
                 try Task.checkCancellation()
                 receive(String(decoding: data, as: UTF8.self))
+                onFinished?(.copyPatch, row.path, .success(()))
             } catch {
-                if !Task.isCancelled { self?.onFailure?(error) }
+                if !Task.isCancelled { onFinished?(.copyPatch, row.path, .failure(error)) }
             }
-            if !Task.isCancelled { self?.isCopyingPatch = false }
+            if !Task.isCancelled { isCopyingPatch = false }
         }
     }
 
@@ -157,14 +171,27 @@ public final class CompareModel {
         scrollRequest = ScrollRequest(row: row)
     }
 
-    private func load(_ target: CompareTarget) {
-        guard let reader else { content = .unavailable; return }
-        loadTask.start { [weak self, root, input, directoryPaths, forceLoad] in
+    @discardableResult
+    private func load(_ target: CompareTarget, recording: Bool) -> Task<Void, Never>? {
+        guard let reader else { content = .unavailable; return nil }
+        return loadTask.start { [weak self, root, input, directoryPaths, forceLoad, activity] in
             do {
-                let result = try await Self.read(target, root: root, reader: reader, paths: directoryPaths,
-                                                 previous: input, limit: forceLoad ? nil : Self.byteLimit)
+                let read: @MainActor () async throws -> Input? = {
+                    try await Self.read(target, root: root, reader: reader, paths: directoryPaths,
+                                        previous: input, limit: forceLoad ? nil : Self.byteLimit)
+                }
+                let result: Input?
+                if recording, let stop = self?.loadTask.stopper(reset: { [weak self] in
+                    if self?.input == nil { self?.content = .unavailable }
+                }) {
+                    result = try await activity.perform(.compare, stage: .readingFile, detail: target.row.path.value,
+                                                        stop: stop, operation: read)
+                } else {
+                    result = try await read()
+                }
                 try Task.checkCancellation()
                 guard let self else { return }
+                onFinished?(.compare, target.row.path, .success(()))
                 guard let result else { return }
                 self.input = result
                 if case .files = result.payload { onBytesRead?() }
@@ -172,7 +199,7 @@ public final class CompareModel {
             } catch {
                 guard !Task.isCancelled, let self else { return }
                 if input == nil || rendered == nil { content = .failed }
-                onFailure?(error)
+                onFinished?(.compare, target.row.path, .failure(error))
             }
         }
     }

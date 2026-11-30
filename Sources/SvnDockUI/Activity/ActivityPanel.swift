@@ -1,0 +1,238 @@
+import SwiftUI
+import SvnDockFeatures
+import UniformTypeIdentifiers
+
+struct ActivityToolbarIcon: View {
+    let activity: ActivityCenter
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        Group {
+            if activity.running.isEmpty {
+                Image(systemName: "waveform.path")
+            } else {
+                ProgressView().controlSize(.small)
+            }
+        }
+        .frame(width: DesignMetrics.pillHeight, height: DesignMetrics.pillHeight)
+        .overlay(alignment: .topTrailing) {
+            if activity.hasUnreadFailures {
+                Circle()
+                    .fill(DesignColor.badge(.conflict, dark: scheme == .dark, increased: contrast == .increased).background)
+                    .frame(width: DesignMetrics.activityUnreadSize, height: DesignMetrics.activityUnreadSize)
+            }
+        }
+        .accessibilityLabel(WorkspaceCopy.activity)
+        .accessibilityValue(activity.hasUnreadFailures ? "有未读失败" : activity.running.isEmpty ? "" : "正在执行操作")
+        .help(WorkspaceCopy.activity)
+    }
+}
+
+struct ActivityPanel: View {
+    let center: ActivityCenter
+    @State private var exporting = false
+    @State private var exportFailed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("活动").font(DesignType.windowTitle).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button { center.setPanelPresented(false) } label: { DesignIcon("xmark", label: "关闭活动面板") }
+                    .buttonStyle(.borderless).foregroundStyle(.secondary)
+            }
+            .padding(DesignMetrics.normal)
+            Divider()
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: DesignMetrics.normal) {
+                    if !center.running.isEmpty {
+                        groupTitle("正在执行")
+                        ForEach(center.running) { progress($0) }
+                    }
+                    if !center.records.isEmpty {
+                        groupTitle("最近记录")
+                        ForEach(center.records) { record($0) }
+                    } else if center.running.isEmpty {
+                        Text("没有活动记录").font(DesignType.body).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(DesignMetrics.normal)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(height: DesignMetrics.activityListHeight)
+            Divider()
+            HStack {
+                if exportFailed { Text("无法导出诊断").foregroundStyle(.secondary) }
+                Spacer()
+                Button("导出诊断…") { exporting = true }
+                    .disabled(center.records.isEmpty)
+            }
+            .font(DesignType.toolbar)
+            .padding(DesignMetrics.normal)
+        }
+        .frame(width: DesignMetrics.activityPanelWidth)
+        .background(.regularMaterial, in: .rect(cornerRadius: DesignMetrics.cardRadius))
+        .overlay(RoundedRectangle(cornerRadius: DesignMetrics.cardRadius).strokeBorder(DesignColor.separator))
+        .shadow(color: DesignColor.panelShadow, radius: DesignMetrics.controlRadius, y: DesignMetrics.tight)
+        .accessibilityIdentifier("activity-panel")
+        .fileExporter(isPresented: $exporting, document: DiagnosticFile(records: center.records),
+                      contentType: .json, defaultFilename: "SvnDock-Diagnostics") { result in
+            if case .failure = result { exportFailed = true } else { exportFailed = false }
+        }
+    }
+
+    private func groupTitle(_ title: String) -> some View {
+        Text(title).font(DesignType.secondaryHeading).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
+    }
+
+    private func progress(_ activity: ActivityProgress) -> some View {
+        HStack(spacing: DesignMetrics.small) {
+            ProgressView().controlSize(.small).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: DesignMetrics.groupSpacing) {
+                Text(ActivityCopy.title(activity.action)).font(DesignType.paneTitle)
+                Text(ActivityCopy.context(activity.copyName, detail: activity.detail) + " · " + ActivityCopy.stage(activity.stage))
+                    .font(DesignType.secondary).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer()
+            Button("停止") { center.stop(activity.id) }.controlSize(.small)
+        }
+    }
+
+    private func record(_ item: ActivityRecord) -> some View {
+        DisclosureGroup(isExpanded: Binding(get: { center.expanded.contains(item.id) },
+                                             set: { center.setExpanded(item.id, expanded: $0) })) {
+            VStack(alignment: .leading, spacing: DesignMetrics.small) {
+                if item.commands.isEmpty {
+                    Text("没有 svn 命令").foregroundStyle(.secondary)
+                } else {
+                    ForEach(item.commands) { command in
+                        VStack(alignment: .leading, spacing: DesignMetrics.groupSpacing) {
+                            Text(ActivityCopy.command(command)).lineLimit(2).truncationMode(.middle)
+                            if !command.outputTail.isEmpty {
+                                Text(command.outputTail).lineLimit(4).truncationMode(.head)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .textSelection(.enabled)
+                    }
+                }
+                Button("复制详情") { WorkspaceCopy.copyToPasteboard(ActivityCopy.details(item)) }
+                    .buttonStyle(.link)
+                    .font(DesignType.toolbar)
+            }
+            .font(DesignType.monospacedSecondary)
+            .padding(DesignMetrics.small)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(DesignColor.paneChrome, in: .rect(cornerRadius: DesignMetrics.controlRadius))
+        } label: {
+            ActivityRecordLabel(record: item, includeCopy: true)
+        }
+    }
+}
+
+struct ActivityRecordLabel: View {
+    let record: ActivityRecord
+    var includeCopy = false
+
+    var body: some View {
+        HStack(spacing: DesignMetrics.small) {
+            Image(systemName: ActivityCopy.icon(record.result)).foregroundStyle(.secondary).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: DesignMetrics.groupSpacing) {
+                Text(ActivityCopy.title(record.action)).font(DesignType.rowTitle)
+                if includeCopy || record.detail != nil {
+                    Text(ActivityCopy.context(includeCopy ? record.copyName : nil, detail: record.detail))
+                        .font(DesignType.secondary).foregroundStyle(.secondary).lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+            Spacer(minLength: 0)
+            Text(ActivityCopy.result(record.result)).foregroundStyle(.secondary)
+            Text(ActivityCopy.duration(record.duration)).monospacedDigit().foregroundStyle(.secondary)
+        }
+        .font(DesignType.secondary)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+enum ActivityCopy {
+    static func title(_ action: ActivityAction) -> String {
+        switch action {
+        case .refresh: "刷新变更"
+        case .checkServer: WorkspaceCopy.checkServer
+        case .compare: "读取比较"
+        case .copyPatch: "复制补丁"
+        }
+    }
+
+    static func stage(_ stage: ActivityStage) -> String {
+        switch stage {
+        case .readingStatus: "读取状态"
+        case .classifying: "识别实际变更"
+        case .checkingServer: "读取传入更改"
+        case .readingFile: "读取文件内容"
+        case .readingPatch: "读取补丁"
+        }
+    }
+
+    static func result(_ value: ActivityResult) -> String {
+        switch value {
+        case .succeeded: "完成"
+        case .failed: "失败"
+        case .cancelled: "已停止"
+        }
+    }
+
+    static func icon(_ value: ActivityResult) -> String {
+        switch value {
+        case .succeeded: "checkmark.circle"
+        case .failed: "exclamationmark.circle"
+        case .cancelled: "stop.circle"
+        }
+    }
+
+    static func duration(_ time: TimeInterval) -> String {
+        if time < 1 { return "\(DesignFormat.count(Int((time * 1_000).rounded()))) 毫秒" }
+        return time.formatted(.number.precision(.fractionLength(1))) + " 秒"
+    }
+
+    static func context(_ name: String?, detail: String?) -> String {
+        [name, detail].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    static func command(_ command: ActivityCommand) -> String {
+        let invocation = (["svn", command.command] + command.arguments.map {
+            $0.contains(where: \.isWhitespace) ? String(reflecting: $0) : $0
+        }).joined(separator: " ")
+        let codes = command.errorCodes.map { "E" + String(format: "%06d", $0) }.joined(separator: ", ")
+        let exit = command.exitCode.map { "退出码 \($0)" } ?? "未取得退出码"
+        return [invocation, duration(command.duration), exit, codes].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    static func details(_ record: ActivityRecord) -> String {
+        let heading = [title(record.action), context(record.copyName, detail: record.detail), result(record.result),
+                       duration(record.duration)].joined(separator: " · ")
+        let commands = record.commands.map { item in
+            [command(item), item.outputTail].filter { !$0.isEmpty }.joined(separator: "\n")
+        }
+        return ([heading, record.finishedAt.formatted()] + commands).joined(separator: "\n\n")
+    }
+}
+
+private struct DiagnosticFile: FileDocument {
+    static let readableContentTypes: [UTType] = [.json]
+    let records: [ActivityRecord]
+
+    init(records: [ActivityRecord]) { self.records = records }
+
+    init(configuration: ReadConfiguration) throws {
+        let data = configuration.file.regularFileContents ?? Data()
+        records = try JSONDecoder().decode([ActivityRecord].self, from: data)
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return FileWrapper(regularFileWithContents: try encoder.encode(records))
+    }
+}

@@ -5,7 +5,7 @@ public struct SvnError: Error, Sendable {
         case outOfDate, conflicted, authenticationRequired, authenticationFailed, forbidden
         case certificateUntrusted, network, timeout, workingCopyLocked, hookRejected
         case lockedByOther, notAWorkingCopy, pathNotFound, changedOnDisk
-        case executableMissing, unsupportedVersion, cancelled, other
+        case executableMissing, unsupportedVersion, workingCopyFormatUnsupported, cancelled, other
     }
 
     public let kind: Kind
@@ -34,7 +34,7 @@ public struct SvnError: Error, Sendable {
         230001: .certificateUntrusted,
         155004: .workingCopyLocked, 155037: .workingCopyLocked,
         165001: .hookRejected, 160035: .lockedByOther, 160037: .lockedByOther, 195022: .lockedByOther,
-        155007: .notAWorkingCopy,
+        155007: .notAWorkingCopy, 155021: .workingCopyFormatUnsupported, 155036: .workingCopyFormatUnsupported,
         2: .pathNotFound, 155010: .pathNotFound, 160013: .pathNotFound, 195012: .pathNotFound
     ]
 

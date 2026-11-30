@@ -173,12 +173,32 @@ public struct SvnClient: Sendable {
         }
         let elapsed = start.duration(to: clock.now).components
         let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+        // File bodies and patches are not diagnostics. Some read commands
+        // already stream or suppress stdout, so only collect metadata commands.
+        let diagnosticCommands = ["version", "info", "status", "update", "commit", "cleanup"]
+        let output = diagnosticCommands.contains(command) ? process?.standardOutput : nil
         await log.record(.init(id: id, workingCopyID: workingCopyID, command: command, arguments: arguments,
                                startedAt: startedAt, duration: seconds, exitCode: process?.terminationStatus,
-                               codes: failure?.codes ?? [], kind: failure?.kind))
+                               codes: failure?.codes ?? [], kind: failure?.kind, activityID: SvnActivityScope.id,
+                               standardOutputTail: Self.outputTail(output, secret: credentials?.password),
+                               standardErrorTail: Self.outputTail(process?.standardError, secret: credentials?.password)
+                                   ?? failure.flatMap { Self.outputTail(Data($0.detail.utf8), secret: credentials?.password) }))
         if let failure { throw failure }
         guard let process else { throw SvnError(kind: .other, paths: paths, invocationID: id) }
         return .init(process: process, id: id)
+    }
+
+    private static func outputTail(_ bytes: Data?, secret: String?) -> String? {
+        guard let bytes, !bytes.isEmpty else { return nil }
+        var tail = bytes.suffix(1_024)
+        if tail.count < bytes.count {
+            // Do not expose the unlabelled end of a truncated URL or diagnostic.
+            guard let newline = tail.firstIndex(of: 0x0A) else { return nil }
+            tail = tail[tail.index(after: newline)...]
+        }
+        let string = SvnRedaction.clean(String(decoding: tail, as: UTF8.self), secret: secret)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return string.isEmpty ? nil : string
     }
 
     private func configure(_ invocation: ProcessInvocation, credentials: SvnCredentials?,

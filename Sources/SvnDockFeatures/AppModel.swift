@@ -12,6 +12,7 @@ public final class AppModel {
     public private(set) var selectedID: UUID?
     public private(set) var loadState: LoadState = .loading
     public private(set) var comparisonOptions = ComparisonOptions()
+    public let activity: ActivityCenter
     public var selected: WorkingCopyModel? { workingCopies.first { $0.id == selectedID } }
 
     private let registry: WorkingCopyRegistry
@@ -25,28 +26,30 @@ public final class AppModel {
     public static func standard() -> AppModel { AppModel(paths: .standard()) }
 
     public convenience init(paths: AppPaths, svnConfigDirectory: URL? = nil) {
-        let log = DefaultSvnLog(directory: paths.logs)
+        let log = ActivityInvocationLog(sink: DefaultSvnLog(directory: paths.logs))
         let directory = svnConfigDirectory?.deletingLastPathComponent()
-        self.init(paths: paths, session: SvnSession {
+        self.init(paths: paths, log: log, session: SvnSession {
             try await SvnClient.detect(configDirectory: svnConfigDirectory, log: log, directory: directory)
         })
     }
 
     convenience init(paths: AppPaths, client: SvnClient) {
-        self.init(paths: paths, session: SvnSession { client })
+        self.init(paths: paths, log: ActivityInvocationLog(), session: SvnSession { client })
     }
 
-    private convenience init(paths: AppPaths, session: SvnSession) {
-        self.init(paths: paths) { registration, cache in
+    private convenience init(paths: AppPaths, log: ActivityInvocationLog, session: SvnSession) {
+        self.init(paths: paths, log: log) { registration, cache in
             EngineReader(root: URL(fileURLWithPath: registration.path, isDirectory: true), id: registration.id,
                          session: session, cache: cache)
         }
     }
 
-    init(paths: AppPaths, makeReader: @escaping (RegisteredWorkingCopy, ClassificationCache?)
+    init(paths: AppPaths, log: ActivityInvocationLog = ActivityInvocationLog(),
+         makeReader: @escaping (RegisteredWorkingCopy, ClassificationCache?)
          -> any CopyReader) {
         registry = WorkingCopyRegistry(location: .init(paths: paths))
         store = WorkingCopyStateStore(paths: paths)
+        activity = ActivityCenter(store: store, log: log)
         self.makeReader = makeReader
     }
 
@@ -57,11 +60,13 @@ public final class AppModel {
         do {
             let registrations = try await registry.loadOrImport()
             comparisonOptions = await store.loadComparisonOptions()
+            await activity.restore()
             let restored = await store.load(registrations)
             try Task.checkCancellation()
             workingCopies = restored.map { copy in
                 let reader = makeReader(copy.registration, copy.state.snapshot?.classification.cache)
-                return WorkingCopyModel(restored: copy, reader: reader, store: store, slots: slots)
+                return WorkingCopyModel(restored: copy, reader: reader, store: store, slots: slots,
+                                        activity: activity.scope(copyID: copy.registration.id, name: copy.registration.name))
             }
             selectedID = workingCopies.first?.id
             selected?.setSelected(true, comparisonOptions: comparisonOptions)
@@ -75,6 +80,7 @@ public final class AppModel {
                 group.addTask { await copy.refresh() }
             }
         }
+        await activity.waitForPersistence()
     }
 
     public func select(_ id: UUID?) {
@@ -91,6 +97,11 @@ public final class AppModel {
         comparisonOptions = options
         selected?.changes.compare.apply(options)
         preferencesTask.start { [store] in try? await store.saveComparisonOptions(options) }
+    }
+
+    public func applicationDidActivate(at date: Date = .now) {
+        guard loadState == .ready, !starting else { return }
+        for copy in workingCopies { copy.refreshIfStale(at: date) }
     }
 
     public func selectNeighbor(_ direction: Int) {

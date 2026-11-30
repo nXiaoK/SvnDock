@@ -5,18 +5,29 @@ import Foundation
 @MainActor
 final class LatestTask {
     private var current: Task<Void, Never>?
+    private var identifier: UUID?
 
     @discardableResult
     func start(_ operation: @escaping @MainActor @Sendable () async -> Void) -> Task<Void, Never> {
         current?.cancel()
         let task = Task { await operation() }
         current = task
+        identifier = UUID()
         return task
     }
 
     func wait() async { await current?.value }
 
     func cancel() { current?.cancel() }
+
+    func stopper(reset: @escaping @MainActor () -> Void) -> @MainActor () -> Void {
+        let task = current
+        let id = identifier
+        return { [weak self] in
+            task?.cancel()
+            if self?.identifier == id { reset() }
+        }
+    }
 }
 
 actor RefreshSlots {

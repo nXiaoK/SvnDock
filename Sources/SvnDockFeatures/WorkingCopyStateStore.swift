@@ -48,7 +48,19 @@ actor WorkingCopyStateStore {
         try write(options, to: comparisonFile)
     }
 
+    func loadActivity() -> ActivitySnapshot {
+        guard let data = try? Data(contentsOf: activityFile),
+              let activity = try? JSONDecoder().decode(ActivitySnapshot.self, from: data),
+              activity.schemaVersion == 1 else { return .init() }
+        return activity
+    }
+
+    func saveActivity(_ snapshot: ActivitySnapshot) throws {
+        try write(snapshot, to: activityFile)
+    }
+
     private var comparisonFile: URL { paths.state.appendingPathComponent("comparison.json") }
+    private var activityFile: URL { paths.state.appendingPathComponent("activity.json") }
 
     private func write(_ state: some Encodable, to file: URL) throws {
         try Task.checkCancellation()

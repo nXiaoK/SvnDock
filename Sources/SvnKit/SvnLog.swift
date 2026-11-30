@@ -1,6 +1,10 @@
 import Foundation
 import os
 
+public enum SvnActivityScope {
+    @TaskLocal public static var id: UUID?
+}
+
 public struct SvnLogEntry: Codable, Sendable {
     public let id: UUID
     public let workingCopyID: UUID?
@@ -11,6 +15,9 @@ public struct SvnLogEntry: Codable, Sendable {
     public let exitCode: Int32?
     public let codes: [Int]
     public let kind: SvnError.Kind?
+    public let activityID: UUID?
+    public let standardOutputTail: String?
+    public let standardErrorTail: String?
 }
 
 public protocol SvnLog: Sendable {

@@ -34,6 +34,7 @@ public final class ChangesModel {
     }
 
     @ObservationIgnored var onStateChanged: (() -> Void)?
+    @ObservationIgnored var onRefreshFinished: ((Result<Void, any Error>) -> Void)?
     @ObservationIgnored private(set) var cached: ClassifiedScan?
     @ObservationIgnored private var savedAnchor: ChangeScrollAnchor?
     @ObservationIgnored private var filteredAnchor: ChangeScrollAnchor?
@@ -47,11 +48,12 @@ public final class ChangesModel {
     private var comparisonNeedsRescan = false
     private let reader: any StatusReading & ChangeClassifying
     private let slots: RefreshSlots
+    private let activity: CopyActivity
     private let refreshTask = LatestTask()
     private let projectionTask = LatestTask()
     private let filterTask = LatestTask()
 
-    init(restored: RestoredCopy, reader: any StatusReading & ChangeClassifying, slots: RefreshSlots) {
+    init(restored: RestoredCopy, reader: any StatusReading & ChangeClassifying, slots: RefreshSlots, activity: CopyActivity) {
         let options = restored.state.changes ?? ChangesOptions()
         self.options = options
         savedAnchor = options.scrollAnchor
@@ -63,8 +65,9 @@ public final class ChangesModel {
         outline = restored.projection
         self.reader = reader
         self.slots = slots
+        self.activity = activity
         compare = CompareModel(root: URL(fileURLWithPath: restored.registration.path, isDirectory: true),
-                               reader: reader as? any ContentReading)
+                               reader: reader as? any ContentReading, activity: activity)
     }
 
     var savedOptions: ChangesOptions {
@@ -77,9 +80,11 @@ public final class ChangesModel {
     public func refresh() -> Task<Void, Never> {
         phase = .refreshing
         return refreshTask.start { [weak self, slots] in
-            await slots.run { [weak self] in await self?.readChanges() }
+            await slots.run { [weak self] in await self?.refreshInSlot() }
         }
     }
+
+    public func waitForRefresh() async { await refreshTask.wait() }
 
     public func setFilter(_ filter: String) {
         guard filter != options.filter else { return }
@@ -175,36 +180,47 @@ public final class ChangesModel {
         }
     }
 
-    private func readChanges() async {
+    private func refreshInSlot() async {
+        let stop = refreshTask.stopper { [weak self] in self?.phase = .idle }
         do {
-            let scan = try await reader.readStatus(includeIgnored: showIgnored)
-            try Task.checkCancellation()
-            info = scan.info
-            phase = .classifying
-            if cached == nil {
-                let provisional = await Self.makeData(scan: scan, classification: nil)
-                try Task.checkCancellation()
-                data = provisional
-                await rebuildProjection().value
-                try Task.checkCancellation()
+            try await activity.perform(.refresh, stage: .readingStatus, stop: stop) {
+                try await readChanges()
             }
-            let classification = try await reader.classify(scan)
-            let settled = await Self.makeData(scan: scan, classification: classification)
-            try Task.checkCancellation()
-            cached = ClassifiedScan(scan: scan, classification: classification)
-            data = settled
-            options.selection.formIntersection(settled.paths)
-            comparisonNeedsRescan = !comparisonActive
-            updateComparison(rescan: true)
-            lastRefreshed = scan.status.scannedAt
-            await rebuildProjection().value
-            await projectionTask.wait()
-            try Task.checkCancellation()
-            phase = .idle
-            onStateChanged?()
+            if !Task.isCancelled { onRefreshFinished?(.success(())) }
         } catch {
-            if !Task.isCancelled { phase = .failed }
+            guard !Task.isCancelled else { return }
+            phase = .failed
+            onRefreshFinished?(.failure(error))
         }
+    }
+
+    private func readChanges() async throws {
+        let scan = try await reader.readStatus(includeIgnored: showIgnored)
+        try Task.checkCancellation()
+        info = scan.info
+        phase = .classifying
+        activity.setStage(.classifying)
+        if cached == nil {
+            let provisional = await Self.makeData(scan: scan, classification: nil)
+            try Task.checkCancellation()
+            data = provisional
+            await rebuildProjection().value
+            try Task.checkCancellation()
+        }
+        let classification = try await reader.classify(scan)
+        let settled = await Self.makeData(scan: scan, classification: classification)
+        try Task.checkCancellation()
+        cached = ClassifiedScan(scan: scan, classification: classification)
+        data = settled
+        options.selection.formIntersection(settled.paths)
+        comparisonNeedsRescan = !comparisonActive
+        updateComparison(rescan: true)
+        lastRefreshed = scan.status.scannedAt
+        await rebuildProjection().value
+        await projectionTask.wait()
+        try Task.checkCancellation()
+        phase = .idle
+        onStateChanged?()
     }
 
     private func applyFilter(_ filter: String) {

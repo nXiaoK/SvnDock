@@ -29,6 +29,19 @@ struct MainWindow: View {
         }
         .navigationSplitViewStyle(.balanced)
         .frame(minWidth: DesignMetrics.windowMinimum.width, minHeight: DesignMetrics.windowMinimum.height)
+        .overlay(alignment: .topTrailing) {
+            if model.activity.isPanelPresented {
+                ZStack(alignment: .topTrailing) {
+                    Color.clear.contentShape(Rectangle())
+                        .onTapGesture { model.activity.setPanelPresented(false) }
+                        .accessibilityHidden(true)
+                    ActivityPanel(center: model.activity)
+                        .padding(.top, DesignMetrics.small)
+                        .padding(.trailing, DesignMetrics.searchWidth + DesignMetrics.normal)
+                        .onExitCommand { model.activity.setPanelPresented(false) }
+                }
+            }
+        }
         .navigationTitle(model.selected?.name ?? "SvnDock")
         .navigationSubtitle(model.selected.map(WorkspaceCopy.subtitle) ?? "")
         .toolbar { toolbar }
@@ -43,6 +56,7 @@ struct MainWindow: View {
             } else {
                 VStack(spacing: 0) {
                     PaneHeader(WorkspaceCopy.history) { EmptyView() }
+                    CopyIssueBanner(copy: copy)
                     EmptyState("历史暂不可用", symbol: "clock")
                 }
             }
@@ -57,7 +71,7 @@ struct MainWindow: View {
             if copy.mode == .changes {
                 switch copy.changes.selection.count {
                 case 0:
-                    OverviewPane(copy: copy)
+                    OverviewPane(copy: copy, recent: model.activity.recent(for: copy.id))
                 case 1:
                     ComparePane(copy: copy, app: model).id(copy.id)
                 default:
@@ -128,8 +142,9 @@ struct MainWindow: View {
         ToolbarItemGroup(placement: .primaryAction) {
             Button { model.selected?.requestRefresh() } label: { DesignIcon("arrow.clockwise", label: WorkspaceCopy.refresh) }
                 .disabled(model.selected == nil)
-            Button {} label: { DesignIcon("waveform.path", label: WorkspaceCopy.activity) }
-                .disabled(true)
+            Button { model.activity.setPanelPresented(!model.activity.isPanelPresented) } label: {
+                ActivityToolbarIcon(activity: model.activity)
+            }
             Menu {
                 if let copy = model.selected {
                     Button(WorkspaceCopy.checkServer) { copy.checkServer() }
@@ -220,6 +235,9 @@ public struct SvnDockScene: Scene {
         Window("SvnDock", id: "main") {
             MainWindow(model: model, restoresColumns: true)
                 .task { await model.start() }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                    model.applicationDidActivate()
+                }
         }
         .defaultSize(width: DesignMetrics.windowIdeal.width, height: DesignMetrics.windowIdeal.height)
         .windowResizability(.contentMinSize)

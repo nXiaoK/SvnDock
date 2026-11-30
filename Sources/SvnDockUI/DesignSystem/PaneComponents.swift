@@ -106,17 +106,22 @@ struct Banner: View {
     var compactMessage: String?
     var actionTitle: String?
     var action: (() -> Void)?
+    var actionEnabled: Bool
+    var tintsBackground: Bool
 
     @Environment(\.colorScheme) private var appearance
     @Environment(\.colorSchemeContrast) private var contrast
 
     init(_ kind: Kind, _ message: String, compactMessage: String? = nil,
-         actionTitle: String? = nil, action: (() -> Void)? = nil) {
+         actionTitle: String? = nil, action: (() -> Void)? = nil, actionEnabled: Bool = true,
+         tintsBackground: Bool = true) {
         self.kind = kind
         self.message = message
         self.compactMessage = compactMessage
         self.actionTitle = actionTitle
         self.action = action
+        self.actionEnabled = actionEnabled
+        self.tintsBackground = tintsBackground
     }
 
     var body: some View {
@@ -133,13 +138,14 @@ struct Banner: View {
                 Button(actionTitle, action: action)
                     .buttonStyle(.link)
                     .fixedSize()
+                    .disabled(!actionEnabled)
             }
         }
         .font(DesignType.toolbar)
         .lineLimit(1)
         .padding(.horizontal, DesignMetrics.normal)
         .padding(.vertical, DesignMetrics.small)
-        .background(background)
+        .background(tintsBackground ? background : .clear)
         .overlay(alignment: .bottom) { Divider() }
     }
 

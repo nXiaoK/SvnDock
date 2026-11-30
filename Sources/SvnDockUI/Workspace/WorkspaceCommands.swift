@@ -56,7 +56,7 @@ struct WorkspaceCommands: Commands {
             Button("搜索或筛选") { search?() }
                 .keyboardShortcut("f")
                 .disabled(search == nil)
-            disabled(WorkspaceCopy.activity)
+            Button(WorkspaceCopy.activity) { model.activity.setPanelPresented(!model.activity.isPanelPresented) }
             Divider()
             disabled(WorkspaceCopy.commit, key: .return)
             disabled("聚焦提交说明", key: .return, modifiers: [.command, .shift])

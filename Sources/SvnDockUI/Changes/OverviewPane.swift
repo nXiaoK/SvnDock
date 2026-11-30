@@ -3,6 +3,7 @@ import SvnDockFeatures
 
 struct OverviewPane: View {
     let copy: WorkingCopyModel
+    var recent: [ActivityRecord] = []
 
     var showsLineEndingTip: Bool { (copy.counts?.lineEndings ?? 0) >= 20 }
 
@@ -14,6 +15,12 @@ struct OverviewPane: View {
                 server
                 recentActivity
                 if showsLineEndingTip { lineEndingTip }
+                if copy.issues.contains(where: { $0.reason == .workingCopyFormat }) {
+                    tip("工作副本需要兼容的 SVN", detail: "使用支持此格式的 SVN，或按仓库维护流程升级工作副本。")
+                }
+                if let issue = copy.issues.first(where: { $0.reason == .unsupportedVersion || $0.reason == .executableMissing }) {
+                    tip(IssueCopy.message(issue), detail: "安装符合版本要求的 Subversion，然后刷新工作副本。")
+                }
             }
             .padding(DesignMetrics.large)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -120,18 +127,25 @@ struct OverviewPane: View {
     private var recentActivity: some View {
         VStack(alignment: .leading, spacing: DesignMetrics.small) {
             Text("最近活动").font(DesignType.paneTitle).accessibilityAddTraits(.isHeader)
-            Text("没有最近活动").font(DesignType.body).foregroundStyle(.secondary)
+            if recent.isEmpty {
+                Text("没有最近活动").font(DesignType.body).foregroundStyle(.secondary)
+            } else {
+                ForEach(recent) { record in ActivityRecordLabel(record: record).help(record.finishedAt.formatted()) }
+            }
         }
     }
 
     private var lineEndingTip: some View {
+        tip("\(DesignFormat.count(copy.counts?.lineEndings ?? 0)) 个文件仅换行符不同",
+            detail: "这些文件的文本与仓库版本相同。SvnDock 将它们单独列出，默认不纳入提交。")
+    }
+
+    private func tip(_ title: String, detail: String) -> some View {
         HStack(alignment: .top, spacing: DesignMetrics.small) {
             Image(systemName: "info.circle").foregroundStyle(Color.accentColor).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: DesignMetrics.tight) {
-                Text("\(DesignFormat.count(copy.counts?.lineEndings ?? 0)) 个文件仅换行符不同")
-                    .font(DesignType.paneTitle)
-                Text("这些文件的文本与仓库版本相同。SvnDock 将它们单独列出，默认不纳入提交。")
-                    .font(DesignType.body).foregroundStyle(.secondary)
+                Text(title).font(DesignType.paneTitle)
+                Text(detail).font(DesignType.body).foregroundStyle(.secondary)
             }
         }
         .padding(DesignMetrics.normal)

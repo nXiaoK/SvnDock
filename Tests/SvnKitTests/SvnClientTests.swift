@@ -11,7 +11,8 @@ struct SvnClientTests {
             (170013, .network), (175002, .network), (60, .network), (61, .network),
             (230001, .certificateUntrusted), (155004, .workingCopyLocked), (155037, .workingCopyLocked),
             (165001, .hookRejected), (160035, .lockedByOther), (160037, .lockedByOther),
-            (195022, .lockedByOther), (155007, .notAWorkingCopy), (175013, .forbidden)
+            (195022, .lockedByOther), (155007, .notAWorkingCopy), (175013, .forbidden),
+            (155021, .workingCopyFormatUnsupported), (155036, .workingCopyFormatUnsupported)
         ]
         for (code, kind) in cases {
             #expect(SvnError.classify([code], suppliedCredentials: false) == kind)
@@ -121,6 +122,9 @@ struct SvnClientTests {
         #expect(entry.arguments.last == "<6 paths>")
         #expect(!entry.arguments.joined().contains("synthetic-selection"))
         #expect(!entry.arguments.joined().contains("fixture-password"))
+        #expect(entry.standardOutputTail?.contains("https://example.test/repo") == true)
+        #expect(entry.standardOutputTail?.contains("fixture-password") == false)
+        #expect(entry.standardErrorTail?.contains("fixture-password") == false)
     }
 
     @Test func rotatesLogsAndKeepsOnlyTheMostRecent500Records() async throws {
@@ -128,7 +132,8 @@ struct SvnClientTests {
         let log = DefaultSvnLog(directory: sandbox.paths.logs, maximumFileSize: 2048)
         for index in 0..<510 {
             await log.record(.init(id: UUID(), workingCopyID: nil, command: "status", arguments: [String(index)],
-                                   startedAt: .now, duration: 0, exitCode: 0, codes: [], kind: nil))
+                                   startedAt: .now, duration: 0, exitCode: 0, codes: [], kind: nil,
+                                   activityID: nil, standardOutputTail: nil, standardErrorTail: nil))
         }
         let entries = await log.entries()
         #expect(entries.count == 500)
@@ -165,7 +170,8 @@ private struct TimeoutFixtureRunner: ProcessRunning {
 
 private struct FailingFixtureRunner: ProcessRunning {
     func run(_ invocation: ProcessInvocation) async throws -> ProcessResult {
-        .init(terminationStatus: 1, terminationReason: .exit, standardOutput: Data(),
+        .init(terminationStatus: 1, terminationReason: .exit,
+              standardOutput: Data("https://fixture:fixture-password@example.test/repo".utf8),
               standardError: Data("svn: E215004: fixture-password https://fixture:fixture-password@example.test/repo".utf8))
     }
 }

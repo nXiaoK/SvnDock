@@ -189,9 +189,15 @@ public actor WorkingCopyEngine {
     func validateRoot() async throws -> SVNInfo {
         let root = copy.localPath
         guard root.isFileURL, root.path.hasPrefix("/") else { throw SvnError(kind: .notAWorkingCopy) }
-        let info = try await client.info(in: copy)
         let physical = Self.physicalPath(root)
         var metadata = stat()
+        let info: SVNInfo
+        do {
+            info = try await client.info(in: copy)
+        } catch let failure where failure.kind == .other && lstat(physical, &metadata) != 0 {
+            throw SvnError(kind: .notAWorkingCopy, codes: failure.codes, detail: failure.detail,
+                           invocationID: failure.invocationID)
+        }
         guard info.kind == .directory, info.workingCopyRootURL.map(Self.physicalPath) == physical,
               let repositoryUUID = info.repositoryUUID, let url = info.url,
               lstat(physical, &metadata) == 0, metadata.st_mode & S_IFMT == S_IFDIR else {

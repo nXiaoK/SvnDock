@@ -40,6 +40,9 @@ enum DesignMetrics {
     static let synchronousGridRows = 64
     static let overviewCardHeight: CGFloat = 80
     static let overviewIconSize: CGFloat = 34
+    static let activityPanelWidth: CGFloat = 460
+    static let activityListHeight: CGFloat = 300
+    static let activityUnreadSize: CGFloat = 6
     static let badgeSize: CGFloat = 16
     static let checkSize: CGFloat = 14
     static let iconSize: CGFloat = 15
@@ -95,6 +98,7 @@ enum DesignColor {
     static let selectedSecondary = selectedLabel.opacity(0.85)
     static let selectedBadge = selectedLabel.opacity(0.24)
     static let incomingFill = Color.accentColor.opacity(0.12)
+    static let panelShadow = Color.black.opacity(0.18)
 
     struct Palette: Equatable {
         let foreground: Color

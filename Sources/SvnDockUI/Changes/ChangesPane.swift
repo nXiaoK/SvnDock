@@ -8,6 +8,7 @@ struct ChangesPane: View {
     var body: some View {
         VStack(spacing: 0) {
             PaneHeader(WorkspaceCopy.changes, subtitle: summary) { options }
+            CopyIssueBanner(copy: copy)
             if model.outline.roots.isEmpty {
                 empty
             } else {
