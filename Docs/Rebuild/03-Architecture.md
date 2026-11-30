@@ -321,7 +321,7 @@ BASE 的行尾符全部是同一种 X；工作文件的行尾符全部是另一�
   数据来自夹具），等待模型就绪事件后用 `CGWindowListCreateImage` 抓取窗口本身，写入
   `.build/snapshots/<里程碑>/<名称>-<light|dark>.png`。每个界面切片规定必须产出的快照。
   快照测试同时做结构断言（例如并排两栏的行数相等、第 i 行的纵坐标一致、文本容器不裁切）。
-- 性能预算（Apple Silicon，Release）：
+- 性能预算使用 Apple Silicon 的 Release 构建。CI 单独运行全量分类基准，避免同时生成其他夹具干扰计时。
 
 | 场景 | 预算 |
 | --- | --- |
