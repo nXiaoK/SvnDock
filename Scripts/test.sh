@@ -70,13 +70,29 @@ svndock_isolated /bin/bash -euo pipefail -c '
     local test="$1"
     shift
     local output="$TMPDIR/svndock-$test.txt"
-    swift test --disable-sandbox "$@" --skip-build --no-parallel --filter "$test" | tee "$output"
-    verify_report "$test" "$output"
+    swift test --disable-sandbox "$@" --skip-build --no-parallel --filter "$test" | tee "$output" \
+      && verify_report "$test" "$output"
+  }
+
+  # A pause caused by the code under test repeats in every fresh process. Scheduling noise on a
+  # loaded machine does not. A benchmark is retried only when every issue it recorded is a missed
+  # duration budget, and it fails once three consecutive processes miss that budget.
+  run_benchmark() {
+    local test="$1" output="$TMPDIR/svndock-$1.txt" attempt issues budgets
+    shift
+    for attempt in 1 2 3; do
+      if SVNDOCK_TEST_PERFORMANCE=1 run_isolated_test "$test" "$@"; then return 0; fi
+      issues="$(grep -c "recorded an issue" "$output" || true)"
+      budgets="$(grep -Ec "recorded an issue .*Expectation failed: [A-Za-z]+ <= \.(milliseconds|seconds)\([0-9]+\)[[:space:]]*$" "$output" || true)"
+      if [[ "$issues" -eq 0 || "$issues" -ne "$budgets" ]]; then return 1; fi
+      echo "Benchmark $test missed a duration budget in attempt $attempt of 3."
+    done
+    return 1
   }
 
   echo "Running performance checks in fresh, serial test processes."
   for test in "${benchmarks[@]}"; do
-    SVNDOCK_TEST_PERFORMANCE=1 run_isolated_test "$test" "$@"
+    run_benchmark "$test" "$@"
   done
 
   output="$TMPDIR/svndock-comparison-snapshots.txt"

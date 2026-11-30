@@ -152,6 +152,8 @@ struct RevisionHistoryWindowTests {
         defer { list.close() }
         await list.layoutContent()
         #expect(!list.window.isVisible)
+        let table = try #require(list.window.contentView?.descendants(of: HistoryListTable.self).first)
+        #expect(table.numberOfRows > 0)
         let paging = MainActorHeartbeat()
         await copy.history.loadNextPage()?.value
         await list.layoutContent()
