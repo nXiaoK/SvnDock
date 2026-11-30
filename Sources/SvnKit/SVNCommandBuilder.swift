@@ -74,24 +74,6 @@ public struct SVNCommandBuilder: Sendable {
         outputByteLimit: Int? = nil,
         outputRetention: ProcessOutputRetention = .all
     ) throws -> ProcessInvocation {
-        try makeInvocation(for: operation, in: workingCopy, allowEmptyCommitMessage: false,
-                           outputByteLimit: outputByteLimit, outputRetention: outputRetention)
-    }
-
-    /// Build the same invocation without running SVN or materializing input
-    /// files. An empty message is allowed only for inspecting an unfinished draft.
-    public func makeCommitPreview(paths: [String], message: String, in workingCopy: WorkingCopy) throws -> ProcessInvocation {
-        try makeInvocation(for: .commit(paths: paths, message: message, keepLocks: false, depth: .empty),
-                           in: workingCopy, allowEmptyCommitMessage: true, outputRetention: .standardError)
-    }
-
-    private func makeInvocation(
-        for operation: SVNOperationKind,
-        in workingCopy: WorkingCopy,
-        allowEmptyCommitMessage: Bool,
-        outputByteLimit: Int? = nil,
-        outputRetention: ProcessOutputRetention = .all
-    ) throws -> ProcessInvocation {
         let root = workingCopy.localPath.standardizedFileURL
         guard root.isFileURL, root.path.hasPrefix("/") else {
             throw SVNCommandBuilderError.workingCopyIsNotAbsoluteFileURL
@@ -176,17 +158,15 @@ public struct SVNCommandBuilder: Sendable {
 
         case let .commit(paths, message, keepLocks, depth):
             let normalizedMessage = message.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard allowEmptyCommitMessage || !normalizedMessage.isEmpty else {
+            guard !normalizedMessage.isEmpty else {
                 throw SVNCommandBuilderError.emptyCommitMessage
             }
             try validate(argument: normalizedMessage)
-            // Keep commit text out of argv/process listings. Subversion reads
-            // the log message from the process pipe exposed as `/dev/stdin`.
-            arguments = ["commit", "--file", "/dev/stdin", "--encoding", "UTF-8"]
-            if let depth {
-                arguments.append(contentsOf: ["--depth", depth.rawValue])
-            }
-            standardInput = Data(normalizedMessage.utf8)
+            // Preserve stdin for password authentication. ProcessRunner owns
+            // the private log-message file and removes it after the command.
+            arguments = ["commit", "--file", "", "--encoding", "UTF-8"]
+            argumentFiles.append(.init(argumentIndex: 2, contents: Data(normalizedMessage.utf8)))
+            if let depth { arguments.append(contentsOf: ["--depth", depth.rawValue]) }
             if keepLocks {
                 arguments.append("--no-unlock")
             }

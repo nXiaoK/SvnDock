@@ -9,11 +9,14 @@ public actor WorkingCopyEngine {
     let stateFile: URL?
     var classificationState: ClassificationState
     var observedStatus: StatusSnapshot?
+    let journalDirectory: URL?
+    var pendingCommits: [UUID: PendingCommit] = [:]
 
-    public init(root: URL, id: WorkingCopyID, client: SvnClient, stateFile: URL? = nil) {
+    public init(root: URL, id: WorkingCopyID, client: SvnClient, stateFile: URL? = nil, journalDirectory: URL? = nil) {
         copy = WorkingCopy(id: id, localPath: root)
         self.client = client
         self.stateFile = stateFile
+        self.journalDirectory = journalDirectory
         classificationState = ClassificationState.load(from: stateFile)
     }
 
@@ -37,7 +40,8 @@ public actor WorkingCopyEngine {
     public func content(of target: RepositoryTarget) async throws -> Data {
         try await lane.withRead {
             _ = try await self.validateRoot()
-            return try await self.client.content(of: target, in: self.copy)
+            let credentials = await self.client.session.credential(for: target.url)
+            return try await self.client.content(of: target, in: self.copy, credentials: credentials)
         }
     }
 
@@ -50,8 +54,10 @@ public actor WorkingCopyEngine {
 
     public func incoming() async throws -> IncomingSummary {
         try await lane.withRead {
-            _ = try await self.validateRoot()
-            let status = try await self.client.scanStatus(in: self.copy, options: .init(showRemoteUpdates: true, ignoreExternals: true))
+            let info = try await self.validateRoot()
+            let credentials = await self.client.session.credential(for: info.repositoryRootURL)
+            let status = try await self.client.scanStatus(in: self.copy, options: .init(showRemoteUpdates: true, ignoreExternals: true),
+                                                          credentials: credentials)
             let entries = status.entries.filter { entry in
                 if entry.repositoryPropertyStatus?.isLocalChange == true { return true }
                 guard let remote = entry.repositoryStatus, remote.isLocalChange else { return false }
@@ -63,7 +69,8 @@ public actor WorkingCopyEngine {
 
     public func log(_ query: LogQuery) async throws -> LogPage {
         try await lane.withRead {
-            _ = try await self.validateRoot()
+            let info = try await self.validateRoot()
+            let credentials = await self.client.session.credential(for: info.repositoryRootURL)
             guard query.limit > 0, query.limit <= 10_000, (query.beforeRevision ?? 0) >= 0 else {
                 throw SvnError(kind: .other, paths: [query.path], detail: "invalid log limit or cursor")
             }
@@ -73,10 +80,10 @@ public actor WorkingCopyEngine {
             let entries: [SVNLogEntry]
             let startsAtBase: Bool
             do {
-                entries = try await self.client.log(query, in: self.copy)
+                entries = try await self.client.log(query, in: self.copy, credentials: credentials)
                 startsAtBase = false
             } catch let error as SvnError where error.kind == .pathNotFound && query.beforeRevision == nil && query.path != .root {
-                entries = try await self.client.log(query, in: self.copy, startAtBase: true)
+                entries = try await self.client.log(query, in: self.copy, startAtBase: true, credentials: credentials)
                 startsAtBase = true
             }
             let candidate = entries.last?.revision
@@ -89,12 +96,13 @@ public actor WorkingCopyEngine {
         try await lane.withRead {
             let info = try await self.validateRoot()
             guard let root = info.repositoryRootURL else { throw SvnError(kind: .notAWorkingCopy) }
-            let entry = try await self.client.revisionLog(number, repositoryRoot: root, in: self.copy)
-            let summary = try await self.client.revisionSummary(number, repositoryRoot: root, in: self.copy)
+            let credentials = await self.client.session.credential(for: root)
+            let entry = try await self.client.revisionLog(number, repositoryRoot: root, in: self.copy, credentials: credentials)
+            let summary = try await self.client.revisionSummary(number, repositoryRoot: root, in: self.copy, credentials: credentials)
             var details = try SVNRevisionDetails.combining(repositoryRootURL: root, entry: entry, summary: summary)
             for directory in details.deletedCopyDirectoriesToExpand {
                 try Task.checkCancellation()
-                let descendants = try await self.client.deletedCopySummary(directory, revision: number, repositoryRoot: root, in: self.copy)
+                let descendants = try await self.client.deletedCopySummary(directory, revision: number, repositoryRoot: root, in: self.copy, credentials: credentials)
                 details = try details.addingDeletedCopyDescendants(descendants, of: directory)
             }
             return details
@@ -103,8 +111,9 @@ public actor WorkingCopyEngine {
 
     public func blame(of path: RelativePath, at revision: RevisionSpec) async throws -> [BlameLine] {
         try await lane.withRead {
-            _ = try await self.validateRoot()
-            return try await self.client.blame(of: path, at: revision, in: self.copy)
+            let info = try await self.validateRoot()
+            let credentials = await self.client.session.credential(for: info.repositoryRootURL)
+            return try await self.client.blame(of: path, at: revision, in: self.copy, credentials: credentials)
         }
     }
 

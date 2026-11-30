@@ -40,8 +40,14 @@ public struct SVNCheckout: Sendable {
     }
 
     public func run(repositoryURL: URL, destinationURL: URL,
+                    revision: SVNRevision = .head, depth: SVNDepth = .infinity,
                     progress: @escaping @Sendable (SVNProgressSnapshot) -> Void = { _ in }) async throws -> URL {
         let source = try Self.repositoryURL(from: repositoryURL.absoluteString)
+        switch revision {
+        case .head: break
+        case let .number(number) where number >= 0: break
+        default: throw SVNCommandBuilderError.invalidArgument("invalid checkout revision")
+        }
         let destination = try Destination(destinationURL)
         try Task.checkCancellation()
         let stage = destination.parent.appendingPathComponent(".svndock-checkout-\(UUID().uuidString)", isDirectory: true)
@@ -51,10 +57,12 @@ public struct SVNCheckout: Sendable {
         defer { if !published { try? FileManager.default.removeItem(at: stage) } }
         let observer = CheckoutProgress(stage: stage, progress: progress)
         progress(.init())
-        // Explicit HEAD peg protects literal @ in repository paths. The local
+        // An explicit peg protects literal @ in repository paths. The local
         // destination is a literal final argument and must not receive a peg.
         let result = try await runner.run(ProcessInvocation(executableURL: executableURL,
-            arguments: ["checkout", "--non-interactive", "--ignore-externals", "--", source.absoluteString + "@HEAD", stage.path],
+            arguments: ["checkout", "--non-interactive", "--ignore-externals", "--depth", depth.rawValue,
+                        "--revision", revision.commandLineValue, "--", source.absoluteString + "@" + revision.commandLineValue,
+                        stage.path],
             currentDirectoryURL: destination.parent,
             environment: ["LC_ALL": "en_US.UTF-8", "LANG": "en_US.UTF-8"],
             outputRetention: .standardError), onOutput: { observer.consume($0) })

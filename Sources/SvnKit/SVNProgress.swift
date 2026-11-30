@@ -30,6 +30,7 @@ public struct SVNProgressSnapshot: Hashable, Sendable {
 /// output is exposed. Callers serialize access and own terminal success/failure.
 public struct SVNProgressParser: Sendable {
     public private(set) var snapshot = SVNProgressSnapshot()
+    private(set) var transactionStarted = false
     private var line = [UInt8]()
     private var discardingLine = false
     private static let maximumLineBytes = 16 * 1_024
@@ -64,6 +65,7 @@ public struct SVNProgressParser: Sendable {
         if line.starts(with: Self.transferPrefix) {
             setPhase(.transferring)
         } else if line.starts(with: Self.committingPrefix) {
+            transactionStarted = true
             setPhase(.awaitingServer)
         }
         return previous == snapshot ? nil : snapshot
@@ -84,6 +86,7 @@ public struct SVNProgressParser: Sendable {
             if text.hasSuffix("done") { setPhase(.awaitingServer) }
             return
         }
+        if line.starts(with: Self.committingPrefix) { transactionStarted = true }
         if text.hasPrefix("Committing transaction") || text.hasPrefix("Committed revision ")
             || text.hasPrefix("Checked out revision ") || text.hasPrefix("Updated to revision ") || text.hasPrefix("At revision ") {
             // Even 'Committed revision' is only an informational notification:

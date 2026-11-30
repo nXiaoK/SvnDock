@@ -58,6 +58,7 @@ public struct SvnClient: Sendable {
     private let networkTimeout: Duration
     private let runner: any ProcessRunning
     private let disablePasswordStores: Bool
+    let session = SessionCredentialStore()
 
     public init(executableURL: URL, configDirectory: URL? = nil, log: any SvnLog,
                 networkTimeout: Duration = .seconds(60), runner: any ProcessRunning = ProcessRunner()) {
@@ -109,13 +110,13 @@ public struct SvnClient: Sendable {
     }
 
     func run(_ operation: SVNOperationKind, in copy: WorkingCopy, paths: [RelativePath] = [],
-             network: Bool = false, credentials: SvnCredentials? = nil,
+             network: Bool = false, credentials: SvnCredentials? = nil, username: String? = nil,
              onOutput: (@Sendable (ProcessOutputChunk) -> Void)? = nil) async throws(SvnError) -> SvnInvocationResult {
         let invocation: ProcessInvocation
         do { invocation = try SVNCommandBuilder(executableURL: executableURL).makeInvocation(for: operation, in: copy) }
         catch { throw SvnError(kind: .other, paths: paths, detail: String(describing: error)) }
         return try await execute(invocation, workingCopyID: copy.id, paths: paths, network: network,
-                                 credentials: credentials, onOutput: onOutput)
+                                 credentials: credentials, username: username, onOutput: onOutput)
     }
 
     func invocation(_ arguments: [String], directory: URL?, input: Data? = nil,
@@ -138,10 +139,10 @@ public struct SvnClient: Sendable {
 
     func execute(
         _ invocation: ProcessInvocation, workingCopyID: UUID? = nil, paths: [RelativePath] = [],
-        network: Bool = false, credentials: SvnCredentials? = nil, remember: Bool = false,
+        network: Bool = false, credentials: SvnCredentials? = nil, remember: Bool = false, username: String? = nil,
         onOutput: (@Sendable (ProcessOutputChunk) -> Void)? = nil
     ) async throws(SvnError) -> SvnInvocationResult {
-        let configured = try configure(invocation, credentials: credentials, remember: remember)
+        let configured = try configure(invocation, credentials: credentials, remember: remember, username: username)
         let id = UUID()
         let startedAt = Date()
         let clock = ContinuousClock()
@@ -181,7 +182,7 @@ public struct SvnClient: Sendable {
     }
 
     private func configure(_ invocation: ProcessInvocation, credentials: SvnCredentials?,
-                           remember: Bool) throws(SvnError) -> ProcessInvocation {
+                           remember: Bool, username: String?) throws(SvnError) -> ProcessInvocation {
         var flags: [String] = []
         var input = invocation.standardInput
         if !invocation.arguments.contains("--non-interactive") { flags.append("--non-interactive") }
@@ -189,14 +190,18 @@ public struct SvnClient: Sendable {
         if disablePasswordStores {
             flags += ["--config-option", "config:auth:password-stores=", "--no-auth-cache"]
         }
+        let breaks = CharacterSet(charactersIn: "\r\n\0")
+        if let username = credentials?.username ?? username {
+            guard !username.isEmpty, username.rangeOfCharacter(from: breaks) == nil else {
+                throw SvnError(kind: .other, detail: "invalid SVN username")
+            }
+            flags += ["--username", username]
+        }
         if let credentials {
-            let breaks = CharacterSet(charactersIn: "\r\n\0")
-            guard input == nil, !credentials.username.isEmpty,
-                  credentials.username.rangeOfCharacter(from: breaks) == nil,
-                  credentials.password.rangeOfCharacter(from: breaks) == nil else {
+            guard input == nil, credentials.password.rangeOfCharacter(from: breaks) == nil else {
                 throw SvnError(kind: .other, detail: "invalid SVN credential input")
             }
-            flags += ["--username", credentials.username, "--password-from-stdin"]
+            flags.append("--password-from-stdin")
             if !remember && !disablePasswordStores { flags.append("--no-auth-cache") }
             input = Data((credentials.password + "\n").utf8)
         }

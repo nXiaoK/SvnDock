@@ -125,7 +125,7 @@ final class SVNCommandBuilderTests: XCTestCase {
                 XCTAssertEqual(Array(try XCTUnwrap(normalized.first).utf8), Array(path.utf8))
                 let commit = try builder.makeInvocation(
                     for: .commit(paths: [selected], message: "Unicode", keepLocks: false), in: copy)
-                XCTAssertEqual(commit.argumentFiles.first?.contents, Data(("./" + path + "\n").utf8))
+                XCTAssertEqual(commit.argumentFiles.last?.contents, Data(("./" + path + "\n").utf8))
             }
         }
     }
@@ -259,8 +259,10 @@ final class SVNCommandBuilderTests: XCTestCase {
         )
 
         XCTAssertFalse(invocation.arguments.contains(message))
-        XCTAssertEqual(invocation.standardInput, Data(message.utf8))
-        XCTAssertTrue(invocation.arguments.contains("/dev/stdin"))
+        XCTAssertNil(invocation.standardInput)
+        let messageFile = try XCTUnwrap(invocation.argumentFiles.first)
+        XCTAssertEqual(messageFile.contents, Data(message.utf8))
+        XCTAssertEqual(invocation.arguments[messageFile.argumentIndex - 1], "--file")
         XCTAssertTrue(invocation.arguments.contains("--encoding"))
         XCTAssertTrue(invocation.arguments.contains("UTF-8"))
     }
@@ -274,14 +276,15 @@ final class SVNCommandBuilderTests: XCTestCase {
 
         XCTAssertLessThan(invocation.arguments.count, 12)
         XCTAssertTrue(invocation.arguments.contains("--no-unlock"))
-        let targets = try XCTUnwrap(invocation.argumentFiles.first)
-        XCTAssertEqual(invocation.argumentFiles.count, 1)
+        let targets = try XCTUnwrap(invocation.argumentFiles.last)
+        XCTAssertEqual(invocation.argumentFiles.count, 2)
         XCTAssertEqual(invocation.arguments[targets.argumentIndex - 1], "--targets")
         XCTAssertEqual(
             String(decoding: targets.contents, as: UTF8.self),
             paths.map { "./" + $0 }.joined(separator: "\n") + "\n"
         )
-        XCTAssertEqual(invocation.standardInput, Data("large commit".utf8))
+        XCTAssertEqual(invocation.argumentFiles.first?.contents, Data("large commit".utf8))
+        XCTAssertNil(invocation.standardInput)
     }
 
     func testCommitTargetsPreserveSpecialFilenames() throws {
@@ -294,7 +297,7 @@ final class SVNCommandBuilderTests: XCTestCase {
             in: WorkingCopy(localPath: rootURL)
         )
 
-        XCTAssertEqual(invocation.argumentFiles.first?.contents, Data("./-option\n./测试 space@x.txt@\n".utf8))
+        XCTAssertEqual(invocation.argumentFiles.last?.contents, Data("./-option\n./测试 space@x.txt@\n".utf8))
         XCTAssertEqual(Array(invocation.arguments.suffix(3)), ["--", "line\nbreak.txt", "carriage\rreturn.txt"])
     }
 
@@ -317,7 +320,8 @@ final class SVNCommandBuilderTests: XCTestCase {
             .map { "./" + $0 }.joined(separator: "\n") + "\n").utf8)
         for operation in operations {
             let invocation = try builder.makeInvocation(for: operation, in: copy)
-            XCTAssertEqual(invocation.argumentFiles.map(\.contents), [expectedFile])
+            let targets = invocation.argumentFiles.filter { invocation.arguments[$0.argumentIndex - 1] == "--targets" }
+            XCTAssertEqual(targets.map(\.contents), [expectedFile])
             XCTAssertEqual(Array(invocation.arguments.suffix(literal.count + 1)), ["--"] + literal)
         }
     }
@@ -327,7 +331,7 @@ final class SVNCommandBuilderTests: XCTestCase {
             for: .commit(paths: [" ", "\t"], message: "whitespace names", keepLocks: false),
             in: WorkingCopy(localPath: rootURL)
         )
-        XCTAssertTrue(invocation.argumentFiles.isEmpty)
+        XCTAssertFalse(invocation.arguments.contains("--targets"))
         XCTAssertEqual(Array(invocation.arguments.suffix(3)), ["--", " ", "\t"])
     }
 

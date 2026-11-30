@@ -11,7 +11,7 @@ public enum SVNSelectedCommitError: Error, Equatable, Sendable {
 
 /// Commits explicit nodes without recursively adding unselected local edits.
 /// Directory deletion and repository-side copies retain SVN's tree semantics.
-/// The caller holds the working-copy scheduler and filesystem lock throughout.
+/// The caller holds the working copy's write lane throughout.
 public struct SVNSelectedCommit: Sendable {
     private let builder: SVNCommandBuilder
     private let runner: any ProcessRunning
@@ -22,70 +22,62 @@ public struct SVNSelectedCommit: Sendable {
     }
 
     public func targets(for paths: [String], in workingCopy: WorkingCopy) throws -> [String] {
-        Array(Set(try builder.normalizedLocalPaths(paths, in: workingCopy, command: "commit"))).sorted()
+        let normalized = try builder.normalizedLocalPaths(paths, in: workingCopy, command: "commit")
+        return try Array(Set(normalized.map(RelativePath.init))).map(\.value).sorted()
     }
 
-    public func previewInvocation(targets: [String], message: String, in workingCopy: WorkingCopy) throws -> ProcessInvocation {
-        try builder.makeCommitPreview(paths: self.targets(for: targets, in: workingCopy), message: message, in: workingCopy)
+    struct Selection: Sendable {
+        let paths: [RelativePath]
+        let entries: [RelativePath: StatusEntry]
+        let infos: [RelativePath: SVNInfo]
     }
 
     public func run(targets: [String], message: String, in workingCopy: WorkingCopy) async throws {
-        let targets = try self.targets(for: targets, in: workingCopy)
-        // Construct before reading so malformed messages and paths fail early.
-        let invocation = try builder.makeInvocation(
-            for: .commit(paths: targets, message: message, keepLocks: false, depth: .empty),
-            in: workingCopy, outputRetention: .standardError
-        )
+        let selection = try await prepare(targets: targets, in: workingCopy, includingRequiredParents: false)
+        _ = try await checkedRun(.commit(paths: selection.paths.map(\.value), message: message, keepLocks: false, depth: .empty),
+                                 in: workingCopy)
+    }
+
+    func prepare(targets: [String], in workingCopy: WorkingCopy, includingRequiredParents: Bool) async throws -> Selection {
+        let requested = try self.targets(for: targets, in: workingCopy).map(RelativePath.init)
         let result = try await checkedRun(.status(SVNStatusOptions()), in: workingCopy)
         let entries = try SVNXMLParser.parseStatus(
             result.standardOutput, workingCopyURL: workingCopy.localPath, resolveNodeKinds: false
         )
-        var indexed: [String: StatusEntry] = [:]
+        var indexed: [RelativePath: StatusEntry] = [:]
         let paths = entries.isEmpty ? [] : try builder.normalizedLocalPaths(
             entries.map(\.path), in: workingCopy, command: "commit"
-        )
-        for (path, entry) in zip(paths, entries) {
-            indexed[path] = entry
-        }
+        ).map(RelativePath.init)
+        for (path, entry) in zip(paths, entries) { indexed[path] = entry }
         let switchedPaths = Set(zip(paths, entries).compactMap { $0.1.isSwitched ? $0.0 : nil })
-        // `svn status` can emit both an external boundary and that WC's own
-        // modified root properties at the same path. Never overwrite identity.
+        // The same path can have an external boundary and changed root properties.
         let externalPaths = Set(zip(paths, entries).compactMap {
             $0.1.status == .external || $0.1.isFileExternal == true ? $0.0 : nil
         })
-        let included = Set(targets)
-        for target in targets {
-            var switchedAncestor = target
-            while true {
-                if externalPaths.contains(switchedAncestor) {
-                    throw SVNSelectedCommitError.externalWorkingCopy(target)
+        var included = Set(requested)
+        if includingRequiredParents {
+            for target in requested {
+                var ancestor = target.parent
+                while let path = ancestor {
+                    if let entry = indexed[path], entry.status == .added || entry.status == .replaced {
+                        included.insert(path)
+                    }
+                    ancestor = path.parent
                 }
-                if switchedPaths.contains(switchedAncestor) {
-                    throw SVNSelectedCommitError.switchedTarget(target)
-                }
-                if switchedAncestor == "." { break }
-                let parent = (switchedAncestor as NSString).deletingLastPathComponent
-                switchedAncestor = parent.isEmpty ? "." : parent
             }
-            if indexed[target]?.isFileExternal == true {
-                throw SVNSelectedCommitError.externalWorkingCopy(target)
+        }
+        let selected = included.sorted { $0.value < $1.value }
+        for target in selected {
+            var ancestor: RelativePath? = target
+            while let path = ancestor {
+                if externalPaths.contains(path) { throw SVNSelectedCommitError.externalWorkingCopy(target.value) }
+                if switchedPaths.contains(path) { throw SVNSelectedCommitError.switchedTarget(target.value) }
+                if let entry = indexed[path], entry.status == .added || entry.status == .replaced,
+                   !included.contains(path) { throw SVNSelectedCommitError.missingParent(path.value) }
+                ancestor = path.parent
             }
             guard let entry = indexed[target], Self.canCommit(entry) else {
-                throw SVNSelectedCommitError.changedSelection(target)
-            }
-            var parent = target
-            while parent != "." {
-                let component = (parent as NSString).deletingLastPathComponent
-                parent = component.isEmpty ? "." : component
-                if let ancestor = indexed[parent] {
-                    if ancestor.status == .external {
-                        throw SVNSelectedCommitError.externalWorkingCopy(target)
-                    }
-                    if (ancestor.status == .added || ancestor.status == .replaced),
-                       !included.contains(parent) {
-                        throw SVNSelectedCommitError.missingParent(parent)
-                    }
-                }
+                throw SVNSelectedCommitError.changedSelection(target.value)
             }
         }
         // Bind an explicitly reviewed repository identity to the final write,
@@ -104,47 +96,47 @@ public struct SVNSelectedCommit: Sendable {
                 throw SVNSelectedCommitError.repositoryIdentityChanged
             }
         }
-        let targetInfoResult = try await checkedRun(.infoTargets(paths: targets), in: workingCopy)
+        let targetInfoResult = try await checkedRun(.infoTargets(paths: selected.map(\.value)), in: workingCopy)
         let targetInfos = try SVNXMLParser.parseInfos(targetInfoResult.standardOutput)
         let infoPaths = targetInfos.isEmpty ? [] : try builder.normalizedLocalPaths(
-            targetInfos.map(\.path), in: workingCopy, command: "commit")
+            targetInfos.map(\.path), in: workingCopy, command: "commit").map(RelativePath.init)
         let infoByPath = Dictionary(zip(infoPaths, targetInfos), uniquingKeysWith: { _, latest in latest })
-        for target in targets {
+        for target in selected {
             guard let targetInfo = infoByPath[target],
                   targetInfo.workingCopyRootURL?.resolvingSymlinksInPath().standardizedFileURL.path == physicalRoot,
                   targetInfo.repositoryUUID == repositoryUUID else {
-                throw SVNSelectedCommitError.externalWorkingCopy(target)
+                throw SVNSelectedCommitError.externalWorkingCopy(target.value)
             }
-            let expectedURL = target == "." ? rootURL : rootURL.appendingPathComponent(target)
+            let expectedURL = try RepositoryTarget(repositoryRoot: rootURL, path: target, revision: .head).url
             guard let actualURL = targetInfo.url,
                   var actual = URLComponents(url: actualURL, resolvingAgainstBaseURL: false),
                   var expected = URLComponents(url: expectedURL, resolvingAgainstBaseURL: false) else {
-                throw SVNSelectedCommitError.switchedTarget(target)
+                throw SVNSelectedCommitError.switchedTarget(target.value)
             }
             // SVN percent-encodes semicolons while Foundation leaves them
-            // literal. Decoded paths also compare canonically equivalent
-            // Unicode spellings without weakening the remaining URL identity.
-            let samePath = actual.path == expected.path
+            // literal. Compare the decoded repository spelling byte for byte.
+            let samePath = actual.path.utf8.elementsEqual(expected.path.utf8)
             actual.path = ""
             expected.path = ""
             guard samePath, actual == expected else {
-                throw SVNSelectedCommitError.switchedTarget(target)
+                throw SVNSelectedCommitError.switchedTarget(target.value)
             }
         }
         try Task.checkCancellation()
         // Revalidate symlinks immediately before writing, after the status read.
         let root = workingCopy.localPath.resolvingSymlinksInPath().standardizedFileURL.pathComponents
-        for target in targets {
-            let path = workingCopy.localPath.appendingPathComponent(target)
+        for target in selected {
+            let path = workingCopy.localPath.appendingPathComponent(target.value)
                 .resolvingSymlinksInPath().standardizedFileURL.pathComponents
             guard path.starts(with: root) else {
-                throw SVNCommandBuilderError.pathOutsideWorkingCopy(target)
+                throw SVNCommandBuilderError.pathOutsideWorkingCopy(target.value)
             }
         }
-        let committed = try await runner.run(invocation)
-        guard committed.succeeded else {
-            throw SVNSelectedCommitError.commandFailed(committed.standardErrorString)
-        }
+        return Selection(
+            paths: selected,
+            entries: Dictionary(uniqueKeysWithValues: selected.compactMap { path in indexed[path].map { (path, $0) } }),
+            infos: Dictionary(uniqueKeysWithValues: selected.compactMap { path in infoByPath[path].map { (path, $0) } })
+        )
     }
 
     private static func canCommit(_ entry: StatusEntry) -> Bool {

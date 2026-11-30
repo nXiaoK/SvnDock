@@ -95,7 +95,8 @@ public actor WorkingCopyEngine {
 - 旧服务层（`Legacy/SvnDockApp/Store/CoreSvnDockService.swift`）里的业务规则必须移植并带上测试：
   按 `--depth empty` 提交所选节点及其必要的新增上级；显式选择的目录行按 `empty` 深度还原，
   缺失或已删除的目录递归还原；缺失的已纳管项目标记删除；缺失的新增记录清理；`svn:ignore` 经标准输入写入；
-  提交说明与属性写入带 `--encoding UTF-8`；差异固定 `-x -u` 不受用户配置影响；上游已删除路径的历史回退到 BASE。
+  提交说明和支持字符转换的 SVN 内置文本属性带 `--encoding UTF-8`，自定义属性直接传 UTF-8 字节
+  （svn 对自定义属性使用 `--encoding` 返回 E200007）；差异固定 `-x -u` 不受用户配置影响；上游已删除路径的历史回退到 BASE。
 
 ### 3.3 车道
 
@@ -158,6 +159,9 @@ public enum CommitOutcome: Sendable {
 }
 public enum CommitVerification: Sendable { case committed(revision: Int), notCommitted, unknown }
 ```
+
+发起提交前记录仓库 HEAD 和实际发送路径。核对时比对后续修订的作者、说明和完整路径集合；
+无法确定作者或存在多个符合条件的修订时返回 `unknown`。
 
 ### 3.6 凭据
 
@@ -273,7 +277,8 @@ BASE 的行尾符全部是同一种 X；工作文件的行尾符全部是另一�
    （“文件在提交期间被修改”）并保留备份。
 6. 删除日志项与备份。
 
-启动时若发现遗留日志项，按第 5 步的规则恢复并告知用户。提交后这些文件重新成为“仅换行符不同”，这是预期结果。
+启动时调用引擎的 `recoverLineEndings()`，按第 5 步恢复并获得供界面展示的结果。
+已被外部改写的文件保留当前字节和备份。提交后这些文件重新成为“仅换行符不同”，这是预期结果。
 
 “恢复为仓库换行符…”只对 `lineEndingsOnly` 的文件提供：在写车道内重新分类确认后执行 `svn revert`。
 

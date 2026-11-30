@@ -152,7 +152,7 @@ extension WorkingCopyEngine {
 
     private func diffKinds(_ paths: [RelativePath], ignoringWhitespace: Bool) async throws -> [RelativePath: PatchKind] {
         var result: [RelativePath: PatchKind] = [:]
-        for batch in Self.diffBatches(paths) {
+        for batch in Self.targetBatches(paths) {
             do {
                 let found = try await classificationDiff(batch, ignoringWhitespace: ignoringWhitespace)
                 result.merge(found, uniquingKeysWith: { _, new in new })
@@ -196,7 +196,7 @@ extension WorkingCopyEngine {
         nature == .lineEndingsOnly && entry.propertyStatus == .modified ? .propertiesOnly : nature
     }
 
-    static func diffBatches(_ paths: [RelativePath]) -> [[RelativePath]] {
+    static func targetBatches(_ paths: [RelativePath]) -> [[RelativePath]] {
         var batches: [[RelativePath]] = []
         var current: [RelativePath] = []
         var bytes = 0

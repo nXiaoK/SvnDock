@@ -70,7 +70,7 @@ enum SelectedCommitRegressionChecks {
             throw Failure(message: "commit must explicitly bound traversal and separate paths")
         }
         try check(args[depthIndex + 1] == "empty" && Array(args[(separator + 1)...]).isEmpty
-                  && invocations.last?.argumentFiles.map(\.contents) == [Data("./folder\n".utf8)],
+                  && invocations.last?.argumentFiles.last?.contents == Data("./folder\n".utf8),
                   "directory properties do not pull unselected modified descendants into the command")
     }
 

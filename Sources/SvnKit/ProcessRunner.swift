@@ -284,8 +284,11 @@ public struct ProcessRunner: ProcessRunning, Sendable {
                 temporaryDirectory = directory
                 for file in invocation.argumentFiles {
                     let url = directory.appendingPathComponent("input-\(file.argumentIndex)")
-                    try file.contents.write(to: url, options: .withoutOverwriting)
-                    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+                    let descriptor = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+                    guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+                    let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+                    defer { try? handle.close() }
+                    try handle.write(contentsOf: file.contents)
                     arguments[file.argumentIndex] = url.path
                 }
             } catch {
