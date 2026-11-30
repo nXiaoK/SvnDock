@@ -26,6 +26,7 @@ public final class WorkingCopyModel: Identifiable {
     private let store: WorkingCopyStateStore
     private let incomingTask = LatestTask()
     private let saveTask = LatestTask()
+    private var selected = false
 
     init(restored: RestoredCopy, reader: any CopyReader, store: WorkingCopyStateStore, slots: RefreshSlots) {
         id = restored.registration.id
@@ -42,7 +43,14 @@ public final class WorkingCopyModel: Identifiable {
     public func setMode(_ mode: Mode) {
         guard self.mode != mode else { return }
         self.mode = mode
+        changes.setComparisonActive(selected && mode == .changes)
         saveState()
+    }
+
+    func setSelected(_ selected: Bool, comparisonOptions: ComparisonOptions) {
+        self.selected = selected
+        if selected { changes.compare.apply(comparisonOptions) }
+        changes.setComparisonActive(selected && mode == .changes)
     }
 
     public func refresh() async {

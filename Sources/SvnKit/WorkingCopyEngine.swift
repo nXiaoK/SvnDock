@@ -44,6 +44,38 @@ public actor WorkingCopyEngine {
         }
     }
 
+    public func basePreview(of path: RelativePath, limit: Int) async throws -> (data: Data?, byteCount: Int) {
+        try await lane.withRead {
+            _ = try await self.validateRoot()
+            return try await self.client.basePreview(of: path, in: self.copy, limit: limit)
+        }
+    }
+
+    public func nodeKind(of path: RelativePath) async throws -> SVNNodeKind {
+        try await lane.withRead {
+            _ = try await self.validateRoot()
+            return try await self.client.info(at: [path], in: self.copy).first?.kind ?? .unknown
+        }
+    }
+
+    public func descendantCount(of path: RelativePath) async throws -> Int {
+        try await lane.withRead {
+            _ = try await self.validateRoot()
+            let entries = try await self.client.info(at: [path], in: self.copy, depth: .infinity)
+            return max(0, entries.count - 1)
+        }
+    }
+
+    public func comparisonProperties(of path: RelativePath, base: Bool, working: Bool, names: Set<String>? = nil)
+        async throws -> (base: [SVNProperty], working: [SVNProperty]) {
+        try await lane.withRead {
+            _ = try await self.validateRoot()
+            let left = base ? try await self.client.comparisonProperties(of: path, in: self.copy, atBase: true, names: names) : []
+            let right = working ? try await self.client.comparisonProperties(of: path, in: self.copy, atBase: false, names: names) : []
+            return (left, right)
+        }
+    }
+
     public func content(of target: RepositoryTarget) async throws -> Data {
         try await lane.withRead {
             _ = try await self.validateRoot()

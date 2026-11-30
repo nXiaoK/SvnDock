@@ -35,10 +35,26 @@ actor WorkingCopyStateStore {
     }
 
     func save(_ state: WorkingCopyState, id: UUID) throws {
+        try write(state, to: paths.stateFile(for: id))
+    }
+
+    func loadComparisonOptions() -> ComparisonOptions {
+        guard let data = try? Data(contentsOf: comparisonFile),
+              let options = try? JSONDecoder().decode(ComparisonOptions.self, from: data) else { return .init() }
+        return options.clamped
+    }
+
+    func saveComparisonOptions(_ options: ComparisonOptions) throws {
+        try write(options, to: comparisonFile)
+    }
+
+    private var comparisonFile: URL { paths.state.appendingPathComponent("comparison.json") }
+
+    private func write(_ state: some Encodable, to file: URL) throws {
         try Task.checkCancellation()
         try FileManager.default.createDirectory(at: paths.state, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
-        try JSONEncoder().encode(state).write(to: paths.stateFile(for: id), options: .atomic)
+        try JSONEncoder().encode(state).write(to: file, options: .atomic)
     }
 }
 

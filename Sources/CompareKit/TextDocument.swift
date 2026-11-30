@@ -1,7 +1,7 @@
 import Foundation
 
 public struct TextDocument: Sendable, Equatable {
-    public enum Encoding: Sendable, Equatable {
+    public enum Encoding: String, CaseIterable, Sendable, Equatable {
         case utf8, utf8BOM, utf16LE, utf16BE, gb18030
     }
 
@@ -101,8 +101,12 @@ public struct TextDocument: Sendable, Equatable {
         }
     }
 
-    func lineEnding(at index: Int) -> LineEnding? {
-        index < separators.count ? separators[index] : nil
+    public func lineEnding(at index: Int) -> LineEnding? {
+        separators.indices.contains(index) ? separators[index] : nil
+    }
+
+    public func hasSameLineEndings(as other: Self) -> Bool {
+        separators == other.separators
     }
 
     private init(_ text: String, encoding: Encoding, originalData: Data) {

@@ -7,18 +7,21 @@ struct PaneHeader<Trailing: View>: View {
     let title: String
     var subtitle: String?
     var kind: Kind
+    var symbol: String?
     @ViewBuilder var trailing: () -> Trailing
 
-    init(_ title: String, subtitle: String? = nil, kind: Kind = .pane,
+    init(_ title: String, subtitle: String? = nil, kind: Kind = .pane, symbol: String? = nil,
          @ViewBuilder trailing: @escaping () -> Trailing) {
         self.title = title
         self.subtitle = subtitle
         self.kind = kind
+        self.symbol = symbol
         self.trailing = trailing
     }
 
     var body: some View {
         HStack(spacing: DesignMetrics.small) {
+            if let symbol { Image(systemName: symbol).foregroundStyle(.secondary).accessibilityHidden(true) }
             Text(title).font(DesignType.paneTitle).lineLimit(1)
                 .accessibilityAddTraits(.isHeader)
                 .layoutPriority(1)
@@ -100,15 +103,18 @@ struct Banner: View {
 
     let kind: Kind
     let message: String
+    var compactMessage: String?
     var actionTitle: String?
     var action: (() -> Void)?
 
     @Environment(\.colorScheme) private var appearance
     @Environment(\.colorSchemeContrast) private var contrast
 
-    init(_ kind: Kind, _ message: String, actionTitle: String? = nil, action: (() -> Void)? = nil) {
+    init(_ kind: Kind, _ message: String, compactMessage: String? = nil,
+         actionTitle: String? = nil, action: (() -> Void)? = nil) {
         self.kind = kind
         self.message = message
+        self.compactMessage = compactMessage
         self.actionTitle = actionTitle
         self.action = action
     }
@@ -117,7 +123,11 @@ struct Banner: View {
         HStack(spacing: DesignMetrics.small) {
             Image(systemName: kind.symbol).foregroundStyle(iconColor)
                 .accessibilityLabel(kind.title)
-            Text(message).truncationMode(.tail).help(message)
+            ViewThatFits(in: .horizontal) {
+                Text(message).fixedSize(horizontal: true, vertical: false)
+                Text(compactMessage ?? message).truncationMode(.tail)
+            }
+            .help(message)
             Spacer(minLength: 0)
             if let actionTitle, let action {
                 Button(actionTitle, action: action)

@@ -13,7 +13,7 @@ public struct ChangePath: Hashable, Codable, Sendable {
         for byte in value.utf8 { hasher.combine(byte) }
     }
 
-    var name: String { components.last ?? value }
+    public var name: String { components.last ?? value }
 
     var parent: Self? {
         guard value != "." else { return nil }
@@ -21,7 +21,7 @@ public struct ChangePath: Hashable, Codable, Sendable {
         return .init(String(decoding: value.utf8[..<slash], as: UTF8.self))
     }
 
-    var directory: String {
+    public var directory: String {
         guard let parent, parent.value != "." else { return "" }
         return parent.value
     }
@@ -141,15 +141,19 @@ struct ChangesData: Sendable {
     let paths: Set<ChangePath>
     let counts: CopyCounts?
     let provisional: Bool
+    let comparisonTargets: [ChangePath: CompareTarget]
+    let changedPaths: [ChangePath]
 
     init(_ scan: CopyScan, natures: [RelativePath: ChangeNature], provisional: Bool) {
         self.provisional = provisional
         var bySection: [ChangeSectionKind: [ChangeRow]] = [:]
-        var seen: Set<ChangePath> = []
+        var targets: [ChangePath: CompareTarget] = [:]
         for entry in scan.status.entries where entry.isFileExternal != true && entry.status != .external {
             guard let relative = entry.relativePath,
-                  let row = Self.row(entry, relative, nature: natures[relative]) else { continue }
-            if seen.insert(row.change.path).inserted { bySection[row.section, default: []].append(row.change) }
+                  let row = Self.row(entry, relative, nature: natures[relative]),
+                  targets[row.change.path] == nil else { continue }
+            targets[row.change.path] = CompareTarget(row: row.change, entry: entry, nature: natures[relative])
+            bySection[row.section, default: []].append(row.change)
         }
         bySection[.missing] = bySection[.missing].map { Self.topmost($0) }
         bySection[.unversioned] = bySection[.unversioned].map { Self.topmost($0) }
@@ -159,6 +163,8 @@ struct ChangesData: Sendable {
         }
         self.sections = sections
         paths = Set(sections.flatMap { $0.rows.map(\.path) })
+        comparisonTargets = targets
+        changedPaths = Array(targets.keys)
         counts = provisional ? nil : CopyCounts(changes: bySection[.changes]?.count ?? 0,
                                                 conflicts: bySection[.conflicts]?.count ?? 0,
                                                 lineEndings: bySection[.lineEndings]?.count ?? 0,

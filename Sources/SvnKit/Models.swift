@@ -174,10 +174,12 @@ public struct SVNLogEntry: Identifiable, Codable, Hashable, Sendable {
 public struct SVNProperty: Codable, Hashable, Sendable {
     public let name: String
     public let value: String
+    public let binaryValue: Data?
 
-    public init(name: String, value: String) {
+    public init(name: String, value: String, binaryValue: Data? = nil) {
         self.name = name
         self.value = value
+        self.binaryValue = binaryValue
     }
 }
 
@@ -422,7 +424,7 @@ public enum SVNConflictChoice: String, Codable, Hashable, Sendable {
 public enum SVNOperationKind: Codable, Hashable, Sendable {
     case status(SVNStatusOptions)
     case info
-    case infoTargets(paths: [String])
+    case infoTargets(paths: [String], depth: SVNDepth = .empty)
     case historicalInfo(url: URL, pegRevision: Int, revision: Int)
     case restoreFile(path: String, sourceURL: URL, sourceRevision: Int, targetURL: URL, targetRevision: Int)
     case update(revision: SVNRevision?)

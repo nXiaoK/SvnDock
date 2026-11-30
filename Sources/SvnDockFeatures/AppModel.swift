@@ -11,6 +11,7 @@ public final class AppModel {
     public private(set) var workingCopies: [WorkingCopyModel] = []
     public private(set) var selectedID: UUID?
     public private(set) var loadState: LoadState = .loading
+    public private(set) var comparisonOptions = ComparisonOptions()
     public var selected: WorkingCopyModel? { workingCopies.first { $0.id == selectedID } }
 
     private let registry: WorkingCopyRegistry
@@ -18,6 +19,7 @@ public final class AppModel {
     private let slots = RefreshSlots()
     private let makeReader: (RegisteredWorkingCopy, ClassificationCache?) -> any CopyReader
     private let orderTask = LatestTask()
+    private let preferencesTask = LatestTask()
     private var starting = false
 
     public static func standard() -> AppModel { AppModel(paths: .standard()) }
@@ -54,6 +56,7 @@ public final class AppModel {
         defer { starting = false }
         do {
             let registrations = try await registry.loadOrImport()
+            comparisonOptions = await store.loadComparisonOptions()
             let restored = await store.load(registrations)
             try Task.checkCancellation()
             workingCopies = restored.map { copy in
@@ -61,6 +64,7 @@ public final class AppModel {
                 return WorkingCopyModel(restored: copy, reader: reader, store: store, slots: slots)
             }
             selectedID = workingCopies.first?.id
+            selected?.setSelected(true, comparisonOptions: comparisonOptions)
             loadState = .ready
         } catch {
             if !Task.isCancelled { loadState = .failed }
@@ -75,8 +79,18 @@ public final class AppModel {
 
     public func select(_ id: UUID?) {
         guard id != selectedID, id == nil || workingCopies.contains(where: { $0.id == id }) else { return }
+        selected?.setSelected(false, comparisonOptions: comparisonOptions)
         selectedID = id
+        selected?.setSelected(true, comparisonOptions: comparisonOptions)
         if !starting { selected?.refreshIfStale() }
+    }
+
+    public func setComparisonOptions(_ options: ComparisonOptions) {
+        let options = options.clamped
+        guard options != comparisonOptions else { return }
+        comparisonOptions = options
+        selected?.changes.compare.apply(options)
+        preferencesTask.start { [store] in try? await store.saveComparisonOptions(options) }
     }
 
     public func selectNeighbor(_ direction: Int) {

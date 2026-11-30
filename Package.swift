@@ -18,7 +18,7 @@ let package = Package(
         .target(name: "SvnKit", swiftSettings: strict),
         .target(name: "SvnDockShared", swiftSettings: strict),
         .target(name: "SvnDockFeatures", dependencies: ["SvnKit", "CompareKit", "SvnDockShared"], swiftSettings: strict),
-        .target(name: "SvnDockUI", dependencies: ["SvnDockFeatures"], swiftSettings: strict),
+        .target(name: "SvnDockUI", dependencies: ["SvnDockFeatures", "CompareKit"], swiftSettings: strict),
         .target(name: "TestSupport", dependencies: ["SvnKit", "SvnDockShared"],
                 path: "Tests/TestSupport", swiftSettings: strict),
         .testTarget(name: "CompareKitTests", dependencies: ["CompareKit"], swiftSettings: strict),
@@ -27,7 +27,7 @@ let package = Package(
         .testTarget(name: "SvnDockSharedTests", dependencies: ["SvnDockShared", "TestSupport"], swiftSettings: strict),
         .testTarget(name: "SvnDockFeaturesTests", dependencies: ["SvnDockFeatures", "SvnDockShared", "SvnKit", "CompareKit", "TestSupport"],
                     swiftSettings: strict),
-        .testTarget(name: "SvnDockUITests", dependencies: ["SvnDockUI", "SvnDockFeatures", "SvnDockShared", "TestSupport"],
+        .testTarget(name: "SvnDockUITests", dependencies: ["SvnDockUI", "SvnDockFeatures", "SvnDockShared", "CompareKit", "TestSupport"],
                     swiftSettings: strict)
     ],
     swiftLanguageModes: [.v6]

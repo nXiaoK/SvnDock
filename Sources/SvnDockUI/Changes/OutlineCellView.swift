@@ -94,7 +94,7 @@ private extension ChangeMark {
     }
 }
 
-private extension ChangeRow.Status {
+extension ChangeRow.Status {
     var badge: StatusBadge.Kind {
         switch self {
         case .modified: .modified

@@ -66,15 +66,33 @@ struct WorkspaceCommands: Commands {
             disabled("查看所选的历史", key: "y")
         }
         CommandMenu("比较") {
-            disabled("下一处更改", key: .downArrow, modifiers: [.option, .command])
-            disabled("上一处更改", key: .upArrow, modifiers: [.option, .command])
+            Button("下一处更改") { compare?.navigate(1) }
+                .keyboardShortcut(.downArrow, modifiers: [.option, .command])
+                .disabled(compare?.canNavigate(1) != true)
+            Button("上一处更改") { compare?.navigate(-1) }
+                .keyboardShortcut(.upArrow, modifiers: [.option, .command])
+                .disabled(compare?.canNavigate(-1) != true)
             disabled("下一个文件", key: .downArrow, modifiers: [.control, .command])
             disabled("上一个文件", key: .upArrow, modifiers: [.control, .command])
             Divider()
-            disabled("放大比较字号", key: "+")
-            disabled("缩小比较字号", key: "-")
-            disabled("重置比较字号", key: "0")
+            Button("放大比较字号") { setFont(model.comparisonOptions.fontSize + 1) }
+                .keyboardShortcut("+").disabled(compare == nil || model.comparisonOptions.fontSize >= 18)
+            Button("缩小比较字号") { setFont(model.comparisonOptions.fontSize - 1) }
+                .keyboardShortcut("-").disabled(compare == nil || model.comparisonOptions.fontSize <= 10)
+            Button("重置比较字号") { setFont(12) }
+                .keyboardShortcut("0").disabled(compare == nil || model.comparisonOptions.fontSize == 12)
         }
+    }
+
+    private var compare: CompareModel? {
+        guard let copy = model.selected, copy.mode == .changes, copy.changes.selection.count == 1 else { return nil }
+        return copy.changes.compare
+    }
+
+    private func setFont(_ size: Int) {
+        var options = model.comparisonOptions
+        options.fontSize = size
+        model.setComparisonOptions(options)
     }
 
     private func disabled(_ title: String, key: KeyEquivalent? = nil,

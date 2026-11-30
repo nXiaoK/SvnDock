@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 extension SvnClient {
     public func status(in copy: WorkingCopy, options: SVNStatusOptions = .init(),
@@ -16,15 +17,36 @@ extension SvnClient {
         return try result.parse { try SVNXMLParser.parseStatusWithRevision($0, workingCopyURL: copy.localPath) }
     }
 
-    public func info(at paths: [RelativePath], in copy: WorkingCopy) async throws(SvnError) -> [SVNInfo] {
+    public func info(at paths: [RelativePath], in copy: WorkingCopy, depth: SVNDepth = .empty) async throws(SvnError) -> [SVNInfo] {
         guard !paths.isEmpty else { return [] }
-        let result = try await run(.infoTargets(paths: paths.map(\.value)), in: copy, paths: paths)
+        let result = try await run(.infoTargets(paths: paths.map(\.value), depth: depth), in: copy, paths: paths)
         return try result.parse(SVNXMLParser.parseInfos)
     }
 
     public func baseContent(of path: RelativePath, in copy: WorkingCopy) async throws(SvnError) -> Data {
-        let command = invocation(["cat", "--revision", "BASE", "--", path.pegEscaped], directory: copy.localPath)
+        let command = baseInvocation(path, in: copy, retaining: .all)
         return try await execute(command, workingCopyID: copy.id, paths: [path]).process.standardOutput
+    }
+
+    func basePreview(of path: RelativePath, in copy: WorkingCopy, limit: Int) async throws(SvnError)
+        -> (data: Data?, byteCount: Int) {
+        let preview = OSAllocatedUnfairLock(initialState: (data: Data(), byteCount: 0))
+        let command = baseInvocation(path, in: copy, retaining: .standardError)
+        _ = try await execute(command, workingCopyID: copy.id, paths: [path]) { chunk in
+            guard chunk.stream == .standardOutput else { return }
+            preview.withLock { result in
+                result.byteCount += chunk.data.count
+                if result.byteCount <= limit { result.data.append(chunk.data) }
+            }
+        }
+        return preview.withLock { ($0.byteCount <= limit ? $0.data : nil, $0.byteCount) }
+    }
+
+    private func baseInvocation(_ path: RelativePath, in copy: WorkingCopy,
+                                retaining: ProcessOutputRetention) -> ProcessInvocation {
+        .init(executableURL: executableURL, arguments: ["cat", "--revision", "BASE", "--", path.pegEscaped],
+              currentDirectoryURL: copy.localPath, environment: ["LC_ALL": "en_US.UTF-8", "LANG": "en_US.UTF-8"],
+              outputRetention: retaining)
     }
 
     public func content(of target: RepositoryTarget, in copy: WorkingCopy,
@@ -89,5 +111,16 @@ extension SvnClient {
         guard !paths.isEmpty else { return [] }
         let result = try await run(.properties(paths: paths.map(\.value)), in: copy, paths: paths)
         return try result.parse { try SVNXMLParser.parseProperties($0, including: names) }
+    }
+
+    func comparisonProperties(of path: RelativePath, in copy: WorkingCopy, atBase: Bool,
+                              names: Set<String>?) async throws(SvnError) -> [SVNProperty] {
+        let revision = atBase ? ["--revision", "BASE"] : []
+        let command = invocation(["proplist", "--xml", "--verbose"] + revision + ["--", path.pegEscaped],
+                                 directory: copy.localPath)
+        let result = try await execute(command, workingCopyID: copy.id, paths: [path])
+        return try result.parse {
+            try SVNXMLParser.parseProperties($0, including: names, allowingBinaryValues: true).flatMap(\.properties)
+        }
     }
 }

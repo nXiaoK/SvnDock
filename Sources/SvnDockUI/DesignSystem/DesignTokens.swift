@@ -25,6 +25,19 @@ enum DesignMetrics {
     static let fileHeaderHeight: CGFloat = 40
     static let footerHeight: CGFloat = 22
     static let codeLineHeight: CGFloat = 20
+    static let comparePaneHeaderHeight: CGFloat = 24
+    static let compareNumberWidth: CGFloat = 45
+    static let compareSignWidth: CGFloat = 14
+    static let compareRulerWidth: CGFloat = 12
+    static let paneSeparator: CGFloat = 1
+    static let rulerMinimumMark: CGFloat = 3
+    static let hatchStep: CGFloat = 8
+    static let hatchStroke: CGFloat = 2
+    static let codeTabSpaces: CGFloat = 4
+    static let codeRightPadding: CGFloat = 24
+    static let maximumWrapIndent: CGFloat = 160
+    static let binaryPreviewMaximum: CGFloat = 220
+    static let synchronousGridRows = 64
     static let badgeSize: CGFloat = 16
     static let checkSize: CGFloat = 14
     static let iconSize: CGFloat = 15
@@ -46,9 +59,10 @@ enum DesignMetrics {
 }
 
 enum DesignType {
+    static let secondarySize: CGFloat = 11
     static let body = Font.system(size: 13)
     static let rowTitle = Font.system(size: 13, weight: .medium)
-    static let secondary = Font.system(size: 11)
+    static let secondary = Font.system(size: secondarySize)
     static let secondaryHeading = Font.system(size: 11, weight: .semibold)
     static let toolbar = Font.system(size: 12)
     static let windowTitle = Font.system(size: 15, weight: .semibold)
@@ -57,6 +71,14 @@ enum DesignType {
     static let monospacedSecondary = Font.system(size: 11, design: .monospaced)
     static let badge = Font.system(size: 10, weight: .bold, design: .monospaced)
     static let code = Font.system(size: 12, design: .monospaced)
+    @MainActor static let appKitSecondary = NSFont.systemFont(ofSize: secondarySize)
+    @MainActor static let appKitNumbers = NSFont.monospacedDigitSystemFont(ofSize: secondarySize, weight: .regular)
+
+    static func appKitCode(_ size: Int) -> NSFont {
+        NSFont.monospacedSystemFont(ofSize: CGFloat(size), weight: .regular)
+    }
+
+    static func codeHeight(_ size: Int) -> CGFloat { (CGFloat(size) * 1.65).rounded() }
 }
 
 enum DesignColor {

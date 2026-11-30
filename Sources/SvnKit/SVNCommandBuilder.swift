@@ -136,8 +136,8 @@ public struct SVNCommandBuilder: Sendable {
             appendCommonOptions(to: &arguments)
             arguments.append(contentsOf: ["--", "."])
 
-        case let .infoTargets(paths):
-            arguments = ["info", "--xml", "--depth", "empty"]
+        case let .infoTargets(paths, depth):
+            arguments = ["info", "--xml", "--depth", depth.rawValue]
             appendCommonOptions(to: &arguments)
             appendFileTargets(
                 try requiredSafePaths(paths, root: root, command: "info", escapePegRevision: true),

@@ -15,6 +15,8 @@ final class LatestTask {
     }
 
     func wait() async { await current?.value }
+
+    func cancel() { current?.cancel() }
 }
 
 actor RefreshSlots {

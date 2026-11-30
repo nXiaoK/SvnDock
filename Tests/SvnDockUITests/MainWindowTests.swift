@@ -193,10 +193,15 @@ func fixtureApp(_ sandbox: Sandbox) async throws -> AppModel {
     async let conflicts = sandbox.fixture(.conflicts)
     async let incoming = sandbox.fixture(.incoming)
     async let missing = sandbox.fixture(.missing)
-    let copies = try await [(FixtureScenario.eolNoise, eol), (.conflicts, conflicts), (.incoming, incoming), (.missing, missing)]
+    return try await appWithFixtures([eol, conflicts, incoming, missing])
+}
+
+@MainActor
+func appWithFixtures(_ fixtures: [Fixture]) async throws -> AppModel {
+    let sandbox = try #require(fixtures.first?.sandbox)
     let registry = WorkingCopyRegistry(location: .init(paths: sandbox.paths))
-    try await registry.save(copies.enumerated().map { index, copy in
-        .init(id: UUID(), path: copy.1.workingCopy.path, name: copy.0.rawValue, order: index)
+    try await registry.save(fixtures.enumerated().map { index, fixture in
+        .init(id: UUID(), path: fixture.workingCopy.path, name: fixture.root.lastPathComponent, order: index)
     })
     let app = AppModel(paths: sandbox.paths, svnConfigDirectory: sandbox.configDirectory)
     await app.start()

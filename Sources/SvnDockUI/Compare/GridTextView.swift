@@ -1,0 +1,275 @@
+import AppKit
+import CompareKit
+import SvnDockFeatures
+
+typealias GridCell = CompareDisplay.Cell
+typealias GridRowKind = CompareDisplay.RowKind
+
+struct GridTheme: Equatable, Sendable {
+    let dark: Bool
+    let increased: Bool
+
+    func surface(_ role: DesignColor.ComparisonSurface) -> NSColor {
+        NSColor(DesignColor.comparison(role, dark: dark, increased: increased))
+    }
+
+    func ink(_ kind: StatusBadge.Kind) -> NSColor {
+        NSColor(DesignColor.badge(kind, dark: dark, increased: increased).foreground)
+    }
+
+    func rowFill(_ kind: GridRowKind) -> NSColor? {
+        switch kind {
+        case .added: surface(.added)
+        case .removed: surface(.deleted)
+        case .fold: surface(.folded)
+        case .equal, .placeholder: nil
+        }
+    }
+
+    func drawPlaceholder(_ row: NSRect, clip: NSRect) {
+        let clipped = row.intersection(clip)
+        guard !clipped.isEmpty else { return }
+        NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(rect: clipped).addClip()
+        surface(.alignment).setStroke()
+        let path = NSBezierPath()
+        path.lineWidth = DesignMetrics.hatchStroke
+        let step = DesignMetrics.hatchStep
+        var x = floor((clipped.minX - row.height) / step) * step
+        while x < clipped.maxX {
+            path.move(to: NSPoint(x: x, y: row.maxY))
+            path.line(to: NSPoint(x: x + row.height, y: row.minY))
+            x += step
+        }
+        path.stroke()
+        NSGraphicsContext.restoreGraphicsState()
+    }
+}
+
+@MainActor
+final class GridTextView: NSTextView {
+    private let storage: NSTextStorage
+    private let ranges: [NSRange]
+    private let cells: [GridCell]
+    let rowHeight: CGFloat
+    let neededWidth: CGFloat
+    let wraps: Bool
+    private let theme: GridTheme
+    private var layoutWidth: CGFloat = 0
+    private var rowDrawingCount = 0
+    var onExpand: ((Int, Int?) -> Void)?
+
+    var logicalRowCount: Int { cells.count }
+    var visibleBackgroundRowCount: Int { rowDrawingCount }
+
+    init(_ prepared: PreparedGridText) {
+        storage = prepared.storage
+        ranges = prepared.ranges
+        cells = prepared.column.cells
+        rowHeight = prepared.rowHeight
+        neededWidth = prepared.neededWidth
+        wraps = prepared.wraps
+        theme = prepared.theme
+        super.init(frame: .zero, textContainer: prepared.container)
+        clipsToBounds = true
+        backgroundColor = .textBackgroundColor
+        drawsBackground = false
+        isEditable = false
+        isSelectable = true
+        isRichText = false
+        allowsUndo = false
+        isVerticallyResizable = false
+        isHorizontallyResizable = false
+        textContainerInset = NSSize(width: DesignMetrics.tight, height: 0)
+        maxSize = PreparedGridText.unlimitedSize
+        setAccessibilityLabel(CompareCopy.side(prepared.column.side))
+        setAccessibilityIdentifier("compare-text-\(prepared.column.side)")
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func sizeDocument(width: CGFloat, viewportHeight: CGFloat) {
+        guard let container = textContainer, let manager = layoutManager else { return }
+        var height = CGFloat(cells.count) * rowHeight
+        if wraps {
+            if layoutWidth != width {
+                container.containerSize = NSSize(width: max(1, width - 2 * textContainerInset.width),
+                                                 height: PreparedGridText.unlimitedSize.height)
+                manager.ensureLayout(for: container)
+                layoutWidth = width
+            }
+            height = manager.usedRect(for: container).maxY
+        } else if container.containerSize != PreparedGridText.unlimitedSize {
+            container.containerSize = PreparedGridText.unlimitedSize
+        }
+        let size = NSSize(width: width, height: max(height, viewportHeight))
+        if frame.size != size { setFrameSize(size) }
+    }
+
+    func layoutFrame(at row: Int) -> NSRect? {
+        guard ranges.indices.contains(row), let manager = layoutManager, let container = textContainer else { return nil }
+        let characters = ranges[row]
+        manager.ensureLayout(forCharacterRange: characters)
+        let glyphs = manager.glyphRange(forCharacterRange: characters, actualCharacterRange: nil)
+        guard glyphs.length > 0 else { return nil }
+        let first = manager.lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil)
+        if !wraps { return first }
+        let last = manager.lineFragmentRect(forGlyphAt: NSMaxRange(glyphs) - 1, effectiveRange: nil)
+        return first.union(last).intersection(NSRect(origin: .zero, size: container.containerSize))
+    }
+
+    func lastGlyph(in row: Int) -> NSRect? {
+        guard ranges.indices.contains(row), let manager = layoutManager, let container = textContainer else { return nil }
+        let range = ranges[row]
+        manager.ensureLayout(forCharacterRange: range)
+        let glyphs = manager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        guard glyphs.length > 0 else { return nil }
+        let rect = manager.boundingRect(forGlyphRange: NSRange(location: NSMaxRange(glyphs) - 1, length: 1), in: container)
+        return rect.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+    }
+
+    func rows(in rect: NSRect) -> Range<Int> {
+        guard !cells.isEmpty, rect.height > 0 else { return 0..<0 }
+        if !wraps {
+            let first = min(cells.count, max(0, Int(floor(rect.minY / rowHeight))))
+            let last = min(cells.count, max(first, Int(ceil(rect.maxY / rowHeight))))
+            return first..<last
+        }
+        guard let manager = layoutManager, let container = textContainer else { return 0..<0 }
+        let glyphs = manager.glyphRange(forBoundingRect: rect, in: container)
+        guard glyphs.length > 0 else { return 0..<0 }
+        let first = row(atCharacter: manager.characterIndexForGlyph(at: glyphs.location))
+        let last = row(atCharacter: manager.characterIndexForGlyph(at: NSMaxRange(glyphs) - 1))
+        return first..<(last + 1)
+    }
+
+    func rowFrame(_ row: Int) -> NSRect {
+        if wraps, let frame = layoutFrame(at: row) {
+            return NSRect(x: 0, y: frame.minY, width: bounds.width, height: frame.height)
+        }
+        return NSRect(x: 0, y: CGFloat(row) * rowHeight, width: bounds.width, height: rowHeight)
+    }
+
+    private func row(atCharacter offset: Int) -> Int {
+        var low = 0
+        var high = ranges.count
+        while low + 1 < high {
+            let mid = (low + high) / 2
+            if ranges[mid].location <= offset { low = mid } else { high = mid }
+        }
+        return low
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let dirty = dirtyRect.intersection(visibleRect)
+        guard !dirty.isEmpty else { return }
+        let rows = rows(in: dirty)
+        drawGridBackground(in: dirty, rows: rows)
+        if !wraps, let first = rows.first, let last = rows.last, let manager = layoutManager {
+            let start = ranges[first].location
+            let end = NSMaxRange(ranges[last])
+            let glyphs = manager.glyphRange(forCharacterRange: NSRange(location: start, length: end - start),
+                                            actualCharacterRange: nil)
+            manager.drawBackground(forGlyphRange: glyphs, at: textContainerOrigin)
+            manager.drawGlyphs(forGlyphRange: glyphs, at: textContainerOrigin)
+        } else {
+            super.draw(dirty)
+        }
+    }
+
+    private func drawGridBackground(in dirty: NSRect, rows: Range<Int>) {
+        let visible = visibleRect
+        rowDrawingCount = rows.count
+        for row in rows {
+            let frame = rowFrame(row)
+            let changed = frame.intersection(dirty)
+            let kind = cells[row].kind
+            if let fill = theme.rowFill(kind) {
+                fill.setFill()
+                changed.fill()
+            }
+            if case .placeholder = kind { theme.drawPlaceholder(frame, clip: changed) }
+            if case let .fold(count) = kind {
+                let label = CompareCopy.fold(count)
+                let attrs: [NSAttributedString.Key: Any] = [.font: DesignType.appKitSecondary,
+                                                            .foregroundColor: NSColor.secondaryLabelColor]
+                let width = (label as NSString).size(withAttributes: attrs).width
+                let x = max(visible.minX + DesignMetrics.small, visible.midX - width / 2)
+                let height = (label as NSString).size(withAttributes: attrs).height
+                if let image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?
+                    .withSymbolConfiguration(.init(pointSize: DesignType.secondarySize, weight: .medium)) {
+                    let icon = NSRect(x: x - image.size.width - DesignMetrics.tight, y: frame.midY - image.size.height / 2,
+                                      width: image.size.width, height: image.size.height)
+                    image.draw(in: icon, from: .zero, operation: .sourceOver, fraction: 0.7, respectFlipped: true, hints: nil)
+                }
+                (label as NSString).draw(at: NSPoint(x: x, y: frame.midY - height / 2), withAttributes: attrs)
+            }
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if let row = foldedRow(for: event) {
+            onExpand?(row, event.modifierFlags.contains(.option) ? 20 : nil)
+        } else {
+            super.mouseDown(with: event)
+        }
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard let row = foldedRow(for: event) else { return super.menu(for: event) }
+        let menu = NSMenu()
+        for (title, action) in [("展开全部", #selector(expandAll)), ("展开 20 行", #selector(expandTwenty))] {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.tag = row
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    override func insertNewline(_ sender: Any?) {
+        guard !cells.isEmpty else { return }
+        let row = row(atCharacter: selectedRange().location)
+        if case .fold = cells[row].kind { onExpand?(row, nil) }
+    }
+
+    private func foldedRow(for event: NSEvent) -> Int? {
+        let point = convert(event.locationInWindow, from: nil)
+        let probe = NSRect(x: point.x, y: point.y, width: 1, height: 1)
+        guard let row = rows(in: probe).first, case .fold = cells[row].kind else { return nil }
+        return row
+    }
+
+    @objc private func expandAll(_ item: NSMenuItem) { onExpand?(item.tag, nil) }
+    @objc private func expandTwenty(_ item: NSMenuItem) { onExpand?(item.tag, 20) }
+
+    override func copy(_ sender: Any?) {
+        let selections = selectedRanges.map { copyText(in: $0.rangeValue) }.filter { !$0.isEmpty }
+        if !selections.isEmpty { WorkspaceCopy.copyToPasteboard(selections.joined(separator: "\n")) }
+    }
+
+    func copyText(in selection: NSRange) -> String {
+        guard !cells.isEmpty, selection.length > 0, NSMaxRange(selection) <= storage.length else { return "" }
+        let first = row(atCharacter: selection.location)
+        let last = row(atCharacter: NSMaxRange(selection) - 1)
+        var result = ""
+        for row in first...last {
+            guard let source = cells[row].text else { continue }
+            let original = String(source) as NSString
+            let textRange = NSRange(location: ranges[row].location, length: original.length)
+            let overlap = NSIntersectionRange(selection, textRange)
+            if overlap.length > 0 {
+                result += original.substring(with: NSRange(location: overlap.location - textRange.location, length: overlap.length))
+            }
+            if NSMaxRange(selection) > NSMaxRange(ranges[row]) {
+                switch cells[row].ending {
+                case .crlf: result += "\r\n"
+                case .cr: result += "\r"
+                case .lf: result += "\n"
+                case nil: if row < last { result += "\n" }
+                }
+            }
+        }
+        return result
+    }
+}

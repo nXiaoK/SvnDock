@@ -10,6 +10,7 @@ public final class ChangesModel {
     public private(set) var info: CopyInfo?
     public private(set) var lastRefreshed: Date?
     public private(set) var outline: ChangesProjection
+    public let compare: CompareModel
     public var sections: [ChangeSection] { outline.sections }
     public var counts: CopyCounts? { outline.counts }
     public var filter: String { options.filter }
@@ -28,6 +29,8 @@ public final class ChangesModel {
     private var filteredExpansion: [ChangeNodeID: Bool] = [:]
     private var appliedFilter: String
     private var data: ChangesData?
+    private var comparisonActive = false
+    private var comparisonNeedsRescan = false
     private let reader: any StatusReading & ChangeClassifying
     private let slots: RefreshSlots
     private let refreshTask = LatestTask()
@@ -46,6 +49,8 @@ public final class ChangesModel {
         outline = restored.projection
         self.reader = reader
         self.slots = slots
+        compare = CompareModel(root: URL(fileURLWithPath: restored.registration.path, isDirectory: true),
+                               reader: reader as? any ContentReading)
     }
 
     var savedOptions: ChangesOptions {
@@ -110,7 +115,22 @@ public final class ChangesModel {
         let selection = paths.intersection(data?.paths ?? [])
         guard selection != options.selection else { return }
         options.selection = selection
+        updateComparison()
         onStateChanged?()
+    }
+
+    func setComparisonActive(_ active: Bool) {
+        comparisonActive = active
+        if active {
+            updateComparison(rescan: comparisonNeedsRescan)
+            comparisonNeedsRescan = false
+        }
+    }
+
+    private func updateComparison(rescan: Bool = false) {
+        guard comparisonActive else { return }
+        let target = selection.count == 1 ? selection.first.flatMap { data?.comparisonTargets[$0] } : nil
+        compare.show(target, paths: data?.changedPaths ?? [], rescan: rescan)
     }
 
     public func setExpanded(_ node: ChangeNodeID, to expanded: Bool) {
@@ -151,6 +171,8 @@ public final class ChangesModel {
             cached = ClassifiedScan(scan: scan, classification: classification)
             data = settled
             options.selection.formIntersection(settled.paths)
+            comparisonNeedsRescan = !comparisonActive
+            updateComparison(rescan: true)
             lastRefreshed = scan.status.scannedAt
             await rebuildProjection().value
             await projectionTask.wait()

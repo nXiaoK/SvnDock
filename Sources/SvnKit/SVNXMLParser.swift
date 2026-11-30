@@ -70,9 +70,9 @@ public enum SVNXMLParser {
     /// An explicit name filter excludes unrelated values and encodings while
     /// retaining target paths. By default every property must be readable.
     public static func parseProperties(
-        _ data: Data, including propertyNames: Set<String>? = nil
+        _ data: Data, including propertyNames: Set<String>? = nil, allowingBinaryValues: Bool = false
     ) throws -> [SVNPropertyListEntry] {
-        let delegate = PropertiesXMLDelegate(propertyNames: propertyNames)
+        let delegate = PropertiesXMLDelegate(propertyNames: propertyNames, allowingBinaryValues: allowingBinaryValues)
         try parse(data, delegate: delegate)
         if let encoding = delegate.unsupportedEncoding {
             throw SVNXMLParserError.unsupportedPropertyEncoding(encoding)
@@ -114,11 +114,14 @@ private final class PropertiesXMLDelegate: NSObject, XMLParserDelegate {
     private(set) var unsupportedEncoding: String?
     private var currentEntry: PendingEntry?
     private var currentPropertyName: String?
+    private var isBase64 = false
     private var text = ""
     private let propertyNames: Set<String>?
+    private let allowingBinaryValues: Bool
 
-    init(propertyNames: Set<String>?) {
+    init(propertyNames: Set<String>?, allowingBinaryValues: Bool) {
         self.propertyNames = propertyNames
+        self.allowingBinaryValues = allowingBinaryValues
     }
 
     func parser(
@@ -136,13 +139,15 @@ private final class PropertiesXMLDelegate: NSObject, XMLParserDelegate {
             }
         case "property":
             currentPropertyName = attributeDict["name"]
+            isBase64 = false
             if let propertyNames,
                !propertyNames.contains(currentPropertyName ?? "") {
                 currentPropertyName = nil
                 return
             }
             if let encoding = attributeDict["encoding"], encoding.lowercased() != "utf-8" {
-                unsupportedEncoding = encoding
+                isBase64 = allowingBinaryValues && encoding.lowercased() == "base64"
+                if !isBase64 { unsupportedEncoding = encoding }
             }
         default:
             break
@@ -162,7 +167,15 @@ private final class PropertiesXMLDelegate: NSObject, XMLParserDelegate {
         switch elementName {
         case "property":
             if let name = currentPropertyName {
-                currentEntry?.properties.append(SVNProperty(name: name, value: text))
+                if isBase64 {
+                    if let data = Data(base64Encoded: text.filter { !$0.isWhitespace }) {
+                        currentEntry?.properties.append(SVNProperty(name: name, value: "", binaryValue: data))
+                    } else {
+                        unsupportedEncoding = "base64"
+                    }
+                } else {
+                    currentEntry?.properties.append(SVNProperty(name: name, value: text))
+                }
             }
             currentPropertyName = nil
         case "target":

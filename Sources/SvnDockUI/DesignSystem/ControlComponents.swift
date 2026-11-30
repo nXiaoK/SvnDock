@@ -12,9 +12,14 @@ struct ToggleChip: View {
     var body: some View {
         Toggle(title, isOn: $isOn)
             .toggleStyle(.button)
-            .buttonStyle(.bordered)
+            .buttonStyle(.plain)
             .controlSize(.small)
             .font(DesignType.secondary)
+            .foregroundStyle(isOn ? Color.accentColor : .secondary)
+            .padding(.horizontal, DesignMetrics.small)
+            .frame(height: DesignMetrics.chipHeight)
+            .background(isOn ? DesignColor.incomingFill : .clear, in: Capsule())
+            .overlay(Capsule().strokeBorder(isOn ? .clear : DesignColor.separator))
             .help(title)
     }
 }
@@ -25,6 +30,8 @@ struct CompareToolbar<Options: View>: View {
     @Binding var ignoreWhitespace: Bool
     var position: String
     var statistics: LineStatistics?
+    var canGoPrevious = true
+    var canGoNext = true
     var previous: () -> Void
     var next: () -> Void
     @ViewBuilder var options: () -> Options
@@ -43,8 +50,11 @@ struct CompareToolbar<Options: View>: View {
             Spacer(minLength: 0)
             Group {
                 Button(action: previous) { DesignIcon("chevron.up", label: "上一处更改") }
+                    .disabled(!canGoPrevious)
                 Text(position).monospacedDigit().foregroundStyle(.secondary)
+                    .fixedSize()
                 Button(action: next) { DesignIcon("chevron.down", label: "下一处更改") }
+                    .disabled(!canGoNext)
             }
             .buttonStyle(.borderless)
             Spacer(minLength: 0)

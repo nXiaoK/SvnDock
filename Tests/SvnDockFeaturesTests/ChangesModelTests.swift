@@ -72,6 +72,7 @@ struct ChangesModelTests {
         let otherPath = try #require(other.changes.sections.first { $0.kind == .changes }?.rows.first?.path)
         other.setMode(.history)
         other.changes.setSelection([otherPath])
+        await copy.changes.compare.waitForContent()
         let beforeSwitch = await log.commands.count
         for _ in 0..<3 {
             app.select(other.id)

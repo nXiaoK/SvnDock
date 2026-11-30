@@ -71,7 +71,7 @@ protocol IncomingReading: Sendable {
 
 typealias CopyReader = StatusReading & ChangeClassifying & IncomingReading
 
-actor EngineReader: CopyReader {
+actor EngineReader: CopyReader, ContentReading {
     private let root: URL
     private let id: UUID
     private let session: SvnSession
@@ -108,6 +108,48 @@ actor EngineReader: CopyReader {
     func readIncoming() async throws -> IncomingStatus {
         let summary = try await workingCopyEngine().incoming()
         return IncomingStatus(count: summary.entries.count, checkedAt: .now)
+    }
+
+    func readBase(_ target: CompareTarget, limit: Int?) async throws -> ComparedFile {
+        let engine = try await workingCopyEngine()
+        let path = try RelativePath(target.row.path.value)
+        if let limit {
+            let preview = try await engine.basePreview(of: path, limit: limit)
+            return .init(bytes: preview.data, byteCount: preview.byteCount, modifiedAt: target.baseModified)
+        }
+        let bytes = try await engine.baseContent(of: path)
+        return .init(bytes: bytes, byteCount: bytes.count, modifiedAt: target.baseModified)
+    }
+
+    func readKind(_ path: ChangePath) async throws -> CompareTarget.Kind {
+        switch try await workingCopyEngine().nodeKind(of: RelativePath(path.value)) {
+        case .file: .file
+        case .directory: .directory
+        case .unknown: .unknown
+        }
+    }
+
+    func readDescendantCount(_ path: ChangePath) async throws -> Int {
+        try await workingCopyEngine().descendantCount(of: RelativePath(path.value))
+    }
+
+    func readProperties(_ target: CompareTarget, mimeOnly: Bool) async throws -> [ComparedProperty] {
+        let path = try RelativePath(target.row.path.value)
+        let sides = try await workingCopyEngine().comparisonProperties(
+            of: path, base: target.hasBase, working: target.hasWorking, names: mimeOnly ? ["svn:mime-type"] : nil)
+        func values(_ properties: [SVNProperty]) -> [String: ComparedProperty.Value] {
+            Dictionary(properties.map { property in
+                let value = property.binaryValue.map(ComparedProperty.Value.binary) ?? .text(property.value)
+                return (property.name, value)
+            }, uniquingKeysWith: { first, _ in first })
+        }
+        let base = values(sides.base)
+        let working = values(sides.working)
+        return Set(base.keys).union(working.keys).sorted().map { .init(name: $0, base: base[$0], working: working[$0]) }
+    }
+
+    func readPatch(_ path: ChangePath) async throws -> Data {
+        try await workingCopyEngine().rawDiff(of: RelativePath(path.value))
     }
 
     private func workingCopyEngine() async throws -> WorkingCopyEngine {
