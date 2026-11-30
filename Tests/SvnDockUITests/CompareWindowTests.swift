@@ -3,7 +3,6 @@ import CompareKit
 import Observation
 @testable import SvnDockFeatures
 @testable import SvnDockUI
-import SwiftUI
 import Testing
 import TestSupport
 
@@ -128,12 +127,14 @@ struct CompareWindowTests {
         try await select("legacy/gbk.properties", in: copy)
         var options = app.comparisonOptions
         let model = copy.changes.compare
-        let window = WindowSnapshot(ComparisonCanvas(app: app, model: model), appearance: .light, orderForCapture: false)
+        let grid = AlignedTextGridView()
+        let theme = GridTheme(dark: false, increased: false)
+        let window = WindowSnapshot(nativeContent: grid, appearance: .light)
         defer { window.close() }
+        try grid.present(#require(model.display), from: model, options: options, theme: theme)
         await window.layout()
         #expect(!window.window.isVisible)
-        let mountedGrid = try grid(in: window)
-        let mountedPanes = mountedGrid.panes
+        let mountedPanes = grid.panes
 
         let clock = ContinuousClock()
         var bytesReadAt: ContinuousClock.Instant?
@@ -141,13 +142,14 @@ struct CompareWindowTests {
             bufferingPolicy: .bufferingNewest(1)
         )
         model.onBytesRead = { bytesReadAt = clock.now }
-        mountedGrid.onPresented = { installed.yield(($0, clock.now)) }
+        grid.onPresented = { installed.yield(($0, clock.now)) }
         defer {
             model.onBytesRead = nil
-            mountedGrid.onPresented = nil
+            grid.onPresented = nil
         }
         let heartbeat = MainActorHeartbeat()
         let selectedAt = clock.now
+        grid.beginLoad()
         copy.changes.setSelection([ChangePath(path)])
         let selectionReturnedAt = clock.now
         #expect(copy.changes.selection == [ChangePath(path)])
@@ -156,8 +158,9 @@ struct CompareWindowTests {
         var pendingPresentation = presentation.makeAsyncIterator()
         let modelReadyAt = try #require(await pendingPresentation.next())
         let currentDisplay = try #require(model.display)
-        // Wait for production layout. Capture and any explicit layout flushes
-        // run outside the opening benchmark.
+        // Use the production AppKit installation path without waiting for an
+        // offscreen SwiftUI display transaction.
+        grid.present(currentDisplay, from: model, options: options, theme: theme)
         var pendingInstallation = installations.makeAsyncIterator()
         let installation = try #require(await pendingInstallation.next())
         let longestGap = try #require(await heartbeat.stop())
@@ -170,8 +173,7 @@ struct CompareWindowTests {
                   + "native layout \(selectedAt.duration(to: installation.time)); "
                   + "longest heartbeat queued \(selectedAt.duration(to: probe))")
         }
-        let grid = try grid(in: window)
-        #expect(grid === mountedGrid)
+        #expect(window.window.contentView === grid)
         #expect(installation.id == currentDisplay.id)
         #expect(!grid.isHidden)
         #expect(grid.panes.count == 2)
@@ -188,10 +190,10 @@ struct CompareWindowTests {
         options.context = .all
         app.setComparisonOptions(options)
         await model.waitForContent()
-        await window.layoutContent()
+        let display = try #require(model.display)
+        grid.present(display, from: model, options: options, theme: theme)
         await grid.waitForLayoutPreparation()
         await window.layoutContent()
-        let display = try #require(model.display)
         let left = grid.panes[0]
         let right = grid.panes[1]
         #expect(display.rowCount == 2_001)
@@ -244,11 +246,11 @@ struct CompareWindowTests {
         options.wrapsUnified = true
         app.setComparisonOptions(options)
         await model.waitForContent()
+        let unified = try #require(model.display)
+        grid.present(unified, from: model, options: options, theme: theme)
+        await grid.waitForLayoutPreparation()
         await window.layoutContent()
-        let unified = try self.grid(in: window)
-        await unified.waitForLayoutPreparation()
-        await window.layoutContent()
-        let wrapped = try #require(unified.panes.first?.textView)
+        let wrapped = try #require(grid.panes.first?.textView)
         let unifiedLongRow = try #require(model.display?.columns[0].cells.firstIndex { $0.text == longest[...] })
         let longFrame = try #require(wrapped.layoutFrame(at: unifiedLongRow))
         #expect(wrapped.wraps)
@@ -359,18 +361,5 @@ struct CompareWindowTests {
         _ = try await fixture.svn(["add", "--", path])
         _ = try await fixture.svn(["commit", "-m", "comparison geometry text", "--", path])
         try bytes(working).write(to: file)
-    }
-}
-
-@MainActor
-private struct ComparisonCanvas: View {
-    let app: AppModel
-    let model: CompareModel
-
-    var body: some View {
-        if let display = model.layoutDisplay {
-            AlignedTextGrid(display: display, model: model, options: app.comparisonOptions, loading: model.display == nil)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
     }
 }

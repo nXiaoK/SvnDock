@@ -31,12 +31,28 @@ public final class WindowSnapshot {
     public let window: NSWindow
     private let appearance: Appearance
 
-    public init(_ content: some View, appearance: Appearance, size: NSSize = .init(width: 1440, height: 900),
-                orderForCapture: Bool = true) {
+    public convenience init(_ content: some View, appearance: Appearance, size: NSSize = .init(width: 1440, height: 900),
+                            orderForCapture: Bool = true) {
+        self.init(appearance: appearance, size: size, orderForCapture: orderForCapture) {
+            let hosting = NSHostingController(rootView: content)
+            hosting.sceneBridgingOptions = [.toolbars, .title]
+            return hosting
+        }
+    }
+
+    public convenience init(nativeContent: NSView, appearance: Appearance,
+                            size: NSSize = .init(width: 1440, height: 900)) {
+        self.init(appearance: appearance, size: size, orderForCapture: false) {
+            let controller = NSViewController()
+            controller.view = nativeContent
+            return controller
+        }
+    }
+
+    private init(appearance: Appearance, size: NSSize, orderForCapture: Bool,
+                 makeContent: () -> NSViewController) {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.accessory)
-        let hosting = NSHostingController(rootView: content)
-        hosting.sceneBridgingOptions = [.toolbars, .title]
         // Only capture windows are ordered. Unordered native-layout tests
         // can use regular screen coordinates without showing a window.
         let origin = orderForCapture ? NSPoint(x: -30_000, y: -30_000) : .zero
@@ -50,7 +66,7 @@ public final class WindowSnapshot {
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: appearance.name)
         window.toolbarStyle = .unified
-        window.contentViewController = hosting
+        window.contentViewController = makeContent()
         window.setFrame(frame, display: orderForCapture)
         if orderForCapture { window.orderFront(nil) }
         self.window = window

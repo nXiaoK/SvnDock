@@ -53,8 +53,36 @@ jobs:
         run: Scripts/test.sh -c release --skip-build --filter sidebarWithFixtureCounts
 
       - name: Measure comparison in a fresh window test process
+        id: comparison
         if: ${{ !cancelled() && steps.tests.outcome == 'success' }}
         run: Scripts/test.sh -c release --skip-build --filter comparesTwoThousandLinesAndKeepsTheViewportThroughRefreshAndResize
+
+      - name: Diagnose comparison timing failures
+        if: ${{ !cancelled() && steps.comparison.outcome == 'failure' }}
+        shell: bash
+        run: |
+          pattern=comparesTwoThousandLinesAndKeepsTheViewportThroughRefreshAndResize
+          trace="$RUNNER_TEMP/svndock-comparison-sample.txt"
+          profile_log="$RUNNER_TEMP/svndock-comparison-profile.txt"
+          Scripts/test.sh -c release --skip-build --filter "$pattern" > "$profile_log" 2>&1 &
+          tests=$!
+          for attempt in {1..70}; do
+            helper="$(ps -Ao pid=,comm=,args= | awk -v pattern="$pattern" \
+              '$2 ~ /\/swiftpm-testing-helper$/ && /--test-bundle-path/ && /SvnDockUITests/ && index($0, pattern) {print $1; exit}')"
+            if [[ -n "$helper" ]]; then
+              sample "$helper" 8 1 -file "$trace" || true
+              break
+            fi
+            if ! kill -0 "$tests" 2>/dev/null; then break; fi
+            sleep 0.2
+          done
+          wait "$tests" || true
+          awk '/M1 opening timeline|M1 2,000 comparison|M1 3 refreshes/' "$profile_log"
+          if [[ -s "$trace" ]]; then
+            awk '/Thread_[0-9]+: Main Thread/ { main = 1; next }
+                 main && /^    [0-9]+ Thread_/ { exit }
+                 main && /SkyLight|QuartzCore|NSDisplayCycle|SvnDockUITests/ && count++ < 120 { print }' "$trace"
+          fi
 
       - name: Verify comparison snapshots and long-document scrolling
         if: ${{ !cancelled() && steps.tests.outcome == 'success' }}

@@ -17,11 +17,8 @@ struct AlignedTextGrid: NSViewRepresentable {
             grid.beginLoad()
             return
         }
-        let id = display.id
-        grid.onExpand = { [weak model] row, count in model?.expand(row, from: id, by: count) }
-        grid.onScroll = { [weak model] anchor, row in model?.rememberViewport(anchor, firstVisibleRow: row, from: id) }
-        grid.update(display, options: options, theme: GridTheme(dark: scheme == .dark, increased: contrast == .increased),
-                    anchor: model.viewport, request: model.scrollRequest)
+        grid.present(display, from: model, options: options,
+                     theme: GridTheme(dark: scheme == .dark, increased: contrast == .increased))
     }
 }
 
@@ -75,12 +72,15 @@ final class AlignedTextGridView: NSView {
         let theme: GridTheme
     }
 
-    func update(_ display: CompareDisplay, options: ComparisonOptions, theme: GridTheme,
-                anchor: CompareDisplay.Anchor?, request: CompareModel.ScrollRequest?) {
+    func present(_ display: CompareDisplay, from model: CompareModel, options: ComparisonOptions, theme: GridTheme) {
+        let id = display.id
+        onExpand = { [weak model] row, count in model?.expand(row, from: id, by: count) }
+        onScroll = { [weak model] anchor, row in model?.rememberViewport(anchor, firstVisibleRow: row, from: id) }
+        let anchor = model.viewport
         let style = Style(fontSize: options.fontSize,
                           wraps: display.columns.first?.side == .unified && options.wrapsUnified,
                           invisibles: options.showsInvisibles, theme: theme)
-        pendingScroll = request
+        pendingScroll = model.scrollRequest
         if pendingID == display.id, pendingStyle == style {
             if self.display?.id == display.id { applyScrollRequest() }
             return
