@@ -150,8 +150,8 @@ struct Banner: View {
         .lineLimit(1)
         .padding(.horizontal, DesignMetrics.normal)
         .padding(.vertical, DesignMetrics.small)
-        .background(tintsBackground ? background : .clear)
-        .overlay(alignment: .bottom) { Divider() }
+        .background(tintsBackground ? background : .clear, ignoresSafeAreaEdges: [])
+        .overlay(alignment: .bottom) { if tintsBackground { Divider() } }
     }
 
     private var background: Color {

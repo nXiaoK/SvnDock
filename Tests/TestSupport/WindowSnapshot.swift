@@ -73,6 +73,7 @@ public final class WindowSnapshot {
         let window = OffscreenWindow(contentRect: frame, styleMask: style,
                                      backing: .buffered, defer: !orderForCapture)
         window.isReleasedWhenClosed = false
+        window.animationBehavior = .none
         window.appearance = NSAppearance(named: appearance.name)
         window.toolbarStyle = .unified
         window.contentViewController = makeContent()
@@ -111,6 +112,34 @@ public final class WindowSnapshot {
         let file = directory.appendingPathComponent(name + "-" + appearance.rawValue + ".png")
         try data.write(to: file, options: .atomic)
         return file
+    }
+
+    /// Lists what is wrong with the tinted banner drawn directly above `list` in a saved snapshot.
+    /// The banner must be one flat tint that ends at the leading edge of its column.
+    public func bannerDefects(above list: NSView, in png: URL) throws -> [String] {
+        guard let bitmap = NSBitmapImageRep(data: try Data(contentsOf: png)) else { throw CaptureError.pngEncodingFailed }
+        let scale = window.backingScaleFactor
+        let column = list.convert(list.bounds, to: nil)
+        let row = Int((window.frame.height - column.maxY - 4) * scale)
+        func colour(_ x: CGFloat, _ y: Int) -> [Int] {
+            var samples = [Int](repeating: 0, count: bitmap.samplesPerPixel)
+            bitmap.getPixel(&samples, atX: Int(x * scale), y: y)
+            return samples
+        }
+        func matches(_ first: [Int], _ second: [Int]) -> Bool {
+            zip(first, second).allSatisfy { abs($0 - $1) <= 3 }
+        }
+        let tint = colour(column.midX, row)
+        let margin = colour(3, row)
+        let background = colour(3, row + Int(200 * scale))
+        var defects: [String] = []
+        if margin.last == 0 { defects.append("the capture does not fill the window frame") }
+        if matches(tint, background) { defects.append("the banner is not tinted") }
+        if !matches(margin, background) { defects.append("the tint reaches the window margin") }
+        if !stride(from: column.minX + 2, to: column.maxX - 2, by: 1 / scale).allSatisfy({ matches(colour($0, row), tint) }) {
+            defects.append("the tint is interrupted inside the column")
+        }
+        return defects
     }
 
     private func image(of captured: NSWindow) throws -> CGImage {

@@ -334,6 +334,7 @@ BASE 的行尾符全部是同一种 X；工作文件的行尾符全部是另一�
   数据来自夹具），等待模型就绪事件后用 `CGWindowListCreateImage` 抓取窗口本身，写入
   `.build/snapshots/<里程碑>/<名称>-<light|dark>.png`。每个界面切片规定必须产出的快照。
   快照测试同时做结构断言（例如并排两栏的行数相等、第 i 行的纵坐标一致、文本容器不裁切）。
+  带底色的横幅另做像素断言：底色止于所在栏的边缘，内部没有杂线。
 - 普通测试轮次记录耗时，隔离轮次为每个基准启动独立进程、串行执行并断言预算。比较打开和行比较耗时预算使用 Apple Silicon 的
   Release 构建。可用 `Scripts/test.sh --performance --filter <名称>` 单独重测。
   变更列表基准在不分配屏幕缓冲的原生窗口挂载真实变更窗格，完成启动刷新和布局后开始计时。
@@ -375,6 +376,7 @@ func makeOffscreenWindow(_ content: some View, size: NSSize, appearance: NSAppea
                                  styleMask: [.titled, .closable, .resizable, .miniaturizable],
                                  backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
+    window.animationBehavior = .none                         // 否则头几次抓到的是打开动画中缩小的窗口
     window.appearance = NSAppearance(named: appearance)
     window.contentViewController = hosting
     window.setContentSize(size)
@@ -396,7 +398,9 @@ func png(of window: NSWindow) -> Data? {
 }
 ```
 
-- 图像以窗口逻辑尺寸乘以后备缩放比例（Retina 上为 2 倍）保存。macOS 26 若调整无阴影捕获的透明外框，按原像素裁切或补回透明区域。
+- 图像以窗口逻辑尺寸乘以后备缩放比例（Retina 上为 2 倍）保存。必须关闭窗口的打开动画：否则 `orderFront`
+  之后的头几次抓取得到的是动画中缩小约 1.5% 的窗口，四周留出透明边，像素与窗口坐标不再一一对应。
+  尺寸仍有出入时按原像素裁切或补回透明区域。
   附着的 sheet 是另一个窗口，用 `window.attachedSheet` 同样抓取。
 - 抓取前等待模型发出的“就绪”事件，再让主运行循环转一圈完成排版；不要用固定时长的睡眠。
 - 拿不到符号或图像时让测试失败并说明原因，不要静默跳过。

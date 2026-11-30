@@ -66,7 +66,8 @@ struct CopyIssueBanner: View {
                     .padding(.trailing, DesignMetrics.small)
             }
             .font(DesignType.toolbar)
-            .background(DesignColor.badge(.deleted, dark: scheme == .dark, increased: contrast == .increased).background)
+            .background(DesignColor.badge(.deleted, dark: scheme == .dark, increased: contrast == .increased).background,
+                        ignoresSafeAreaEdges: [])
             .overlay(alignment: .bottom) { Divider() }
             if details.contains(issue.id) {
                 VStack(alignment: .leading, spacing: DesignMetrics.tight) {
