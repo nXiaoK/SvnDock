@@ -6,6 +6,7 @@ struct CommitComposer: View {
     @Binding var message: String
     var checkedCount: Int
     var disabledReason: String?
+    var recovery: FileRowAction?
     var recentMessages: [String] = []
     var requiredParentCount = 0
     var lineEndingPreview: CommitLineEndingPreview?
@@ -143,6 +144,10 @@ struct CommitComposer: View {
             HStack(spacing: DesignMetrics.small) {
                 Spacer(minLength: 0)
                 Text(disabledReason).font(DesignType.secondary).foregroundStyle(.secondary)
+                if let recovery {
+                    Button(recovery.title, action: recovery.perform).buttonStyle(.link)
+                        .font(DesignType.secondary).fixedSize()
+                }
                 submitButton
             }
         } else {

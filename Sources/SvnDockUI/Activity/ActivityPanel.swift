@@ -178,6 +178,7 @@ enum ActivityCopy {
         case .checkServer: WorkspaceCopy.checkServer
         case .compare: "读取比较"
         case .copyPatch: "复制补丁"
+        case .readConflict: "读取冲突说明"
         case .commit: WorkspaceCopy.commit
         case .update: WorkspaceCopy.update
         case .add: "添加到 SVN"

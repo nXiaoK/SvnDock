@@ -183,7 +183,16 @@ struct CommitExecutionTests {
                 #expect(try await changedPaths(fixture, revision: 3) == [local])
                 #expect(copy.changes.commitMessage.isEmpty)
             } else {
-                #expect(copy.issues.contains { $0.reason == .conflicted(1) })
+                let conflict = try #require(copy.issues.first { $0.reason == .conflicted(1) })
+                #expect(conflict.path == ChangePath(local))
+                let report = try #require(copy.latestUpdate)
+                copy.showUpdateResult(report)
+                copy.updateResults.select(ChangePath(local))
+                #expect(copy.updateResults.selectedConflict == ChangePath(local))
+                await copy.retry(conflict)?.value
+                await copy.conflict.waitForDescription()
+                #expect(copy.conflict.description?.path == ChangePath(local))
+                #expect(copy.updateResults.report == nil)
                 #expect(copy.changes.commitMessage == "重试过期的文件")
             }
         }

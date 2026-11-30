@@ -7,7 +7,7 @@ Each scenario writes expected.json describing what a correct client must show.
 
     Scripts/fixtures/make-fixtures.py --out /tmp/svndock-fixtures --scenario all
 """
-import argparse, json, os, random, shutil, subprocess, sys, unicodedata
+import argparse, json, os, random, shutil, sqlite3, subprocess, sys, unicodedata
 from datetime import datetime, timedelta, timezone
 
 SVN = os.environ.get("SVNDOCK_SVN_PATH") or shutil.which("svn") or "/opt/homebrew/bin/svn"
@@ -98,7 +98,7 @@ def eol_noise(out, files=2280, flipped=1974, real=4):
     })
 
 
-def conflicts(out):
+def conflicts(out, interrupted=False):
     """Text (with auto-mergeable neighbours), binary, property and tree conflicts."""
     box = Sandbox(out)
     seed = box.checkout("seed")
@@ -133,6 +133,13 @@ def conflicts(out):
     box.svn("propset", "-q", "owner", "team-c", "config/app.properties", cwd=mine)
     edit(mine, "src/Removed.java", [(b'return input + "-0";', b'return input + "-0-local";')])
     box.svn("update", "--accept", "postpone", cwd=mine, check=False)
+    if interrupted:
+        # Capture the persisted state of an interrupted directory update without
+        # relying on when the process happens to finish. Only this fixture is touched.
+        with sqlite3.connect(os.path.join(mine, ".svn", "wc.db")) as database:
+            changed = database.execute(
+                "UPDATE NODES SET presence = 'incomplete' WHERE local_relpath = 'assets' AND op_depth = 0")
+            assert changed.rowcount == 1
     box.write_expected({
         "workingCopy": "wc",
         "textConflicts": ["src/Invoice.java"], "binaryConflicts": ["assets/logo.bin"],
@@ -343,6 +350,7 @@ def main():
     parser.add_argument("--out", required=True, help="directory that receives one sub-directory per scenario")
     parser.add_argument("--scenario", default="all", choices=["all", *SCENARIOS])
     parser.add_argument("--small", action="store_true", help="use 120 eol-noise files or 130 history revisions")
+    parser.add_argument("--interrupted", action="store_true", help="leave an incomplete directory in the conflicts fixture")
     args = parser.parse_args()
     for name, build in SCENARIOS.items():
         if args.scenario not in ("all", name):
@@ -352,6 +360,8 @@ def main():
             build(target, files=120, flipped=100, real=3)
         elif name == "history" and args.small:
             build(target, head=130)
+        elif name == "conflicts":
+            build(target, interrupted=args.interrupted)
         else:
             build(target)
         print("created", target)

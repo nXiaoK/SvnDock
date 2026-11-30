@@ -13,6 +13,7 @@ public final class ChangesModel {
     public let compare: CompareModel
     public var sections: [ChangeSection] { outline.sections }
     public var counts: CopyCounts? { outline.counts }
+    public var hasIncompleteUpdate: Bool { data?.hasIncompleteUpdate == true }
     public var filter: String { options.filter }
     public var style: ChangeViewStyle { options.style }
     public var sort: ChangeSortOrder { options.sort }
@@ -52,6 +53,7 @@ public final class ChangesModel {
     @ObservationIgnored var onDraftChanged: (() -> Void)?
     @ObservationIgnored var onCommitScopeChanged: (() -> Void)?
     @ObservationIgnored var onSelectionChanged: (() -> Void)?
+    @ObservationIgnored var showConflictSelection: ((ChangePath?) -> Void)?
     @ObservationIgnored var canEditDraft: (() -> Bool)?
     @ObservationIgnored var onRefreshFinished: ((Result<Void, any Error>) async -> Void)?
     @ObservationIgnored private(set) var cached: ClassifiedScan?
@@ -117,6 +119,8 @@ public final class ChangesModel {
     }
 
     func localTarget(at path: ChangePath) -> CompareTarget? { data?.comparisonTargets[path] }
+
+    public func isConflicted(_ path: ChangePath) -> Bool { localTarget(at: path)?.row.status == .conflict }
 
     var firstConflict: ChangePath? {
         data?.sections.first { $0.kind == .conflicts }?.rows.min {
@@ -288,7 +292,9 @@ public final class ChangesModel {
     private func updateComparison(rescan: Bool = false) {
         guard comparisonActive else { return }
         let target = selection.count == 1 ? selection.first.flatMap { data?.comparisonTargets[$0] } : nil
-        compare.show(target, paths: data?.changedPaths ?? [], rescan: rescan)
+        let conflict = target?.row.status == .conflict
+        showConflictSelection?(conflict ? target?.row.path : nil)
+        compare.show(conflict ? nil : target, paths: data?.changedPaths ?? [], rescan: rescan)
     }
 
     public func setExpanded(_ node: ChangeNodeID, to expanded: Bool) {

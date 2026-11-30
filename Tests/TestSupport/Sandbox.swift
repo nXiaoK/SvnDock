@@ -34,10 +34,11 @@ public final class Sandbox: Sendable {
 
     deinit { try? FileManager.default.removeItem(at: root) }
 
-    public func fixture(_ scenario: FixtureScenario, small: Bool = false) async throws -> Fixture {
+    public func fixture(_ scenario: FixtureScenario, small: Bool = false, interrupted: Bool = false) async throws -> Fixture {
         let script = Self.repositoryRoot.appendingPathComponent("Scripts/fixtures/make-fixtures.py")
         var arguments = ["python3", script.path, "--out", root.path, "--scenario", scenario.rawValue]
         if small { arguments.append("--small") }
+        if interrupted { arguments.append("--interrupted") }
         let svn = try SVNExecutableLocator().locate()
         _ = try await run(URL(fileURLWithPath: "/usr/bin/env"), arguments,
                           environment: ["SVNDOCK_SVN_PATH": svn.path])

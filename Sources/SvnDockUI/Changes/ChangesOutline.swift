@@ -348,7 +348,8 @@ struct ChangesOutline: NSViewRepresentable {
                 actions = []
             }
             return OutlineCellContent(content: item.content, phase: phase, selected: selected, flat: flat,
-                                      toggle: toggle, quickActions: actions)
+                                      toggle: toggle, quickActions: actions,
+                                      resolveInOrder: { [weak copy] in copy?.showConflicts() })
         }
 
         private func isRequiredLeaf(_ item: Item) -> Bool {
@@ -424,6 +425,9 @@ struct ChangesOutline: NSViewRepresentable {
             guard let outline, let item = outline.item(atRow: row) as? Item, case let .path(path) = item.id else { return nil }
             let paths = outline.selectedRowIndexes.contains(row) ? model.selection : [path]
             let menu = NSMenu()
+            if paths.count == 1, model.isConflicted(path) {
+                menu.addItem(menuItem(ConflictCopy.resolve, action: #selector(showConflict(_:)), value: path))
+            }
             if let includes = model.toggleIncludes(paths) {
                 menu.addItem(menuItem(includes ? "勾选" : "取消勾选", action: #selector(togglePaths(_:)), value: paths))
                 menu.addItem(menuItem("仅提交所选…", action: #selector(onlyPaths(_:)), value: paths))
@@ -501,6 +505,10 @@ struct ChangesOutline: NSViewRepresentable {
             if let row = item.representedObject as? ChangeRow {
                 copy.showFileHistory(row.path, isDirectory: row.isDirectory)
             }
+        }
+
+        @objc private func showConflict(_ item: NSMenuItem) {
+            if let path = item.representedObject as? ChangePath { copy.showConflict(path) }
         }
 
         @objc private func reveal(_ item: NSMenuItem) {

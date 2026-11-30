@@ -9,6 +9,7 @@ struct OutlineCellContent: View {
     let flat: Bool
     var toggle: (() -> Void)?
     var quickActions: [FileRowAction] = []
+    var resolveInOrder: (() -> Void)?
 
     var body: some View {
         switch content {
@@ -17,11 +18,10 @@ struct OutlineCellContent: View {
                 SectionHeader(kind.title, count: count, check: mark.checkState, note: note(for: kind),
                               processing: kind == .changes && phase == .classifying, conflict: kind == .conflicts,
                               toggle: toggle)
-                if kind == .conflicts {
-                    Button("逐个解决") {}
+                if kind == .conflicts, let resolveInOrder {
+                    Button(ConflictCopy.resolveInOrder, action: resolveInOrder)
                         .buttonStyle(.link)
                         .font(DesignType.secondary)
-                        .disabled(true)
                 }
             }
             .padding(.leading, flat ? DesignMetrics.medium : 0)

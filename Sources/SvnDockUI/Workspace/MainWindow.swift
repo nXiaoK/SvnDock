@@ -343,7 +343,11 @@ private struct WorkspaceDetail: View {
                     case 0:
                         OverviewPane(copy: copy, activity: model.activity)
                     case 1:
-                        ComparePane(copy: copy, app: model).id(copy.id)
+                        if let path = copy.changes.selection.first, copy.changes.isConflicted(path) {
+                            ConflictDetailPane(copy: copy, path: path).id(copy.id)
+                        } else {
+                            ComparePane(copy: copy, app: model).id(copy.id)
+                        }
                     default:
                         MultiSelectionPane(copy: copy)
                     }

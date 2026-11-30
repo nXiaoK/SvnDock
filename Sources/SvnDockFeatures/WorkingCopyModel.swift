@@ -14,6 +14,7 @@ public final class WorkingCopyModel: Identifiable {
     public let changes: ChangesModel
     public let history: HistoryModel
     public let updateResults: UpdateResultsModel
+    public let conflict: ConflictModel
     public var localURL: URL { URL(fileURLWithPath: localPath, isDirectory: true) }
 
     public var phase: ChangesModel.Phase { changes.phase }
@@ -30,6 +31,10 @@ public final class WorkingCopyModel: Identifiable {
         isManaged && committer != nil && changes.commitBlock == nil && !hasUnconfirmedDraft
     }
     public var canUpdate: Bool { isManaged && updater != nil && operation == nil }
+    public var commitConflictCount: Int {
+        guard changes.commitBlock == .nothingChecked, let counts else { return 0 }
+        return counts.conflicts
+    }
     public var canStopManaging: Bool { isManaged && operation == nil }
     private(set) var isManaged = true
     public private(set) var latestUpdate: CopyUpdateReport?
@@ -92,6 +97,7 @@ public final class WorkingCopyModel: Identifiable {
         incoming = restored.state.incoming
         persistedDraft = restored.state.draft ?? .init()
         changes = ChangesModel(restored: restored, reader: reader, slots: slots, activity: activity)
+        conflict = ConflictModel(reader: reader as? any ConflictReading, activity: activity)
         history = HistoryModel(root: URL(fileURLWithPath: localPath, isDirectory: true),
                                reader: reader as? any HistoryReading, revisionReader: reader as? any RevisionHistoryReading,
                                blameReader: reader as? any BlameReading,
@@ -112,6 +118,7 @@ public final class WorkingCopyModel: Identifiable {
         changes.onDraftChanged = { [weak self] in self?.saveDraftAfterDebounce() }
         changes.onCommitScopeChanged = { [weak self] in self?.refreshLineEndingPreview() }
         changes.onSelectionChanged = { [weak self] in self?.dismissOperationDetail() }
+        changes.showConflictSelection = { [weak conflict] in conflict?.select($0) }
         changes.canEditDraft = { [weak self] in self?.isManaged == true && self?.operation == nil }
         changes.onRefreshFinished = { [weak self] result in
             self?.operationFinished(.refresh, result: result)
@@ -267,7 +274,7 @@ public final class WorkingCopyModel: Identifiable {
         guard canRecover(issue) else { return nil }
         switch issue.recovery {
         case .resolveConflicts:
-            return showConflicts()
+            return showConflicts(preferred: issue.path)
         case .editAndRetry:
             setMode(.changes)
             changes.requestCommitFocus()
@@ -316,6 +323,7 @@ public final class WorkingCopyModel: Identifiable {
         switch issue.action {
         case .refresh: return changes.refresh()
         case .checkServer: return checkServer()
+        case .readConflict: return conflict.retry()
         case .history: return history.retryPage()
         case .blame: return history.blame.retry()
         case .revisionDetail, .revisionRange, .historyComparison, .revisionPatch: return history.detail.retry(issue.action)
@@ -345,20 +353,27 @@ public final class WorkingCopyModel: Identifiable {
         }
     }
 
-    private func showConflicts() -> Task<Void, Never>? {
+    public func showConflict(_ path: ChangePath) {
+        guard isManaged, changes.isConflicted(path) else { return }
         setMode(.changes)
-        dismissOperationDetail()
-        if selectFirstConflict() { return nil }
+        changes.revealSection(.conflicts)
+        changes.setSelection([path])
+    }
+
+    @discardableResult
+    public func showConflicts(preferred: ChangePath? = nil) -> Task<Void, Never>? {
+        guard isManaged else { return nil }
+        if selectConflict(preferred: preferred) { return nil }
         return Task {
             await self.changes.refresh().value
-            _ = self.selectFirstConflict()
+            _ = self.selectConflict(preferred: preferred)
         }
     }
 
-    private func selectFirstConflict() -> Bool {
-        guard let path = changes.firstConflict else { return false }
-        changes.revealSection(.conflicts)
-        changes.setSelection([path])
+    private func selectConflict(preferred: ChangePath?) -> Bool {
+        let current = preferred.flatMap { changes.isConflicted($0) ? $0 : nil }
+        guard let path = current ?? changes.firstConflict else { return false }
+        showConflict(path)
         return true
     }
 
@@ -493,7 +508,8 @@ public final class WorkingCopyModel: Identifiable {
             && intent.noise.isSubset(of: candidates.noise.union(candidates.actual))
         guard conflicts.isEmpty, ready else {
             let reason: CopyIssue.Reason = conflicts.isEmpty ? .changedOnDisk : .conflicted(max(conflicts.count, counts?.conflicts ?? 0))
-            issues.insert(CopyIssue(action: .commit, reason: reason), at: 0)
+            let path = conflicts.min { $0.value.utf8.lexicographicallyPrecedes($1.value.utf8) }
+            issues.insert(CopyIssue(action: .commit, reason: reason, path: path), at: 0)
             return false
         }
         return true

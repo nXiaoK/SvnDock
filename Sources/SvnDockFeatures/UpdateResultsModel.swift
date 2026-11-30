@@ -74,6 +74,12 @@ public struct CopyUpdateReport: Identifiable, Codable, Equatable, Sendable {
 public final class UpdateResultsModel {
     public private(set) var report: CopyUpdateReport?
     public private(set) var selectedPath: ChangePath?
+    public var selectedConflict: ChangePath? {
+        guard let selectedPath,
+              report?.groups.first(where: { $0.action == .conflicted })?.items.contains(where: { $0.path == selectedPath }) == true
+        else { return nil }
+        return selectedPath
+    }
     public let compare: CompareModel
 
     private let store: WorkingCopyStateStore

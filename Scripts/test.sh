@@ -45,6 +45,7 @@ svndock_isolated /bin/bash -euo pipefail -c '
     capturesFileHistoryAndBlame
     capturesComparisonBetweenTwoNativeSelections
     capturesReverseMergeConfirmation
+    capturesConflictDescription
   )
   separate_appearances=(
     capturesMissingSectionAndRevertLight

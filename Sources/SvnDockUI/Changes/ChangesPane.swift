@@ -13,6 +13,11 @@ struct ChangesPane: View {
             CopyIssueBanner(copy: copy, app: app)
             CommitNotice(copy: copy)
             UpdateResultBanner(copy: copy)
+            if model.hasIncompleteUpdate {
+                Banner(.warning, "上次更新没有完成", actionTitle: "继续更新",
+                       action: { copy.update() }, actionEnabled: copy.canUpdate)
+                    .accessibilityIdentifier("incomplete-update")
+            }
             if model.outline.roots.isEmpty {
                 empty
             } else {
@@ -24,6 +29,8 @@ struct ChangesPane: View {
             }
             CommitComposer(message: Binding(get: { model.commitMessage }, set: model.setCommitMessage),
                            checkedCount: model.checkedCount, disabledReason: commitDisabledReason,
+                           recovery: copy.commitConflictCount > 0
+                               ? .init(title: "解决冲突") { copy.showConflicts(preferred: model.selection.first) } : nil,
                            recentMessages: model.recentCommitMessages, requiredParentCount: model.requiredParentCount,
                            lineEndingPreview: copy.lineEndingPreview,
                            keepLineEndings: Binding(get: { model.keepsRepositoryLineEndings },
@@ -37,6 +44,7 @@ struct ChangesPane: View {
     }
 
     private var commitDisabledReason: String? {
+        if copy.commitConflictCount > 0 { return "有冲突需要解决" }
         if let block = model.commitBlock { return block.title }
         if copy.hasUnconfirmedDraft { return "请先核对上次提交" }
         return copy.canCommit ? nil : "暂时无法提交"

@@ -62,8 +62,8 @@ public struct CopyIssue: Identifiable, Sendable {
     init?(error: any Error, action: ActivityAction, path: ChangePath? = nil, conflictCount: Int = 0) {
         guard !Task.isCancelled, !(error is CancellationError) else { return nil }
         self.action = action
-        self.path = path
         let svnError = error as? SvnError
+        self.path = path ?? (svnError?.kind == .conflicted ? svnError?.paths.first.map { ChangePath($0.value) } : nil)
         authenticationRealm = svnError?.authenticationRealm
         hookOutput = svnError?.hookOutput
         lockOwner = svnError?.lockOwner

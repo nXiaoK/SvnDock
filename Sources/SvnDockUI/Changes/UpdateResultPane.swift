@@ -30,6 +30,11 @@ struct UpdateResultPane: View {
             } else {
                 paths
                 Divider()
+                if let path = model.selectedConflict, copy.changes.isConflicted(path) {
+                    PaneHeader("此文件有冲突", symbol: "exclamationmark.triangle") {
+                        Button(ConflictCopy.resolve) { copy.showConflict(path) }.buttonStyle(.link)
+                    }
+                }
                 if model.selectedPath != nil {
                     ComparePane(copy: copy, app: app, context: .update)
                 } else {

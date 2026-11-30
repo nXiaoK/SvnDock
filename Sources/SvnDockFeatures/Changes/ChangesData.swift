@@ -163,6 +163,7 @@ struct ChangesData: Sendable {
     let sections: [ChangeSection]
     let paths: Set<ChangePath>
     let counts: CopyCounts?
+    let hasIncompleteUpdate: Bool
     let provisional: Bool
     let comparisonTargets: [ChangePath: CompareTarget]
     let changedPaths: [ChangePath]
@@ -172,7 +173,9 @@ struct ChangesData: Sendable {
         self.provisional = provisional
         var bySection: [ChangeSectionKind: [ChangeRow]] = [:]
         var targets: [ChangePath: CompareTarget] = [:]
+        var incomplete = false
         for entry in scan.status.entries where entry.isFileExternal != true && entry.status != .external {
+            if entry.status == .incomplete { incomplete = true }
             guard let relative = entry.relativePath,
                   let row = Self.row(entry, relative, nature: natures[relative]),
                   targets[row.change.path] == nil else { continue }
@@ -186,6 +189,7 @@ struct ChangesData: Sendable {
             return ChangeSection(kind: kind, rows: rows)
         }
         self.sections = sections
+        hasIncompleteUpdate = incomplete
         commitCandidates = CommitCandidates(provisional ? [] : sections)
         paths = Set(sections.flatMap { $0.rows.map(\.path) })
         comparisonTargets = targets
