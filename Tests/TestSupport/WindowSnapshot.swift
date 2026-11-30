@@ -60,6 +60,8 @@ public final class WindowSnapshot {
 
     private init(appearance: Appearance, size: NSSize, orderForCapture: Bool,
                  makeContent: () -> NSViewController) {
+        // Machines without a trackpad reserve room for legacy scrollers. Keep layouts comparable across hosts.
+        UserDefaults.standard.setVolatileDomain(["AppleShowScrollBars": "WhenScrolling"], forName: UserDefaults.argumentDomain)
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.accessory)
         // Only capture windows are ordered. Unordered native-layout tests
