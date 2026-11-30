@@ -40,7 +40,9 @@ inbox/<request-id>.json           Finder 发给主 App 的命令
   "workingCopies": [ { "id": "UUID", "path": "/abs/path", "name": "显示名", "order": 0 } ] }
 ```
 
-首次运行从旧的 `../registered-roots.json`（schemaVersion 1）导入 id、路径和显示名。
+只有 `registry.json` 不存在时，才从旧的 `../registered-roots.json`（schemaVersion 1）导入启用的项目，
+按原顺序保留 id、路径和显示名。未设置显示名时使用目录名；已停用的项目保留在旧文件中。
+导入不修改旧文件。无法解码或版本更新的新登记表保持原状。
 
 ### 3.2 角标快照
 

@@ -17,7 +17,8 @@ let package = Package(
         .target(name: "TestSupport", dependencies: ["SvnKit", "SvnDockShared"],
                 path: "Tests/TestSupport", swiftSettings: strict),
         .testTarget(name: "SvnKitTests", dependencies: ["SvnKit", "SvnDockShared", "TestSupport"],
-                    swiftSettings: strict)
+                    swiftSettings: strict),
+        .testTarget(name: "SvnDockSharedTests", dependencies: ["SvnDockShared", "TestSupport"], swiftSettings: strict)
     ],
     swiftLanguageModes: [.v6]
 )
