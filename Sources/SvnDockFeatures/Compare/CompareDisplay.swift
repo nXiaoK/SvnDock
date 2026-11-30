@@ -36,8 +36,19 @@ public struct ComparisonOptions: Codable, Equatable, Sendable {
 }
 
 public struct CompareDisplay: Sendable {
-    public enum Side: Sendable, Equatable { case base, working, unified }
-    public enum RowKind: Sendable, Equatable { case equal, added, removed, placeholder, fold(Int) }
+    public enum Side: Sendable, Equatable { case base, working, unified, mine, result, theirs }
+    public enum MergeTone: Sendable, Equatable { case automatic, conflict, resolved }
+    public enum RowKind: Sendable, Equatable {
+        case equal, added, removed, placeholder, fold(Int)
+        case merge(MergeTone, placeholder: Bool)
+
+        public var isPlaceholder: Bool {
+            switch self {
+            case .placeholder, .merge(_, placeholder: true): true
+            default: false
+            }
+        }
+    }
 
     public struct Cell: Sendable {
         public let kind: RowKind

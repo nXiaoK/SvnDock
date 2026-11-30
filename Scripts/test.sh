@@ -32,6 +32,7 @@ svndock_isolated /bin/bash -euo pipefail -c '
     commitsExactlyTheDefaultScopeAndPreservesRepositoryLineEndings
     checksIncomingAndReopensTheBeforeAndAfterComparison
     historyPagesAndDetailsStayWithinMainActorBudget
+    opensAndNavigatesLargeMergeWithinMainActorBudget
     comparesFiftyThousandLinesWithinBudget
   )
   window_snapshots=(
@@ -46,6 +47,7 @@ svndock_isolated /bin/bash -euo pipefail -c '
     capturesComparisonBetweenTwoNativeSelections
     capturesReverseMergeConfirmation
     capturesConflictDescription
+    capturesAlignedMergeDecisions
   )
   separate_appearances=(
     capturesMissingSectionAndRevertLight
@@ -60,7 +62,7 @@ svndock_isolated /bin/bash -euo pipefail -c '
     capturesRecoveryBannersDark
   )
   # These native windows need fresh Swift Testing hosts on macOS 26.
-  isolated_pattern="$(IFS="|"; echo "${window_snapshots[*]}|${separate_appearances[*]}|CompareWindowTests|sidebarWithFixtureCounts|historyPagesAndDetailsStayWithinMainActorBudget")"
+  isolated_pattern="$(IFS="|"; echo "${window_snapshots[*]}|${separate_appearances[*]}|CompareWindowTests|sidebarWithFixtureCounts|historyPagesAndDetailsStayWithinMainActorBudget|opensAndNavigatesLargeMergeWithinMainActorBudget")"
   swift test --disable-sandbox "$@" --skip "$isolated_pattern"
 
   verify_report() {

@@ -165,6 +165,38 @@ def missing(out):
                         "missingAdditions": ["pending.txt"]})
 
 
+def merge_layout(out, size=2000, conflict_count=20):
+    """Two text conflicts, including one document with evenly separated conflict blocks."""
+    box = Sandbox(out)
+    seed = box.checkout("seed")
+    target, next_target = "src/Rules.txt", "src/RulesAgain.txt"
+    base = [f"rule {index:04d} = keep" for index in range(size)]
+    base[4] = "rule 0004 = " + ("宽字符 · " * 36 + "last" if size == 2000 else "校验中文 · exact match")
+    write(os.path.join(seed, target), "\n".join(base) + "\n")
+    write(os.path.join(seed, next_target), "previous\n")
+    box.svn("add", "-q", "src", cwd=seed)
+    box.commit(seed, "base")
+    mine, theirs = box.checkout("wc"), box.checkout("theirs")
+    local, incoming = base.copy(), base.copy()
+    for index in range(conflict_count):
+        position = (2 * index + 1) * size // (2 * conflict_count)
+        local[position] = f"rule {position:04d} = use local policy"
+        incoming[position] = f"rule {position:04d} = use repository policy"
+    local[8] = "rule 0008 = keep local comment"
+    incoming[2] = "rule 0002 = apply upstream default"
+    if size == 2000:
+        for position in range(12, size, 12):
+            if local[position] == base[position]:
+                local[position] += "  # local note"
+    for wc, lines, second in [(mine, local, "local"), (theirs, incoming, "repository")]:
+        write(os.path.join(wc, target), "\n".join(lines) + "\n")
+        write(os.path.join(wc, next_target), second + "\n")
+    box.commit(theirs, "incoming rules")
+    box.svn("update", "--accept", "postpone", cwd=mine, check=False)
+    box.write_expected({"workingCopy": "wc", "textConflicts": [target, next_target],
+                        "textConflictBlocks": conflict_count, "lineCount": size})
+
+
 def unicode_and_encodings(out):
     """File names that must reach svn byte-for-byte, and non-UTF-8 text content."""
     box = Sandbox(out)
@@ -342,14 +374,14 @@ def history(out, head=1000):
 
 
 SCENARIOS = {"eol-noise": eol_noise, "conflicts": conflicts, "missing": missing,
-             "unicode": unicode_and_encodings, "incoming": incoming, "history": history}
+             "unicode": unicode_and_encodings, "incoming": incoming, "history": history, "merge-layout": merge_layout}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", required=True, help="directory that receives one sub-directory per scenario")
     parser.add_argument("--scenario", default="all", choices=["all", *SCENARIOS])
-    parser.add_argument("--small", action="store_true", help="use 120 eol-noise files or 130 history revisions")
+    parser.add_argument("--small", action="store_true", help="generate a smaller eol-noise, history, or merge-layout fixture")
     parser.add_argument("--interrupted", action="store_true", help="leave an incomplete directory in the conflicts fixture")
     args = parser.parse_args()
     for name, build in SCENARIOS.items():
@@ -362,6 +394,8 @@ def main():
             build(target, head=130)
         elif name == "conflicts":
             build(target, interrupted=args.interrupted)
+        elif name == "merge-layout" and args.small:
+            build(target, size=48, conflict_count=2)
         else:
             build(target)
         print("created", target)

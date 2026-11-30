@@ -10,6 +10,17 @@ enum SafeFileWriter {
         }
     }
 
+    static func observe(_ path: RelativePath, in root: URL, limit: Int = .max) throws -> ConflictFileObservation {
+        try withFile(path, in: root) { directory, name, source, original in
+            let fingerprint = WorkingFileFingerprint(original)
+            let bytes = fingerprint.size <= limit ? try contents(of: source) : nil
+            var current = stat()
+            guard fstatat(directory, name, &current, AT_SYMLINK_NOFOLLOW) == 0,
+                  current.st_nlink == 1, WorkingFileFingerprint(current) == fingerprint else { throw changed(path) }
+            return .init(path: path, bytes: bytes, fingerprint: fingerprint)
+        }
+    }
+
     static func snapshot(_ path: RelativePath, in root: URL, to target: URL) throws -> Int {
         try withFile(path, in: root) { _, _, source, original in
             if fclonefileat(source, AT_FDCWD, target.path, UInt32(CLONE_NOOWNERCOPY)) != 0 {

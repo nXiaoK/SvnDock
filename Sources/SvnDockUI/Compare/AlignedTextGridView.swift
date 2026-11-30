@@ -31,10 +31,13 @@ final class AlignedTextGridView: NSView {
     private(set) var panes: [TextGridPane] = []
     private let ruler = CompareRulerView()
     private var display: CompareDisplay?
+    private var mergeDisplay: MergeDisplay?
+    private(set) var mergeControls: MergeGridControls?
     private var pendingID: UUID?
     private var pendingStyle: Style?
     private var preparation: Task<Void, Never>?
     private var pendingScroll: CompareModel.ScrollRequest?
+    private var pendingMergeScroll: MergeModel.ScrollRequest?
     private var scrollRequest: UUID?
     private var isSynchronizing = false
     private var bodyWidth: CGFloat = 0
@@ -44,6 +47,7 @@ final class AlignedTextGridView: NSView {
     private var hoveredHunk: Int?
     private(set) var hunkRevertButton: NSButton?
     var onExpand: ((Int, Int?) -> Void)?
+    var onRowClick: ((Int) -> Void)?
     var onScroll: ((CompareDisplay.Anchor?, Int) -> Void)?
     var onPresented: ((UUID) -> Void)?
 
@@ -166,23 +170,62 @@ final class AlignedTextGridView: NSView {
                           wraps: display.columns.first?.side == .unified && options.wrapsUnified,
                           invisibles: options.showsInvisibles, theme: theme, context: context)
         pendingScroll = model.scrollRequest
-        if pendingID == display.id, pendingStyle == style {
-            if self.display?.id == display.id { applyScrollRequest() }
+        present(.comparison(display, anchor), style: style)
+    }
+
+    func present(_ display: MergeDisplay, from model: MergeModel, fontSize: Int, theme: GridTheme) {
+        if mergeControls == nil { mergeControls = MergeGridControls() }
+        mergeControls?.resolve = { [weak model] block, choice in model?.resolve(block, with: choice) }
+        mergeControls?.currentBlock = model.currentBlock
+        onRowClick = { [weak model] in model?.select(row: $0, of: display.id) }
+        onExpand = { [weak model] row, _ in model?.expand(row: row, of: display.id) }
+        pendingMergeScroll = model.scrollRequest
+        let style = Style(fontSize: fontSize, wraps: false, invisibles: false, theme: theme, context: .changes)
+        present(.merge(display), style: style)
+    }
+
+    private enum Content {
+        case comparison(CompareDisplay, CompareDisplay.Anchor?)
+        case merge(MergeDisplay)
+
+        var id: UUID {
+            switch self {
+            case .comparison(let display, _): display.id
+            case .merge(let display): display.id
+            }
+        }
+
+        var columns: [CompareDisplay.Column] {
+            switch self {
+            case .comparison(let display, _): display.columns
+            case .merge(let display): display.columns
+            }
+        }
+    }
+
+    private func present(_ content: Content, style: Style) {
+        let installed = display?.id ?? mergeDisplay?.id
+        if pendingID == content.id, pendingStyle == style {
+            if installed == content.id {
+                applyScrollRequest()
+                if let mergeDisplay { mergeControls?.layout(mergeDisplay, in: self) }
+            }
             return
         }
-        if self.display?.id != display.id { hideContent() }
-        pendingID = display.id
+        if installed != content.id { hideContent() }
+        pendingID = content.id
         pendingStyle = style
         preparation?.cancel()
-        if display.rowCount <= DesignMetrics.synchronousGridRows {
-            let prepared = display.columns.map { PreparedGridText($0, size: style.fontSize, wraps: style.wraps,
+        let columns = content.columns
+        if (columns.first?.cells.count ?? 0) <= DesignMetrics.synchronousGridRows {
+            let prepared = columns.map { PreparedGridText($0, size: style.fontSize, wraps: style.wraps,
                                                                    invisibles: style.invisibles, theme: style.theme) }
-            install(display, prepared: prepared, anchor: anchor)
+            install(content, prepared: prepared)
             preparation = nil
         } else {
             preparation = Task { [weak self] in
                 let columns = await withTaskGroup(of: (Int, PreparedGridText).self) { group in
-                    for (index, column) in display.columns.enumerated() {
+                    for (index, column) in columns.enumerated() {
                         group.addTask {
                             let prepared = await PreparedGridText.prepare(column, size: style.fontSize, wraps: style.wraps,
                                                                           invisibles: style.invisibles, theme: style.theme)
@@ -194,19 +237,34 @@ final class AlignedTextGridView: NSView {
                     return columns.sorted { $0.0 < $1.0 }.map(\.1)
                 }
                 guard !Task.isCancelled else { return }
-                self?.install(display, prepared: columns, anchor: anchor)
+                self?.install(content, prepared: columns)
             }
         }
     }
 
     func waitForLayoutPreparation() async { await preparation?.value }
 
-    private func install(_ display: CompareDisplay, prepared: [PreparedGridText], anchor: CompareDisplay.Anchor?) {
+    private func install(_ content: Content, prepared: [PreparedGridText]) {
         let origin = panes.first?.scrollView.contentView.bounds.origin ?? .zero
-        let sameContent = self.display?.id == display.id
+        let oldMerge = mergeDisplay
+        let oldRow = firstVisibleRow
+        let sameContent = (display?.id ?? mergeDisplay?.id) == content.id
         let selected = sameContent ? panes.map { $0.textView.selectedRanges } : []
         isSynchronizing = true
-        self.display = display
+        let changes: [Range<Int>]
+        let anchor: CompareDisplay.Anchor?
+        switch content {
+        case .comparison(let display, let viewport):
+            self.display = display
+            mergeDisplay = nil
+            changes = display.changes
+            anchor = viewport
+        case .merge(let display):
+            self.display = nil
+            mergeDisplay = display
+            changes = display.changes
+            anchor = nil
+        }
         let reusesPanes = panes.count == prepared.count && zip(panes, prepared).allSatisfy { pane, column in
             pane.side == column.column.side
         }
@@ -223,12 +281,20 @@ final class AlignedTextGridView: NSView {
             pane.textView.selectedRanges = ranges
         }
         bodyWidth = prepared.map(\.neededWidth).max() ?? 0
-        if let first = prepared.first { ruler.update(display, rowHeight: first.rowHeight, theme: first.theme) }
+        if let first = prepared.first {
+            ruler.update(rows: first.column.cells.count, changes: changes, rowHeight: first.rowHeight, theme: first.theme)
+        }
         isHidden = false
         needsLayout = true
         layoutSubtreeIfNeeded()
-        if let anchor {
+        if let anchor, let display {
             move(to: display.row(for: anchor), fraction: anchor.fraction, x: origin.x)
+        } else if let mergeDisplay, let oldMerge, mergeDisplay.session == oldMerge.session,
+                  let oldBlock = oldMerge.blocks(in: oldRow..<(oldRow + 1)).first,
+                  mergeDisplay.blocks.indices.contains(oldBlock.id) {
+            let range = mergeDisplay.blocks[oldBlock.id].rows
+            let offset = min(range.count - 1, oldRow - oldBlock.rows.lowerBound)
+            move(to: range.lowerBound + offset, fraction: 0, x: origin.x)
         } else if reusesPanes {
             for pane in panes { scroll(pane, to: .zero) }
         }
@@ -236,7 +302,7 @@ final class AlignedTextGridView: NSView {
         isSynchronizing = false
         updateDecorations()
         rememberViewport()
-        onPresented?(display.id)
+        onPresented?(content.id)
     }
 
     private func replacePanes(with prepared: [PreparedGridText]) {
@@ -248,6 +314,7 @@ final class AlignedTextGridView: NSView {
         panes = prepared.map { content in
             let pane = TextGridPane(content)
             pane.textView.onExpand = { [weak self] row, count in self?.onExpand?(row, count) }
+            pane.textView.onRowClick = { [weak self] row in self?.onRowClick?(row) }
             let clip = pane.scrollView.contentView
             clip.postsBoundsChangedNotifications = true
             NotificationCenter.default.addObserver(self, selector: #selector(scrolled(_:)),
@@ -258,6 +325,18 @@ final class AlignedTextGridView: NSView {
     }
 
     private func applyScrollRequest() {
+        if let mergeDisplay {
+            guard let request = pendingMergeScroll, request.id != scrollRequest,
+                  mergeDisplay.blocks.indices.contains(request.block), let pane = panes.first else { return }
+            scrollRequest = request.id
+            let row = mergeDisplay.blocks[request.block].rows.lowerBound
+            let visible = pane.scrollView.documentVisibleRect
+            let target = pane.textView.rowFrame(row)
+            if visible.minY > target.minY || visible.maxY < target.maxY {
+                move(to: max(0, row - 3), fraction: 0, x: visible.minX)
+            }
+            return
+        }
         guard let request = pendingScroll, request.id != scrollRequest,
               let origin = panes.first?.scrollView.contentView.bounds.origin else { return }
         scrollRequest = request.id
@@ -271,21 +350,38 @@ final class AlignedTextGridView: NSView {
         isSynchronizing = true
         let origin = panes[0].scrollView.contentView.bounds.origin
         let rulerWidth = DesignMetrics.compareRulerWidth
-        let width = max(0, bounds.width - rulerWidth - CGFloat(panes.count - 1) * DesignMetrics.paneSeparator)
+        let separator = mergeDisplay == nil ? DesignMetrics.paneSeparator : DesignMetrics.mergeGutterWidth
+        let width = max(0, bounds.width - rulerWidth - CGFloat(panes.count - 1) * separator)
         let scale = window?.backingScaleFactor ?? 1
         let paneWidth = floor(width * scale / CGFloat(panes.count)) / scale
         for (index, pane) in panes.enumerated() {
-            let x = CGFloat(index) * (paneWidth + DesignMetrics.paneSeparator)
+            let x = CGFloat(index) * (paneWidth + separator)
             pane.frame = NSRect(x: x, y: 0, width: paneWidth, height: bounds.height)
             pane.place(sharedWidth: bodyWidth)
             scroll(pane, to: origin)
         }
-        ruler.frame = NSRect(x: bounds.width - rulerWidth, y: 0, width: rulerWidth, height: bounds.height)
+        let rulerX = panes.last?.frame.maxX ?? bounds.width - rulerWidth
+        ruler.frame = NSRect(x: rulerX, y: 0, width: bounds.width - rulerX, height: bounds.height)
         isSynchronizing = wasSynchronizing
         updateDecorations()
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        if mergeDisplay != nil {
+            NSColor.controlBackgroundColor.setFill()
+            for (pane, next) in zip(panes, panes.dropFirst()) {
+                NSRect(x: pane.frame.maxX, y: 0, width: next.frame.minX - pane.frame.maxX,
+                       height: bounds.height).intersection(dirtyRect).fill()
+            }
+            NSColor.separatorColor.setFill()
+            for (pane, next) in zip(panes, panes.dropFirst()) {
+                for x in [pane.frame.maxX, next.frame.minX - DesignMetrics.paneSeparator] {
+                    NSRect(x: x, y: 0, width: DesignMetrics.paneSeparator, height: bounds.height)
+                        .intersection(dirtyRect).fill()
+                }
+            }
+            return
+        }
         NSColor.separatorColor.setFill()
         for pane in panes.dropLast() {
             NSRect(x: pane.frame.maxX, y: 0, width: DesignMetrics.paneSeparator,
@@ -362,6 +458,10 @@ final class AlignedTextGridView: NSView {
             ruler.viewport = max(0, min(1, visible.minY / height)) ... max(0, min(1, visible.maxY / height))
         }
         if let pointer { updateHunkHover(at: pointer) }
+        if let mergeDisplay {
+            for pane in panes { pane.textView.hatchOrigin = pane.gutter.width - pane.scrollView.documentVisibleRect.minX }
+            mergeControls?.layout(mergeDisplay, in: self)
+        }
     }
 }
 
@@ -410,6 +510,7 @@ final class TextGridPane: NSView {
     func replaceDocument(with content: PreparedGridText) {
         let replacement = GridTextView(content)
         replacement.onExpand = textView.onExpand
+        replacement.onRowClick = textView.onRowClick
         textView = replacement
         gutter.install(content.column, text: replacement, theme: content.theme)
         scrollView.documentView = replacement
@@ -484,7 +585,7 @@ final class GridGutterView: NSView {
                 fill.setFill()
                 frame.fill()
             }
-            if cell.kind == .placeholder { theme.drawPlaceholder(frame, clip: dirty) }
+            if cell.kind.isPlaceholder { theme.drawPlaceholder(frame, clip: dirty) }
             if case .fold = cell.kind { continue }
 
             let ink: NSColor
@@ -536,9 +637,9 @@ private final class CompareRulerView: NSView {
 
     override var isFlipped: Bool { true }
 
-    func update(_ display: CompareDisplay, rowHeight: CGFloat, theme: GridTheme) {
-        changes = display.changes
-        rowCount = display.rowCount
+    func update(rows: Int, changes: [Range<Int>], rowHeight: CGFloat, theme: GridTheme) {
+        self.changes = changes
+        rowCount = rows
         self.rowHeight = rowHeight
         ink = theme.ink(.modified)
         drawnSize = .zero

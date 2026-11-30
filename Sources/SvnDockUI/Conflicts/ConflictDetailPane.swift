@@ -21,6 +21,11 @@ struct ConflictDetailPane: View {
                                 Text(ConflictCopy.explanation(source)).font(DesignType.body)
                             }
                         }
+                        if details.sources.map(\.kind) == [.text] {
+                            Button(ConflictCopy.resolve, action: copy.openConflictResolution)
+                                .buttonStyle(.borderedProminent)
+                                .accessibilityIdentifier("open-conflict-resolution")
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(DesignMetrics.large)

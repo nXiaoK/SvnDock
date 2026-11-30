@@ -15,6 +15,7 @@ public final class WorkingCopyModel: Identifiable {
     public let history: HistoryModel
     public let updateResults: UpdateResultsModel
     public let conflict: ConflictModel
+    public let merge: MergeModel
     public var localURL: URL { URL(fileURLWithPath: localPath, isDirectory: true) }
 
     public var phase: ChangesModel.Phase { changes.phase }
@@ -98,6 +99,7 @@ public final class WorkingCopyModel: Identifiable {
         persistedDraft = restored.state.draft ?? .init()
         changes = ChangesModel(restored: restored, reader: reader, slots: slots, activity: activity)
         conflict = ConflictModel(reader: reader as? any ConflictReading, activity: activity)
+        merge = MergeModel(reader: reader as? any MergeReading, activity: activity)
         history = HistoryModel(root: URL(fileURLWithPath: localPath, isDirectory: true),
                                reader: reader as? any HistoryReading, revisionReader: reader as? any RevisionHistoryReading,
                                blameReader: reader as? any BlameReading,
@@ -358,6 +360,12 @@ public final class WorkingCopyModel: Identifiable {
         setMode(.changes)
         changes.revealSection(.conflicts)
         changes.setSelection([path])
+    }
+
+    public func openConflictResolution() {
+        guard isManaged, let details = conflict.description, changes.isConflicted(details.path),
+              details.sources.map(\.kind) == [.text], !merge.isPresented else { return }
+        merge.open(details.path)
     }
 
     @discardableResult

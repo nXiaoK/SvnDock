@@ -134,10 +134,10 @@ public struct SVNConflictSource: Codable, Hashable, Sendable {
     public let incoming: SVNConflictVersion?
 }
 
-public struct ConflictDescription: Sendable {
+public struct ConflictDescription: Equatable, Sendable {
     public enum Kind: String, Hashable, Sendable { case text, binary, property, tree }
 
-    public struct Artifacts: Sendable {
+    public struct Artifacts: Equatable, Sendable {
         public let base: URL
         public let mine: URL
         public let theirs: URL
@@ -148,4 +148,18 @@ public struct ConflictDescription: Sendable {
     public let sources: [SVNConflictSource]
     public let fileArtifacts: Artifacts?
     public let propertyArtifact: URL?
+}
+
+public struct ConflictFileObservation: Equatable, Sendable {
+    let path: RelativePath
+    public let bytes: Data?
+    public let fingerprint: WorkingFileFingerprint
+}
+
+public struct FileConflictSnapshot: Sendable {
+    public let description: ConflictDescription
+    public let base: ConflictFileObservation
+    public let mine: ConflictFileObservation
+    public let theirs: ConflictFileObservation
+    public let working: ConflictFileObservation
 }

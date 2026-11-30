@@ -372,6 +372,7 @@ private struct WorkspaceDetail: View {
 @MainActor
 public struct SvnDockScene: Scene {
     private let model: AppModel
+    @State private var mergeWindows = MergeWindows()
 
     public init(lifecycle: SvnDockLifecycle) { model = lifecycle.model }
 
@@ -379,6 +380,9 @@ public struct SvnDockScene: Scene {
         Window(WorkspaceCopy.productName, id: "main") {
             MainWindow(model: model, restoresColumns: true)
                 .task { await model.start() }
+                .onChange(of: model.workingCopies.filter { $0.merge.isPresented }.map(\.id), initial: true) {
+                    mergeWindows.synchronize(model.workingCopies)
+                }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                     model.applicationDidActivate()
                 }
@@ -388,7 +392,7 @@ public struct SvnDockScene: Scene {
         .windowToolbarStyle(.unified)
         .commands {
             SidebarCommands()
-            WorkspaceCommands(model: model)
+            WorkspaceCommands(model: model, mergeWindows: mergeWindows)
         }
     }
 }

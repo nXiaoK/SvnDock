@@ -19,6 +19,9 @@ enum CompareContext: Equatable {
         case (.history(_, _, true), .working): "工作副本"
         case let (.history(_, after, false), .working): after.map(DesignFormat.revision) ?? "修改后"
         case (.history, .unified): label(.base) + " → " + label(.working)
+        case (_, .mine): "我的"
+        case (_, .result): "结果"
+        case (_, .theirs): "他们的"
         }
     }
 }

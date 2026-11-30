@@ -22,11 +22,14 @@ struct GridTheme: Equatable, Sendable {
         case .added: surface(.added)
         case .removed: surface(.deleted)
         case .fold: surface(.folded)
+        case .merge(.automatic, _): surface(.automatic)
+        case .merge(.conflict, _): surface(.conflict)
+        case .merge(.resolved, _): surface(.resolved)
         case .equal, .placeholder: nil
         }
     }
 
-    func drawPlaceholder(_ row: NSRect, clip: NSRect) {
+    func drawPlaceholder(_ row: NSRect, clip: NSRect, horizontalOffset: CGFloat = 0) {
         let clipped = row.intersection(clip)
         guard !clipped.isEmpty else { return }
         NSGraphicsContext.saveGraphicsState()
@@ -35,7 +38,7 @@ struct GridTheme: Equatable, Sendable {
         let path = NSBezierPath()
         path.lineWidth = DesignMetrics.hatchStroke
         let step = DesignMetrics.hatchStep
-        var x = floor((clipped.minX - row.height) / step) * step
+        var x = floor((clipped.minX - row.height + horizontalOffset) / step) * step - horizontalOffset
         while x < clipped.maxX {
             path.move(to: NSPoint(x: x, y: row.maxY))
             path.line(to: NSPoint(x: x + row.height, y: row.minY))
@@ -58,6 +61,8 @@ final class GridTextView: NSTextView {
     private var layoutWidth: CGFloat = 0
     private var rowDrawingCount = 0
     var onExpand: ((Int, Int?) -> Void)?
+    var onRowClick: ((Int) -> Void)?
+    var hatchOrigin: CGFloat = 0
 
     var logicalRowCount: Int { cells.count }
     var visibleBackgroundRowCount: Int { rowDrawingCount }
@@ -188,7 +193,7 @@ final class GridTextView: NSTextView {
                 fill.setFill()
                 changed.fill()
             }
-            if case .placeholder = kind { theme.drawPlaceholder(frame, clip: changed) }
+            if kind.isPlaceholder { theme.drawPlaceholder(frame, clip: changed, horizontalOffset: hatchOrigin) }
             if case let .fold(count) = kind {
                 let label = CompareCopy.fold(count)
                 let attrs: [NSAttributedString.Key: Any] = [.font: DesignType.appKitSecondary,
@@ -211,6 +216,10 @@ final class GridTextView: NSTextView {
         if let row = foldedRow(for: event) {
             onExpand?(row, event.modifierFlags.contains(.option) ? 20 : nil)
         } else {
+            let point = convert(event.locationInWindow, from: nil)
+            if let row = rows(in: NSRect(origin: point, size: .init(width: 1, height: 1))).first {
+                onRowClick?(row)
+            }
             super.mouseDown(with: event)
         }
     }

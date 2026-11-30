@@ -41,6 +41,7 @@ private struct ChooseFoldersCommandKey: FocusedValueKey {
 
 struct WorkspaceCommands: Commands {
     let model: AppModel
+    var mergeWindows: MergeWindows?
     @FocusedValue(\.svndockSearch) private var search
     @FocusedValue(\.svndockToggleSelection) private var toggleSelection
     @FocusedValue(\.svndockUpdateRevision) private var updateRevision
@@ -57,11 +58,11 @@ struct WorkspaceCommands: Commands {
         }
         CommandMenu("工作副本") {
             Button(WorkspaceCopy.changes) { model.selected?.setMode(.changes) }
-                .keyboardShortcut("1")
-                .disabled(model.selected == nil)
+                .keyboardShortcut(merge == nil ? KeyboardShortcut("1") : nil)
+                .disabled(model.selected == nil || merge != nil)
             Button(WorkspaceCopy.history) { model.selected?.setMode(.history) }
-                .keyboardShortcut("2")
-                .disabled(model.selected == nil)
+                .keyboardShortcut(merge == nil ? KeyboardShortcut("2") : nil)
+                .disabled(model.selected == nil || merge != nil)
             Divider()
             Button(WorkspaceCopy.refresh) { model.selected?.requestRefresh() }
                 .keyboardShortcut("r")
@@ -152,10 +153,10 @@ struct WorkspaceCommands: Commands {
         }
         CommandMenu("比较") {
             Button("下一处更改") { compare?.navigate(1) }
-                .keyboardShortcut(.downArrow, modifiers: [.option, .command])
+                .keyboardShortcut(merge == nil ? KeyboardShortcut(.downArrow, modifiers: [.option, .command]) : nil)
                 .disabled(compare?.canNavigate(1) != true)
             Button("上一处更改") { compare?.navigate(-1) }
-                .keyboardShortcut(.upArrow, modifiers: [.option, .command])
+                .keyboardShortcut(merge == nil ? KeyboardShortcut(.upArrow, modifiers: [.option, .command]) : nil)
                 .disabled(compare?.canNavigate(-1) != true)
             Button("下一个文件") { revisionFiles?.selectNeighbor(1) }
                 .keyboardShortcut(.downArrow, modifiers: [.control, .command])
@@ -171,6 +172,29 @@ struct WorkspaceCommands: Commands {
             Button("重置比较字号") { setFont(12) }
                 .keyboardShortcut("0").disabled(compare == nil || model.comparisonOptions.fontSize == 12)
         }
+        CommandMenu("合并") {
+            mergeChoice(.mine, key: "1")
+            mergeChoice(.theirs, key: "2")
+            mergeChoice(.mineThenTheirs, key: "3")
+            mergeChoice(.theirsThenMine)
+            Divider()
+            Button(MergeCopy.previous) { merge?.navigate(-1) }
+                .keyboardShortcut(merge == nil ? nil : KeyboardShortcut(.upArrow, modifiers: [.option, .command]))
+                .disabled(merge?.canNavigate(-1) != true)
+            Button(MergeCopy.next) { merge?.navigate(1) }
+                .keyboardShortcut(merge == nil ? nil : KeyboardShortcut(.downArrow, modifiers: [.option, .command]))
+                .disabled(merge?.canNavigate(1) != true)
+            Button(MergeCopy.allMine) { merge?.resolveAll(with: .mine) }.disabled(merge?.conflictCount ?? 0 == 0)
+            Button(MergeCopy.allTheirs) { merge?.resolveAll(with: .theirs) }.disabled(merge?.conflictCount ?? 0 == 0)
+        }
+    }
+
+    private var merge: MergeModel? { mergeWindows?.active }
+
+    private func mergeChoice(_ choice: MergeChoice, key: KeyEquivalent? = nil) -> some View {
+        Button(MergeCopy.choice(choice)) { merge?.resolve(with: choice) }
+            .keyboardShortcut(merge == nil ? nil : key.map { KeyboardShortcut($0) })
+            .disabled(merge?.canResolve(merge?.currentBlock) != true)
     }
 
     private var changes: ChangesModel? {

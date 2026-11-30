@@ -71,41 +71,51 @@ public struct MergeDocument: Sendable {
     public func resultLines(markingUnresolved: Bool) -> [String] {
         var result: [String] = []
         result.reserveCapacity(base.count)
+        for index in blocks.indices {
+            appendResult(of: blocks[index], markingUnresolved: markingUnresolved, to: &result)
+        }
+        return result
+    }
 
+    public func resultLines(in block: Int, markingUnresolved: Bool = false) -> [String] {
+        guard blocks.indices.contains(block) else { return [] }
+        var result: [String] = []
+        appendResult(of: blocks[block], markingUnresolved: markingUnresolved, to: &result)
+        return result
+    }
+
+    private func appendResult(of block: Block, markingUnresolved: Bool, to result: inout [String]) {
         func append(_ lines: ArraySlice<Substring>) {
             result.append(contentsOf: lines.lazy.map { String($0) })
         }
 
-        for block in blocks {
-            if markingUnresolved, block.kind == .conflict(nil) {
-                result.append("<<<<<<< .mine")
-                append(mine[block.mine])
-                result.append("||||||| .base")
-                append(base[block.base])
-                result.append("=======")
-                append(theirs[block.theirs])
-                result.append(">>>>>>> .theirs")
-                continue
-            }
-
-            let fallback: Resolution = switch block.kind {
-            case .unchanged: .base
-            case .mineOnly, .sameChange, .conflict: .mine
-            case .theirsOnly: .theirs
-            }
-            switch block.resolution ?? fallback {
-            case .mine: append(mine[block.mine])
-            case .theirs: append(theirs[block.theirs])
-            case .base: append(base[block.base])
-            case .mineThenTheirs:
-                append(mine[block.mine])
-                append(theirs[block.theirs])
-            case .theirsThenMine:
-                append(theirs[block.theirs])
-                append(mine[block.mine])
-            case let .custom(lines): result.append(contentsOf: lines)
-            }
+        if markingUnresolved, block.kind == .conflict(nil) {
+            result.append("<<<<<<< .mine")
+            append(mine[block.mine])
+            result.append("||||||| .base")
+            append(base[block.base])
+            result.append("=======")
+            append(theirs[block.theirs])
+            result.append(">>>>>>> .theirs")
+            return
         }
-        return result
+
+        let fallback: Resolution = switch block.kind {
+        case .unchanged: .base
+        case .mineOnly, .sameChange, .conflict: .mine
+        case .theirsOnly: .theirs
+        }
+        switch block.resolution ?? fallback {
+        case .mine: append(mine[block.mine])
+        case .theirs: append(theirs[block.theirs])
+        case .base: append(base[block.base])
+        case .mineThenTheirs:
+            append(mine[block.mine])
+            append(theirs[block.theirs])
+        case .theirsThenMine:
+            append(theirs[block.theirs])
+            append(mine[block.mine])
+        case let .custom(lines): result.append(contentsOf: lines)
+        }
     }
 }

@@ -204,31 +204,58 @@ public actor WorkingCopyEngine {
     public func conflict(at path: RelativePath) async throws -> ConflictDescription {
         try await lane.withRead {
             _ = try await self.validateRoot()
-            let infos = try await self.client.info(at: [path], in: self.copy)
-            guard let info = infos.first, let sources = info.conflictSources,
-                  info.workingCopyRootURL.map(Self.physicalPath) == Self.physicalPath(self.copy.localPath) else {
-                throw SvnError(kind: .changedOnDisk, paths: [path])
-            }
-            let kinds = Set(sources.map { source -> ConflictDescription.Kind in
-                switch source.kind {
-                case .text: info.textConflictFiles == nil ? .binary : .text
-                case .property: .property
-                case .tree: .tree
-                }
-            })
-            let root = self.copy.localPath
-            let files: ConflictDescription.Artifacts?
-            if let base = info.conflictBasePath, let theirs = info.conflictTheirsPath {
-                let mine = info.textConflictFiles?.minePath ?? path.value
-                files = try .init(base: Self.conflictFile(base, beside: path, root: root),
-                                  mine: Self.conflictFile(mine, beside: path, root: root),
-                                  theirs: Self.conflictFile(theirs, beside: path, root: root))
-            } else {
-                files = nil
-            }
-            let property = try info.propertyConflictPath.map { try Self.conflictFile($0, beside: path, root: root) }
-            return .init(path: path, kinds: kinds, sources: sources, fileArtifacts: files, propertyArtifact: property)
+            return try await self.readConflictDescription(path)
         }
+    }
+
+    public func fileConflict(at path: RelativePath, byteLimit: Int = .max) async throws -> FileConflictSnapshot {
+        try await lane.withRead {
+            _ = try await self.validateRoot()
+            let description = try await self.readConflictDescription(path)
+            return try await self.observeFileConflict(description, byteLimit: byteLimit)
+        }
+    }
+
+    func readConflictDescription(_ path: RelativePath) async throws -> ConflictDescription {
+        let infos = try await client.info(at: [path], in: copy)
+        guard let info = infos.first, let sources = info.conflictSources,
+              info.workingCopyRootURL.map(Self.physicalPath) == Self.physicalPath(copy.localPath) else {
+            throw SvnError(kind: .changedOnDisk, paths: [path])
+        }
+        let kinds = Set(sources.map { source -> ConflictDescription.Kind in
+            switch source.kind {
+            case .text: info.textConflictFiles == nil ? .binary : .text
+            case .property: .property
+            case .tree: .tree
+            }
+        })
+        let root = copy.localPath
+        let files: ConflictDescription.Artifacts?
+        if let base = info.conflictBasePath, let theirs = info.conflictTheirsPath {
+            let mine = info.textConflictFiles?.minePath ?? path.value
+            files = try .init(base: Self.conflictFile(base, beside: path, root: root),
+                              mine: Self.conflictFile(mine, beside: path, root: root),
+                              theirs: Self.conflictFile(theirs, beside: path, root: root))
+        } else {
+            files = nil
+        }
+        let property = try info.propertyConflictPath.map { try Self.conflictFile($0, beside: path, root: root) }
+        return .init(path: path, kinds: kinds, sources: sources, fileArtifacts: files, propertyArtifact: property)
+    }
+
+    func observeFileConflict(_ description: ConflictDescription, byteLimit: Int) throws -> FileConflictSnapshot {
+        let path = description.path
+        guard let files = description.fileArtifacts else { throw SvnError(kind: .changedOnDisk, paths: [path]) }
+        let root = copy.localPath
+        func observe(_ url: URL) throws -> ConflictFileObservation {
+            let relative = try RelativePath(SVNLocalPathResolver(rootURL: root).relativePath(url.path))
+            return try SafeFileWriter.observe(relative, in: root, limit: byteLimit)
+        }
+        let base = try observe(files.base)
+        let theirs = try observe(files.theirs)
+        let working = try SafeFileWriter.observe(path, in: root, limit: byteLimit)
+        let mine = files.mine == root.appendingPathComponent(path.value) ? working : try observe(files.mine)
+        return .init(description: description, base: base, mine: mine, theirs: theirs, working: working)
     }
 
     func validateRoot() async throws -> SVNInfo {
