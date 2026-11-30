@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import SvnDockCore
+@testable import SvnKit
 
 final class SVNCommandBuilderTests: XCTestCase {
     private let executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/svn")

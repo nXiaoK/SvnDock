@@ -1,5 +1,5 @@
 import XCTest
-@testable import SvnDockCore
+@testable import SvnKit
 
 final class UnifiedDiffParserTests: XCTestCase {
     func testParsesContextAndAlignsConsecutiveReplacementLines() {

@@ -1,29 +1,12 @@
 import Foundation
 
-public enum SVNSelectedCommitError: Error, LocalizedError, Equatable, Sendable {
+public enum SVNSelectedCommitError: Error, Equatable, Sendable {
     case changedSelection(String)
     case missingParent(String)
     case externalWorkingCopy(String)
     case switchedTarget(String)
     case repositoryIdentityChanged
     case commandFailed(String)
-
-    public var errorDescription: String? {
-        switch self {
-        case let .changedSelection(path):
-            "“\(path)”的状态已变化或无法单独提交。未执行提交，请刷新并重新检查勾选范围。"
-        case let .missingParent(path):
-            "本次提交依赖尚未提交的父目录“\(path)”。请同时勾选该目录，再检查需要包含的子项。未执行提交。"
-        case let .externalWorkingCopy(path):
-            "“\(path)”属于 SVN 外部定义。请在其对应的工作副本中单独检查并提交，本次未执行提交。"
-        case let .switchedTarget(path):
-            "“\(path)”位于已切换分支的子树中，实际提交地址与根工作副本不同。已停止整个提交；请在目标分支的独立工作副本中检查并提交。"
-        case .repositoryIdentityChanged:
-            "工作副本的仓库地址或身份已变化，或无法确认本次审阅的目标。未执行提交，请关闭提交窗口，刷新工作副本后重新检查仓库地址与勾选范围。"
-        case let .commandFailed(message):
-            SVNFailureCategory.userFacingMessage(for: message)
-        }
-    }
 }
 
 /// Commits explicit nodes without recursively adding unselected local edits.

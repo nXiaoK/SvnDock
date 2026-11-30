@@ -129,15 +129,15 @@ public struct SVNProgressParser: Sendable {
     // Match the operation-log privacy rules before retaining user-visible
     // content. This also covers unusual filenames containing credential syntax.
     private static let redactions: [(NSRegularExpression, String)] = [
-        (#"(?i)([a-z][a-z0-9+.-]*://)[^\s/?#\"'<>]+@"#, "$1[已隐藏]@"),
-        (#"(?i)(?<![\w])((?:[\"']?authorization[\"']?[ \t]*[:=][ \t]*|--authorization[ \t]+))[a-z][a-z0-9_-]*[ \t]+[^\s&;,}\"']+"#, "$1[已隐藏]"),
-        (#"(?i)(?<![\w])((?:--)?[\"']?(?:password|passwd|token|access_token|api_key|authorization)[\"']?\s*[:=]\s*|--(?:password|passwd|token|access_token|api_key|authorization)[ \t]+)(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[^\s&;,}\"']+)"#, "$1[已隐藏]")
+        (#"(?i)([a-z][a-z0-9+.-]*://)[^\s/?#\"'<>]+@"#, "$1[redacted]@"),
+        (#"(?i)(?<![\w])((?:[\"']?authorization[\"']?[ \t]*[:=][ \t]*|--authorization[ \t]+))[a-z][a-z0-9_-]*[ \t]+[^\s&;,}\"']+"#, "$1[redacted]"),
+        (#"(?i)(?<![\w])((?:--)?[\"']?(?:password|passwd|token|access_token|api_key|authorization)[\"']?\s*[:=]\s*|--(?:password|passwd|token|access_token|api_key|authorization)[ \t]+)(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[^\s&;,}\"']+)"#, "$1[redacted]")
     ].compactMap { pattern, replacement in
         (try? NSRegularExpression(pattern: pattern)).map { ($0, replacement) }
     }
 
     private static func redactingPath(_ path: String) -> String {
-        guard redactions.count == 3 else { return "[路径已隐藏]" }
+        guard redactions.count == 3 else { return "[redacted path]" }
         var result = path
         for (expression, replacement) in redactions {
             result = expression.stringByReplacingMatches(

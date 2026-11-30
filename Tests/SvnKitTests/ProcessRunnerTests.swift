@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import SvnDockCore
+@testable import SvnKit
 
 final class ProcessRunnerTests: XCTestCase {
     func testExternalToolCanUseOnlyExplicitEnvironment() async throws {

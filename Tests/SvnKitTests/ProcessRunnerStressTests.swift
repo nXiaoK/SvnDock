@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import SvnDockCore
+@testable import SvnKit
 
 final class ProcessRunnerStressTests: XCTestCase {
     func testConcurrentFullDuplexProcessesDrainBothOutputStreams() async throws {

@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import SvnDockCore
+@testable import SvnKit
 
 final class SVNXMLParserTests: XCTestCase {
     func testInfoPreservesConflictArtifactSpellingAndDoesNotLeakIntoNextEntry() throws {

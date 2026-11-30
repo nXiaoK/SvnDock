@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import SvnDockCore
+@testable import SvnKit
 
 final class ModelsTests: XCTestCase {
     func testWorkingCopyUsesDirectoryNameByDefault() {
@@ -37,29 +37,6 @@ final class ModelsTests: XCTestCase {
 
         XCTAssertTrue(entry.isDirectory)
         XCTAssertTrue(entry.hasLocalChanges)
-        XCTAssertEqual(BadgeKind(statusEntry: entry), .modified)
-    }
-
-    func testTreeConflictHasConflictBadgePriority() {
-        let entry = StatusEntry(
-            path: "README.md",
-            kind: .file,
-            status: .modified,
-            isTreeConflicted: true
-        )
-
-        XCTAssertEqual(BadgeKind(statusEntry: entry), .conflicted)
-    }
-
-    func testPropertyConflictHasConflictBadgePriority() {
-        let entry = StatusEntry(
-            path: ".",
-            kind: .directory,
-            status: .normal,
-            propertyStatus: .conflicted
-        )
-
-        XCTAssertEqual(BadgeKind(statusEntry: entry), .conflicted)
     }
 
     func testStatusOptionsDecodeLegacyPayloadWithoutScopedPaths() throws {

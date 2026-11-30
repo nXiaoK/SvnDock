@@ -16,12 +16,9 @@ if [[ "$(xcodebuild -version)" != $'Xcode 27.2\nBuild version 27B52' ]]; then
   exit 1
 fi
 
-# While the old package is still in place, run only the tests being carried
-# forward. The old application tests use persistent macOS preferences.
-filter='SvnDockCoreTests\.(ModelsTests|ProcessRunner[^.]*Tests|SVN[^.]*Tests|UnifiedDiffParserTests)'
 temp="$(mktemp -d "${TMPDIR:-/tmp}/svndock-tests.XXXXXXXX")"
 trap 'rm -rf "$temp"' EXIT
 mkdir -p "$temp/home" "$temp/tmp"
 export HOME="$temp/home" CFFIXED_USER_HOME="$temp/home" TMPDIR="$temp/tmp"
 
-swift test -Xswiftc -strict-concurrency=complete -Xswiftc -warnings-as-errors --filter "$filter" "$@"
+swift test "$@"

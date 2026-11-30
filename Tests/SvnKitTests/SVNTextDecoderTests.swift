@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import SvnDockCore
+@testable import SvnKit
 
 final class SVNTextDecoderTests: XCTestCase {
     func testLegacyDiffRetainsUTF8HeadersAndLineBoundaries() throws {

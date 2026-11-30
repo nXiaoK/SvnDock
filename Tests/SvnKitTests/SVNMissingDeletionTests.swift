@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import SvnDockCore
+@testable import SvnKit
 
 final class SVNMissingDeletionTests: XCTestCase {
     private let copy = WorkingCopy(localPath: URL(fileURLWithPath: "/tmp/missing-deletion-tests/wc"))

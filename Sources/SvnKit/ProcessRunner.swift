@@ -502,6 +502,7 @@ public struct ProcessRunner: ProcessRunning, Sendable {
     }
 }
 
+// The lock protects all mutable storage.
 private final class LockedData: @unchecked Sendable {
     private let lock = NSLock()
     private var storage = Data()
@@ -527,6 +528,7 @@ private final class LockedData: @unchecked Sendable {
     }
 }
 
+// The immutable Sendable handler is called under the lock.
 private final class ProcessOutputDelivery: @unchecked Sendable {
     private let lock = NSLock()
     private let handler: (@Sendable (ProcessOutputChunk) -> Void)?
@@ -539,6 +541,7 @@ private final class ProcessOutputDelivery: @unchecked Sendable {
     }
 }
 
+// The lock serializes access to all process state and signals.
 private final class RunningProcessState: @unchecked Sendable {
     private let lock = NSLock()
     private var pid: pid_t?

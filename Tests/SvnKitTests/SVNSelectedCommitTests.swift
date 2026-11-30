@@ -1,7 +1,7 @@
 import Foundation
 #if !SVNDOCK_SELECTED_COMMIT_SMOKE
 import XCTest
-@testable import SvnDockCore
+@testable import SvnKit
 
 final class SVNSelectedCommitTests: XCTestCase {
     func testExternalMetadataPreservesStatusAndDecodesOldSnapshots() throws {

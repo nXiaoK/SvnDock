@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import SvnDockCore
+@testable import SvnKit
 
 final class SVNExecutableLocatorTests: XCTestCase {
     func testEnvironmentOverrideHasPriority() throws {

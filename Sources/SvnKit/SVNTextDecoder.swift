@@ -34,16 +34,8 @@ public struct SVNDecodedText: Equatable, Sendable {
     }
 }
 
-public enum SVNTextDecodingError: LocalizedError, Equatable, Sendable {
+public enum SVNTextDecodingError: Error, Equatable, Sendable {
     case unsupportedEncoding(SVNTextEncoding?)
-
-    public var errorDescription: String? {
-        switch self {
-        case let .unsupportedEncoding(encoding):
-            if let encoding { return "无法使用 \(encoding.displayName) 解码此文本，请选择其他编码。" }
-            return "无法使用 UTF-8 或 GB18030 解码此文本，请使用原始文件检查其编码。"
-        }
-    }
 }
 
 public enum SVNTextDecoder {

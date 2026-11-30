@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import SvnDockCore
+@testable import SvnKit
 
 final class SVNAdditionUndoTests: XCTestCase {
     private let copy = WorkingCopy(localPath: URL(fileURLWithPath: "/tmp/undo-tests/wc"))

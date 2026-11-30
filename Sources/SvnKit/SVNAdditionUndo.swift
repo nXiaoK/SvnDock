@@ -1,26 +1,11 @@
 import Foundation
 
-public enum SVNAdditionUndoError: Error, LocalizedError, Equatable, Sendable {
+public enum SVNAdditionUndoError: Error, Equatable, Sendable {
     case notScheduledAddition(String)
     case notMissing(String)
     case copiedAddition(String)
     case unsafeDescendant(String)
     case commandFailed(String)
-
-    public var errorDescription: String? {
-        switch self {
-        case let .notScheduledAddition(path):
-            "“\(path)”不是尚未提交的待添加项目。已纳管文件缺失时，请恢复文件或明确标记为 SVN 删除。未执行清理。"
-        case let .notMissing(path):
-            "“\(path)”已不再是本地缺失状态，请刷新后重试。未执行清理。"
-        case let .copiedAddition(path):
-            "“\(path)”属于尚未提交的 SVN 复制或移动。取消添加可能删除其中的本地内容，已停止整个操作。请先备份内容，并在支持复制或移动还原的 SVN 客户端中处理。"
-        case let .unsafeDescendant(path):
-            "“\(path)”包含冲突或属于外部工作副本，无法安全取消添加。未执行任何还原，请单独检查该项目。"
-        case let .commandFailed(message):
-            SVNFailureCategory.userFacingMessage(for: message)
-        }
-    }
 }
 
 /// Cancels only verified pending additions. The caller must hold its working

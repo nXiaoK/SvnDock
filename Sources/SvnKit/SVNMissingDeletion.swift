@@ -1,30 +1,13 @@
 import Foundation
 import Darwin
 
-public enum SVNMissingDeletionError: Error, LocalizedError, Equatable, Sendable {
+public enum SVNMissingDeletionError: Error, Equatable, Sendable {
     case workingCopyRoot
     case notMissing(String)
     case notCommitted(String)
     case conflicted(String)
     case differentWorkingCopy(String)
     case commandFailed(String)
-
-    public var errorDescription: String? {
-        switch self {
-        case .workingCopyRoot:
-            "不能将工作副本根目录标记为删除，请选择其中缺失的文件或目录。"
-        case let .notMissing(path):
-            "“\(path)”已不再是本地缺失状态，请刷新后重试。未标记删除。"
-        case let .notCommitted(path):
-            "“\(path)”不是已提交的正常纳管项目。尚未提交的新增项目请使用“清理缺失的添加记录”。未标记删除。"
-        case let .conflicted(path):
-            "“\(path)”存在冲突，请先解决冲突。未标记删除。"
-        case let .differentWorkingCopy(path):
-            "“\(path)”属于另一个工作副本，请在对应工作副本中操作。未标记删除。"
-        case let .commandFailed(message):
-            SVNFailureCategory.userFacingMessage(for: message)
-        }
-    }
 }
 
 /// Schedules deletion of verified, already-versioned missing nodes. The caller
