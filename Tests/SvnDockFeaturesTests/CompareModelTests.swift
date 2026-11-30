@@ -51,6 +51,15 @@ struct CompareModelTests {
         #expect(model.display?.id != exact.id)
         #expect(model.display?.working?.lines.last == "// another local edit")
         #expect(await log.commands.count { $0 == "cat" } == 1)
+
+        let previous = try #require(model.display)
+        let noise = try #require(copy.changes.sections.first { $0.kind == .lineEndings }?.rows.first)
+        copy.changes.setSelection([noise.path])
+        #expect(model.display == nil)
+        #expect(model.layoutDisplay?.id == previous.id)
+        await model.waitForContent()
+        #expect(model.row?.path == noise.path)
+        #expect(model.display?.id != previous.id)
     }
 
     @Test func cancelsNineteenObsoleteReadsAndShowsOnlyTheTwentiethSelection() async throws {

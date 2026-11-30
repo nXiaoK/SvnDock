@@ -37,11 +37,13 @@ struct CompareWindowTests {
             #expect(paired.lineEndingsDiffer)
             #expect(paired.base?.lineEndings.uniform == .crlf)
             #expect(paired.working?.lineEndings.uniform == .lf)
-            let pairedImage = try await window.save("compare-side-by-side")
+            await window.layout()
             let grid = try grid(in: window)
+            await grid.waitForLayoutPreparation()
+            let pairedImage = try await window.save("compare-side-by-side")
             #expect(grid.panes.map { $0.textView.logicalRowCount } == [paired.rowCount, paired.rowCount])
             #expect(grid.panes.allSatisfy { $0.textView.visibleBackgroundRowCount > 0 })
-            try assertDrawnCode(image: pairedImage, grid: grid, in: window, dark: appearance == .dark)
+            try assertDrawnCode(image: pairedImage, grid: grid, display: paired, in: window, dark: appearance == .dark)
             #expect(paired.columns[0].cells.contains { if case .fold = $0.kind { true } else { false } })
             let storage = try #require(grid.panes[1].textView.textStorage)
             var highlights = 0
@@ -128,33 +130,42 @@ struct CompareWindowTests {
         defer { window.close() }
         await window.layout()
         #expect(!window.window.isVisible)
+        let mountedGrid = try grid(in: window)
 
         let model = copy.changes.compare
         let clock = ContinuousClock()
         var bytesReadAt: ContinuousClock.Instant?
+        var installedDisplay: (id: UUID, time: ContinuousClock.Instant)?
         model.onBytesRead = { bytesReadAt = clock.now }
-        defer { model.onBytesRead = nil }
+        mountedGrid.onPresented = { installedDisplay = ($0, clock.now) }
+        defer {
+            model.onBytesRead = nil
+            mountedGrid.onPresented = nil
+        }
         let outline = try #require(window.window.contentView?.descendants(of: ChangesOutlineTable.self).first)
         let section = try #require(copy.changes.outline.roots.first { $0.id == .section(.changes) })
         let row = try #require(section.children.firstIndex { $0.id == .path(ChangePath(path)) }) + 1
         let heartbeat = MainActorHeartbeat()
         outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
         #expect(copy.changes.selection == [ChangePath(path)])
-        let (presentation, ready) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        withObservationTracking { _ = model.content } onChange: { ready.yield(true) }
+        let (presentation, ready) = AsyncStream<ContinuousClock.Instant>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        withObservationTracking { _ = model.content } onChange: { ready.yield(clock.now) }
         var pendingPresentation = presentation.makeAsyncIterator()
-        _ = await pendingPresentation.next()
-        try #require(model.display != nil)
-        let modelReadyAt = clock.now
+        let modelReadyAt = try #require(await pendingPresentation.next())
+        let currentDisplay = try #require(model.display)
         // This measures when the native canvas is laid out. Explicitly
         // flushing the offscreen snapshot to WindowServer is separate work.
         await window.layoutContent()
         let grid = try grid(in: window)
+        #expect(grid === mountedGrid)
         await grid.waitForLayoutPreparation()
         window.window.contentView?.layoutSubtreeIfNeeded()
+        let installed = try #require(installedDisplay)
+        #expect(installed.id == currentDisplay.id)
+        #expect(!grid.isHidden)
         #expect(grid.panes.count == 2)
         #expect(grid.panes.allSatisfy { $0.textView.logicalRowCount > 0 && $0.frame.width > 0 })
-        let timeToOpen = try #require(bytesReadAt).duration(to: clock.now)
+        let timeToOpen = try #require(bytesReadAt).duration(to: installed.time)
         let modelTime = try #require(bytesReadAt).duration(to: modelReadyAt)
         let longestGap = try #require(await heartbeat.stop())
         #if !DEBUG
@@ -293,23 +304,33 @@ struct CompareWindowTests {
         }
     }
 
-    private func assertDrawnCode(image url: URL, grid: AlignedTextGridView, in snapshot: WindowSnapshot,
+    private func assertDrawnCode(image url: URL, grid: AlignedTextGridView, display: CompareDisplay, in snapshot: WindowSnapshot,
                                  dark: Bool) throws {
         let image = try #require(NSBitmapImageRep(data: Data(contentsOf: url)))
         let scale = snapshot.window.backingScaleFactor
-        for pane in grid.panes {
+        for (pane, column) in zip(grid.panes, display.columns) {
             let view = pane.textView
-            let viewport = view.convert(view.visibleRect, to: nil)
-            let startX = Int((viewport.minX + DesignMetrics.tight) * scale)
-            let firstLineY = image.pixelsHigh - Int((viewport.maxY - 2 * view.rowHeight) * scale)
+            let visible = view.visibleRect
+            let sourceRows = view.rows(in: visible).filter { row in
+                column.cells[row].kind == .equal && column.cells[row].text?.utf8.contains(where: { $0 > 0x20 }) == true
+            }
+            try #require(sourceRows.count >= 3)
             var ink = 0
-            for y in firstLineY..<(firstLineY + Int(view.rowHeight * scale)) {
-                for x in startX..<(startX + Int(min(220, viewport.width - DesignMetrics.tight) * scale)) {
-                    guard let color = image.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
-                    if dark ? color.redComponent > 0.62 : color.redComponent < 0.38 { ink += 1 }
+            // Sample actual source rows, excluding the line numbers, fold labels and diff fills.
+            for row in sourceRows {
+                let rect = view.convert(view.rowFrame(row).intersection(visible), to: nil)
+                let left = max(0, Int((rect.minX + DesignMetrics.tight) * scale))
+                let right = min(image.pixelsWide, left + Int(min(220, rect.width - DesignMetrics.tight) * scale))
+                let top = max(0, image.pixelsHigh - Int(ceil(rect.maxY * scale)))
+                let bottom = min(image.pixelsHigh, image.pixelsHigh - Int(floor(rect.minY * scale)))
+                for y in top..<max(top, bottom) {
+                    for x in left..<max(left, right) {
+                        guard let color = image.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB), color.alphaComponent > 0.8 else { continue }
+                        if dark ? color.redComponent > 0.62 : color.redComponent < 0.38 { ink += 1 }
+                    }
                 }
             }
-            #expect(ink > 32, "The window image must include the first unfolded source line in each column")
+            #expect(ink > 32, "The window image must include source text in \(column.side) (dark: \(dark))")
         }
     }
 

@@ -6,7 +6,7 @@ import Observation
 @Observable
 public final class CompareModel {
     public enum Content: Sendable {
-        case loading
+        case loading(previous: CompareDisplay?)
         case text(CompareDisplay)
         case oversized(bytes: Int, lines: Int?)
         case binary(base: ComparedFile?, working: ComparedFile?)
@@ -23,7 +23,7 @@ public final class CompareModel {
 
     public private(set) var row: ChangeRow?
     public private(set) var revision: Int?
-    public private(set) var content: Content = .loading
+    public private(set) var content: Content = .loading(previous: nil)
     public private(set) var currentChange = 0
     public private(set) var scrollRequest: ScrollRequest?
     public private(set) var isCopyingPatch = false
@@ -31,6 +31,12 @@ public final class CompareModel {
     public var display: CompareDisplay? {
         if case let .text(value) = content { return value }
         return nil
+    }
+
+    /// Keeps the existing text controls mounted and hidden during a file read.
+    public var layoutDisplay: CompareDisplay? {
+        if case let .loading(previous) = content { return previous }
+        return display
     }
 
     @ObservationIgnored public private(set) var viewport: CompareDisplay.Anchor?
@@ -75,7 +81,7 @@ public final class CompareModel {
             firstVisibleRow = 0
             currentChange = 0
             isCopyingPatch = false
-            content = .loading
+            content = .loading(previous: target == nil ? nil : layoutDisplay)
         }
         self.target = target
         directoryPaths = paths
@@ -101,7 +107,7 @@ public final class CompareModel {
     @discardableResult
     func retry() -> Task<Void, Never>? {
         guard let target else { return nil }
-        if input == nil { content = .loading }
+        if input == nil { content = .loading(previous: layoutDisplay) }
         return load(target, recording: true)
     }
 

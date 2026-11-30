@@ -133,7 +133,8 @@ public enum ThreeWayMerge: Sendable {
 `CompareModel` 持有：两侧的 `ContentSource`、解码后的两份 `TextDocument`、当前 `CompareOptions`、上下文行数、
 显示模式、计算好的布局、当前更改序号。内容加载和比较都在主线程之外；切换选项只重算比较，不重新读内容。
 
-- 文件切换用 `LatestTask`：新选择到来即取消旧加载。
+- 文件切换用 `LatestTask`：新选择到来即取消旧加载。文本比较之间切换时保留已挂载的控件，旧网格保持隐藏，
+  新文件的布局安装后才重新显示网格。
 - 工作文件的指纹（大小、修改时间、inode）变化时重新读取右侧并重算，保持第一可见行。
 - “还原此块”：以左侧内容替换右侧对应行，按工作文件原有的编码与行尾符写回（`WorkingCopyEngine.revertHunk`），
   写前校验指纹；返回的 `UndoToken` 支持撤销一次。

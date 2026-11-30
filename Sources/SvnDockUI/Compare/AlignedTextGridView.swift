@@ -6,12 +6,17 @@ struct AlignedTextGrid: NSViewRepresentable {
     let display: CompareDisplay
     let model: CompareModel
     let options: ComparisonOptions
+    let loading: Bool
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
 
     func makeNSView(context: Context) -> AlignedTextGridView { AlignedTextGridView() }
 
     func updateNSView(_ grid: AlignedTextGridView, context: Context) {
+        if loading {
+            grid.beginLoad()
+            return
+        }
         let id = display.id
         grid.onExpand = { [weak model] row, count in model?.expand(row, from: id, by: count) }
         grid.onScroll = { [weak model] anchor, row in model?.rememberViewport(anchor, firstVisibleRow: row, from: id) }
@@ -34,6 +39,7 @@ final class AlignedTextGridView: NSView {
     private var bodyWidth: CGFloat = 0
     var onExpand: ((Int, Int?) -> Void)?
     var onScroll: ((CompareDisplay.Anchor?, Int) -> Void)?
+    var onPresented: ((UUID) -> Void)?
 
     override var isFlipped: Bool { true }
 
@@ -47,6 +53,20 @@ final class AlignedTextGridView: NSView {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    func beginLoad() {
+        preparation?.cancel()
+        pendingID = nil
+        hideContent()
+    }
+
+    private func hideContent() {
+        guard !isHidden else { return }
+        isHidden = true
+        if let responder = window?.firstResponder as? NSView, responder.isDescendant(of: self) {
+            window?.makeFirstResponder(nil)
+        }
+    }
 
     private struct Style: Equatable {
         let fontSize: Int
@@ -65,6 +85,7 @@ final class AlignedTextGridView: NSView {
             if self.display?.id == display.id { applyScrollRequest() }
             return
         }
+        if self.display?.id != display.id { hideContent() }
         pendingID = display.id
         pendingStyle = style
         preparation?.cancel()
@@ -119,6 +140,7 @@ final class AlignedTextGridView: NSView {
         }
         bodyWidth = prepared.map(\.neededWidth).max() ?? 0
         if let first = prepared.first { ruler.update(display, rowHeight: first.rowHeight, theme: first.theme) }
+        isHidden = false
         needsLayout = true
         layoutSubtreeIfNeeded()
         if let anchor { move(to: display.row(for: anchor), fraction: anchor.fraction, x: origin.x) }
@@ -126,6 +148,7 @@ final class AlignedTextGridView: NSView {
         isSynchronizing = false
         updateDecorations()
         rememberViewport()
+        onPresented?(display.id)
     }
 
     private func applyScrollRequest() {

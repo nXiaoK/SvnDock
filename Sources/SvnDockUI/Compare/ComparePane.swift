@@ -15,11 +15,17 @@ struct ComparePane: View {
             if let row = model.row {
                 header(row)
                 switch model.content {
-                case .loading:
-                    Text("正在读取文件…").font(DesignType.body).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                case .text(let display):
-                    text(display, row: row)
+                case .loading, .text:
+                    if let display = model.layoutDisplay {
+                        let loading = model.display == nil
+                        text(display, row: row, loading: loading)
+                            .opacity(loading ? 0 : 1)
+                            .disabled(loading)
+                            .accessibilityHidden(loading)
+                            .overlay { if loading { loadingLabel } }
+                    } else {
+                        loadingLabel
+                    }
                 case .oversized(let bytes, let lines):
                     let size = CompareCopy.size(bytes)
                     let detail = lines.map { size + " · " + CompareCopy.lines($0) } ?? size
@@ -39,6 +45,11 @@ struct ComparePane: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var loadingLabel: some View {
+        Text("正在读取文件…").font(DesignType.body).foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func header(_ row: ChangeRow) -> some View {
@@ -63,7 +74,7 @@ struct ComparePane: View {
     }
 
     @ViewBuilder
-    private func text(_ display: CompareDisplay, row: ChangeRow) -> some View {
+    private func text(_ display: CompareDisplay, row: ChangeRow, loading: Bool) -> some View {
         let hasBothSides = display.base != nil && display.working != nil
         if hasBothSides {
             CompareToolbar(sideBySide: bind(\.sideBySide), ignoreEndings: bind(\.ignoreLineEndings),
@@ -92,7 +103,7 @@ struct ComparePane: View {
             .frame(height: DesignMetrics.comparePaneHeaderHeight)
             .overlay(alignment: .bottom) { Divider() }
             if display.rowCount > 0 {
-                AlignedTextGrid(display: display, model: model, options: options)
+                AlignedTextGrid(display: display, model: model, options: options, loading: loading)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 EmptyState("文件没有文本内容", symbol: "doc")
