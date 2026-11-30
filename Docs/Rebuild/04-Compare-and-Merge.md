@@ -21,51 +21,70 @@ SvnDock 自己实现文本比较和三方合并，不调用任何外部比较工
 
 ```swift
 public struct TextDocument: Sendable, Equatable {
-    public enum Encoding: Sendable { case utf8, utf8BOM, utf16LE, utf16BE, gb18030 }
-    public enum LineEnding: Sendable { case lf, crlf, cr }
+    public enum Encoding: Sendable, Equatable { case utf8, utf8BOM, utf16LE, utf16BE, gb18030 }
+    public enum LineEnding: Sendable, Hashable { case lf, crlf, cr }
+    public enum DecodingError: Error, Sendable, Equatable { case binary }
     public struct LineEndingProfile: Sendable, Equatable {       // 各类行尾符的数量
         public var lf: Int, crlf: Int, cr: Int
         public var uniform: LineEnding?                          // 只出现一种时返回它
+        public init(lf: Int = 0, crlf: Int = 0, cr: Int = 0)
     }
     public let lines: [Substring]            // 不含行尾符
     public let encoding: Encoding
     public let lineEndings: LineEndingProfile
     public let endsWithNewline: Bool
 
-    public static func decode(_ data: Data, preferring: Encoding? = nil) throws -> TextDocument   // 二进制抛出 .binary
+    public static func decode(_ data: Data, preferring: Encoding? = nil) throws(DecodingError) -> TextDocument
     public func encoded(lineEnding: LineEnding? = nil) -> Data   // nil 表示沿用原行尾符
 }
 
 public struct CompareOptions: Sendable, Hashable {
-    public enum Whitespace: Sendable { case exact, ignoreTrailing, ignoreAmount, ignoreAll }
+    public enum Whitespace: Sendable, Hashable { case exact, ignoreTrailing, ignoreAmount, ignoreAll }
     public var whitespace: Whitespace = .exact
     public var ignoreCase = false
     public var ignoreLineEndings = true       // 行尾符差异是否算作不同
+    public init(whitespace: Whitespace = .exact, ignoreCase: Bool = false, ignoreLineEndings: Bool = true)
 }
 
-public enum LineDiff {
+public enum LineDiff: Sendable {
     public struct Change: Sendable, Equatable {                  // 左 [a0, a1) 被右 [b0, b1) 替换
         public let left: Range<Int>, right: Range<Int>
+        public init(left: Range<Int>, right: Range<Int>)
+    }
+    public struct Statistics: Sendable, Equatable {
+        public let added: Int, removed: Int
+        public init(changes: [Change])
     }
     public static func compare(_ left: TextDocument, _ right: TextDocument,
                                options: CompareOptions = .init()) -> [Change]
 }
 
-public enum InlineDiff {                                         // 成对行的词级差异，UTF-16 偏移
+public enum InlineDiff: Sendable {                               // 成对行的词级差异，UTF-16 偏移
+    public struct LinePair: Sendable, Equatable {
+        public let left: Int?, right: Int?                       // 两侧文档中的零基行号
+    }
+    public static func linePairs(left: TextDocument, right: TextDocument, change: LineDiff.Change) -> [LinePair]
     public static func ranges(old: Substring, new: Substring, budget: inout Int) -> (old: [Range<Int>], new: [Range<Int>])
 }
 
 public struct SideBySideLayout: Sendable {
-    public enum RowKind: Sendable { case equal, changed, added, removed, folded(count: Int) }
-    public struct Row: Sendable { public let kind: RowKind; public let left: Int?; public let right: Int? }
+    public enum RowKind: Sendable, Equatable { case equal, changed, added, removed, folded(count: Int) }
+    public struct Row: Sendable, Equatable { public let kind: RowKind; public let left: Int?; public let right: Int? }
     public let rows: [Row]                                       // 两侧行数恒等：缺的一侧为 nil（占位行）
+    public let statistics: LineDiff.Statistics
     public init(left: TextDocument, right: TextDocument, changes: [LineDiff.Change], context: Int?)
     public func expanding(_ foldedRowIndex: Int, by count: Int?) -> SideBySideLayout
 }
 
-public struct UnifiedLayout: Sendable { /* 单栏：删除行在前，新增行在后 */ }
+public struct UnifiedLayout: Sendable {                         // 单栏：块内删除行在前，新增行在后
+    public typealias Row = SideBySideLayout.Row
+    public let rows: [Row]
+    public let statistics: LineDiff.Statistics
+    public init(left: TextDocument, right: TextDocument, changes: [LineDiff.Change], context: Int?)
+    public func expanding(_ foldedRowIndex: Int, by count: Int?) -> UnifiedLayout
+}
 
-public enum ThreeWayMerge {
+public enum ThreeWayMerge: Sendable {
     public static func merge(base: TextDocument, mine: TextDocument, theirs: TextDocument,
                              options: CompareOptions = .init()) -> MergeDocument
 }
@@ -73,30 +92,40 @@ public enum ThreeWayMerge {
 
 ### 2.1 解码
 
-- 含 NUL 字节（前 64 KiB 内）视为二进制。
-- 依次尝试：BOM 指明的编码 → 严格 UTF-8 → 严格 GB18030；都失败则视为二进制，不做有损替换。
-- 行按 `\r\n`、`\n`、`\r` 切分，同时统计各自数量。`encoded` 用原编码写回；指定行尾符时全部改写为该行尾符。
-- 往返保证：`decode(d).encoded() == d` 对所有能解码且行尾符统一的输入成立（有测试）。
+- 前 64 KiB 含 NUL 时视为二进制。对 BOM 或首选编码指明的 UTF-16，以对齐的 `0x0000` 码元判定。
+- 有 BOM 时严格按它解码。无 BOM 时依次尝试首选编码、严格 UTF-8、严格 GB18030。首选 UTF-8 BOM 编码时，无 BOM 的 UTF-8 仍记作 `.utf8`。
+  解码失败抛出 `.binary`，不做有损替换。
+- 行按 `\r\n`、`\n`、`\r` 切分，同时统计各自数量。空文档有零行，末尾行尾符终止最后一行。
+- `decode(d).encoded() == d` 对所有能解码的输入成立，包括混合行尾符。指定行尾符时改写已有行尾符，其余字节（包括 BOM）照原样写回。
 
 ### 2.2 行比较
 
-- 算法：Myers O(ND)。先裁掉公共前缀和后缀；每行按 `CompareOptions` 归一化后求 64 位散列并转成整数序列再比较。
+- 算法：Myers O(ND)。每行按 `CompareOptions` 归一化后转成整数序列，先裁掉公共前缀和后缀。用 64 位散列查找行，
+  散列相同时核对归一化文本的 UTF-8 字节及参与比较的行尾符。
+- `.exact` 比较原文本。`.ignoreTrailing` 去掉行尾空白。`.ignoreAmount` 还把其余每串连续空白归一成一个空格。
+  `.ignoreAll` 去掉所有空白。`ignoreCase` 按固定区域设置做 Unicode 大小写折叠。
 - 预算：当编辑距离超过 `max(4096, (N + M) / 4)` 时放弃求精确最短脚本，把剩余区间作为一个整体替换返回。
 - 后处理：把更改块在不改变结果的前提下滑动，使其边界尽量落在空行或缩进更浅的行上（可读性）。
-- `ignoreLineEndings = false` 时，行尾符不同的行算作不同；为 true 时，文档级的行尾符差异只通过
+- `ignoreLineEndings = false` 时，行尾符不同的行算作不同，包括末行有无行尾符的差异。为 true 时，文档级的行尾符差异只通过
   `left.lineEndings != right.lineEndings` 暴露给界面（用于横幅）。
 
 ### 2.3 行内差异
 
-- 仅对“替换”块计算。块内左右行数相等时按顺序配对；不等时按相似度做顺序对齐，配不上的行整行着色。
-- 分词：字母数字下划线的连续串、空白的连续串、其余每个字符（含每个汉字）各为一个词。词序列用同一个 Myers 实现比较。
-- 单行超过 1,000 个字符或整次比较的行内预算用尽时退化为整行着色。
+- 仅对“替换”块计算行内范围。`linePairs` 接收对应两份文档的更改块，按顺序为行数相等的块配对。
+  不等时从每行前 96 个字素簇采样，去除空白后用相邻字符重合度做顺序对齐。
+  候选矩阵超过 16,384 对时改用有限向前搜索。配不上的行整行着色。
+- 分词：字母数字下划线的连续串、空白的连续串、其余每个扩展字素簇（含每个汉字）各为一个词。
+  词序列用同一个 Myers 实现比较，输出每侧行内的 UTF-16 范围。
+- 单行超过 1,000 个扩展字素簇、或两行的总字素簇数超出剩余 `budget` 时，退化为整行着色。
+  得以比较时按两行总字素簇数扣减共享预算。
 
 ### 2.4 布局
 
 - `context == nil` 表示不折叠。否则每个更改块前后保留 `context` 行，其余连续未更改行折叠为一行 `folded(count)`；
-  少于 `2 × context + 4` 行的间隔不折叠。
-- 行数统计 `+n −m` 直接由更改块得出，与 svn 无关。
+  少于 `2 × context + 4` 行的间隔不折叠。文档两端只在邻接更改块的一端留上下文，负数按 0 处理。
+- 两种布局接收两份文档对应的行比较结果。`left`、`right` 为零基源行号，折叠行记录两侧首个隐藏行号。
+  `expanding` 从该处展开指定数量，`nil` 表示全部展开。并排布局按 `linePairs` 对齐替换块，单栏依次列出删除行与新增行。
+- 行数统计 `+n −m` 直接由更改块的右、左范围长度分别求和，与 svn 无关。
 
 ## 3. 比较模型（SvnDockFeatures）
 
@@ -144,16 +173,17 @@ public struct MergeDocument: Sendable {
     public enum Resolution: Sendable, Equatable {
         case mine, theirs, mineThenTheirs, theirsThenMine, base, custom([String])
     }
-    public enum BlockKind: Sendable {
+    public enum BlockKind: Sendable, Equatable {
         case unchanged                       // 三方相同
         case mineOnly                        // 只有我改了：自动取我的
         case theirsOnly                      // 只有对方改了：自动取对方的
         case sameChange                      // 双方做了相同的修改：自动
         case conflict(Resolution?)           // 双方都改且不同：需要决定
     }
-    public struct Block: Sendable {
-        public let kind: BlockKind
+    public struct Block: Sendable, Equatable {
+        public private(set) var kind: BlockKind
         public let base: Range<Int>, mine: Range<Int>, theirs: Range<Int>
+        public var resolution: Resolution? { get }           // 含自动块的手动编辑
     }
     public private(set) var blocks: [Block]
     public var unresolvedCount: Int { get }
@@ -165,7 +195,12 @@ public struct MergeDocument: Sendable {
 
 算法是标准 diff3：分别求 `base→mine` 与 `base→theirs` 的行比较，沿 base 同步推进；两边都未触及的区间为 `unchanged`；
 只被一边触及的为 `mineOnly` / `theirsOnly`；两边触及且重叠的区间合并为一个块，若两边结果逐行相同为 `sameChange`，
-否则为 `conflict`。相邻的冲突块合并。比较选项固定为精确比较（不忽略空白）；行尾符按 §5.3 处理。
+否则为 `conflict`。同一间隙的插入相互重叠，落在替换范围内部的插入也与该替换重叠。位于替换范围起止边界的插入独立处理。
+相邻的冲突块合并。`options` 保留原调用签名，合并固定精确比较文本并忽略行尾符。结果行尾符按 §5.3 处理。
+
+`resolve` 支持为任意块传入 `.custom`，其余选择用于冲突块。`resolveAll` 更新全部冲突块的选择。
+`resultLines(markingUnresolved: true)` 用 `<<<<<<< .mine`、`||||||| .base`、`=======`、`>>>>>>> .theirs`
+标记未解决块。参数为 `false` 时，未解决块暂时输出我的内容。
 
 ### 5.2 合并窗口
 
@@ -201,7 +236,7 @@ public struct MergeDocument: Sendable {
   各 `Whitespace` 选项的语义；预算退化路径。
 - 行内差异：汉字、制表符、超长行、组合字符；偏移以 UTF-16 计并有断言。
 - 解码：UTF-8、带 BOM、UTF-16、GB18030、混合行尾符、无末尾换行、二进制判定、往返。
-- 三方合并：`merge(base, x, base)` 全为 `mineOnly` 且结果等于 x；`merge(base, x, x)` 无冲突；
+- 三方合并：`merge(base, x, base)` 的更改块全为 `mineOnly` 且结果等于 x；`merge(base, x, x)` 无冲突；
   对称性（交换我的与他们的，冲突块位置不变）；逐个解决后结果正确；夹具 `conflicts` 中的文本冲突得到
   1 个冲突块、1 个来自对方的自动合并、1 个来自我的自动合并。
 - 性能预算见 03-Architecture §9。
