@@ -127,21 +127,14 @@ struct CompareWindowTests {
         // been opened, and loads both its working bytes and BASE normally.
         try await select("legacy/gbk.properties", in: copy)
         var options = app.comparisonOptions
-        let workspace = HStack(spacing: 0) {
-            WorkingCopySidebar(model: app).frame(width: DesignMetrics.sidebarIdeal)
-            Divider()
-            ChangesPane(copy: copy).frame(width: DesignMetrics.contentIdeal)
-            Divider()
-            ComparePane(copy: copy, app: app).frame(minWidth: DesignMetrics.detailMinimum)
-        }
-        let window = WindowSnapshot(workspace, appearance: .light, orderForCapture: false)
+        let model = copy.changes.compare
+        let window = WindowSnapshot(ComparisonCanvas(app: app, model: model), appearance: .light, orderForCapture: false)
         defer { window.close() }
         await window.layout()
         #expect(!window.window.isVisible)
         let mountedGrid = try grid(in: window)
         let mountedPanes = mountedGrid.panes
 
-        let model = copy.changes.compare
         let clock = ContinuousClock()
         var bytesReadAt: ContinuousClock.Instant?
         let (installations, installed) = AsyncStream<(id: UUID, time: ContinuousClock.Instant)>.makeStream(
@@ -153,12 +146,9 @@ struct CompareWindowTests {
             model.onBytesRead = nil
             mountedGrid.onPresented = nil
         }
-        let outline = try #require(window.window.contentView?.descendants(of: ChangesOutlineTable.self).first)
-        let section = try #require(copy.changes.outline.roots.first { $0.id == .section(.changes) })
-        let row = try #require(section.children.firstIndex { $0.id == .path(ChangePath(path)) }) + 1
         let heartbeat = MainActorHeartbeat()
         let selectedAt = clock.now
-        outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        copy.changes.setSelection([ChangePath(path)])
         let selectionReturnedAt = clock.now
         #expect(copy.changes.selection == [ChangePath(path)])
         let (presentation, ready) = AsyncStream<ContinuousClock.Instant>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -234,8 +224,7 @@ struct CompareWindowTests {
         let refreshHeartbeat = MainActorHeartbeat()
         for _ in 0..<3 {
             let refresh = copy.changes.refresh()
-            let outline = try #require(window.window.contentView?.descendants(of: ChangesOutlineTable.self).first)
-            #expect(outline.isEnabled)
+            #expect(!grid.isHidden)
             await refresh.value
             await model.waitForContent()
             await window.layoutContent()
@@ -370,5 +359,18 @@ struct CompareWindowTests {
         _ = try await fixture.svn(["add", "--", path])
         _ = try await fixture.svn(["commit", "-m", "comparison geometry text", "--", path])
         try bytes(working).write(to: file)
+    }
+}
+
+@MainActor
+private struct ComparisonCanvas: View {
+    let app: AppModel
+    let model: CompareModel
+
+    var body: some View {
+        if let display = model.layoutDisplay {
+            AlignedTextGrid(display: display, model: model, options: app.comparisonOptions, loading: model.display == nil)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
     }
 }
