@@ -52,6 +52,8 @@ struct RevisionDetailPane: View {
                 Spacer(minLength: 0)
                 Button(model.usesWorkingCopy ? "返回修订比较" : "与工作副本比较", action: model.toggleWorkingCopyComparison)
                     .disabled(!model.canCompareWorkingCopy).fixedSize()
+                Button(HistoryWriteCopy.reverse, action: copy.requestReverseRevision)
+                    .disabled(!copy.canReverseRevision).fixedSize()
                 Menu {
                     Button("更新到此修订…") { updateRevision = row.number }.disabled(!copy.canUpdate)
                     Divider()
@@ -117,7 +119,7 @@ struct RevisionDetailPane: View {
             if model.files.rowCount > 0 {
                 let naturalHeight = DesignMetrics.fileRowHeight * CGFloat(min(8, model.files.rowCount))
                 let height = min(naturalHeight, model.filesHeight ?? naturalHeight)
-                RevisionPathsOutline(model: model, files: model.files, selected: model.selectedFile?.id,
+                RevisionPathsOutline(copy: copy, files: model.files, selected: model.selectedFile?.id,
                                      collapsed: model.collapsedGroups, statistics: model.fileStatistics, style: model.style)
                     .frame(height: height)
                 RevisionFilesResizer(height: height, maximum: naturalHeight, resize: model.rememberFilesHeight)

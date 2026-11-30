@@ -29,11 +29,22 @@ extension WorkingCopyEngine {
         }
     }
 
-    public func reverseMerge(revision: Int) async throws -> UpdateResult {
+    public func reverseMerge(revision: Int, expectedPaths: [RelativePath] = []) async throws -> UpdateResult {
         try await withWrite { info in
             guard let url = info.url else { throw SvnError(kind: .changedOnDisk) }
+            try self.checkBoundary(expectedPaths)
+            let states = try await self.targetStatus(expectedPaths, includeUnchanged: true)
+            guard states.values.allSatisfy({ !$0.isSwitched && $0.isFileExternal != true }) else {
+                throw SvnError(kind: .changedOnDisk, paths: expectedPaths)
+            }
             let credentials = await self.client.session.credential(for: info.repositoryRootURL)
-            return try await self.client.reverseMerge(revision, from: url, in: self.copy, credentials: credentials, events: { _ in })
+            try self.checkBoundary(expectedPaths)
+            let result = try await self.client.reverseMerge(revision, from: url, in: self.copy, credentials: credentials, events: { _ in })
+            let reported = Set(result.items.lazy.filter { $0.action == .conflicted }.map(\.path))
+            let remaining = try await self.targetStatus(expectedPaths).values.filter(Self.isConflicted)
+            let additional = remaining.compactMap(\.relativePath).filter { !reported.contains($0) }
+                .map { UpdateResult.Item(path: $0, action: .conflicted) }
+            return .init(revision: result.revision, items: result.items + additional, comparisons: result.comparisons)
         }
     }
 
@@ -229,10 +240,11 @@ extension WorkingCopyEngine {
         return try await operation(root)
     }
 
-    func targetStatus(_ paths: [RelativePath]) async throws -> [RelativePath: StatusEntry] {
+    func targetStatus(_ paths: [RelativePath], includeUnchanged: Bool = false) async throws -> [RelativePath: StatusEntry] {
         var result: [RelativePath: StatusEntry] = [:]
         for batch in Self.targetBatches(paths) {
-            let snapshot = try await client.status(in: copy, options: .init(includeIgnored: true, ignoreExternals: true,
+            let snapshot = try await client.status(in: copy, options: .init(includeIgnored: true,
+                                                                           includeUnchanged: includeUnchanged, ignoreExternals: true,
                                                                            depth: .empty, paths: batch.map(\.value)))
             for entry in snapshot.entries {
                 if let path = entry.relativePath { result[path] = entry }

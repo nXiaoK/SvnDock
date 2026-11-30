@@ -4,14 +4,14 @@ import SwiftUI
 import SvnDockFeatures
 
 struct RevisionPathsOutline: NSViewRepresentable {
-    let model: RevisionDetailModel
+    let copy: WorkingCopyModel
     let files: RevisionFiles
     let selected: ChangePath?
     let collapsed: Set<RevisionFileNode.ID>
     let statistics: [ChangePath: LineDiff.Statistics]
     let style: ChangeViewStyle
 
-    func makeCoordinator() -> Coordinator { Coordinator(model: model) }
+    func makeCoordinator() -> Coordinator { Coordinator(copy: copy) }
 
     func makeNSView(context: Context) -> NSScrollView { context.coordinator.makeView() }
 
@@ -32,7 +32,8 @@ struct RevisionPathsOutline: NSViewRepresentable {
             }
         }
 
-        private let model: RevisionDetailModel
+        private let copy: WorkingCopyModel
+        private var model: RevisionDetailModel { copy.history.detail }
         private weak var table: RevisionPathsTable?
         private var roots: [Item] = []
         private var paths: [ChangePath: Item] = [:]
@@ -41,7 +42,7 @@ struct RevisionPathsOutline: NSViewRepresentable {
         private var stats: [ChangePath: LineDiff.Statistics] = [:]
         private var updating = false
 
-        init(model: RevisionDetailModel) { self.model = model }
+        init(copy: WorkingCopyModel) { self.copy = copy }
 
         func makeView() -> NSScrollView {
             let outline = RevisionPathsTable()
@@ -60,6 +61,7 @@ struct RevisionPathsOutline: NSViewRepresentable {
             outline.outlineTableColumn = column
             outline.dataSource = self
             outline.delegate = self
+            outline.rowMenu = { [weak self] row in self?.makeMenu(for: row) }
             table = outline
 
             let scroll = NSScrollView()
@@ -168,10 +170,44 @@ struct RevisionPathsOutline: NSViewRepresentable {
         private func configure(_ cell: RevisionFileCell, for item: Item, selected: Bool) {
             cell.render(item.node, statistics: item.node.change.flatMap { stats[$0.id] }, selected: selected)
         }
+
+        private func makeMenu(for row: Int) -> NSMenu? {
+            guard let table, row >= 0, let item = table.item(atRow: row) as? Item,
+                  let file = item.node.change, !file.isDirectory, model.entry?.revision != nil else { return nil }
+            let menu = NSMenu()
+            menu.autoenablesItems = false
+            for before in [true, false] {
+                let title = before ? HistoryWriteCopy.restoreBefore : HistoryWriteCopy.restoreAfter
+                let item = NSMenuItem(title: title, action: #selector(requestRestore(_:)), keyEquivalent: "")
+                item.target = self
+                item.isEnabled = copy.canRestoreHistoryFile(file, before: before)
+                item.representedObject = RestoreSelection(file: file, before: before)
+                menu.addItem(item)
+            }
+            return menu
+        }
+
+        private struct RestoreSelection {
+            let file: RevisionFileChange
+            let before: Bool
+        }
+
+        @objc private func requestRestore(_ item: NSMenuItem) {
+            if let selection = item.representedObject as? RestoreSelection {
+                copy.requestHistoryRestore(selection.file, before: selection.before)
+            }
+        }
     }
 }
 
-final class RevisionPathsTable: NSOutlineView {}
+final class RevisionPathsTable: NSOutlineView {
+    var rowMenu: ((Int) -> NSMenu?)?
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let row = row(at: convert(event.locationInWindow, from: nil))
+        return rowMenu?(row)
+    }
+}
 
 private final class RevisionFileRowView: NSTableRowView {
     override var isEmphasized: Bool {

@@ -17,6 +17,7 @@ public struct RevisionFileChange: Identifiable, Equatable, Sendable {
     public let before: HistoryFileVersion?
     public let after: HistoryFileVersion?
     let propertiesOnly: Bool
+    let originLocalPath: ChangePath?
 
     public var displayPath: ChangePath { localPath ?? path }
 
@@ -43,6 +44,7 @@ public struct RevisionFileChange: Identifiable, Equatable, Sendable {
         } else {
             origin = nil
         }
+        originLocalPath = change.isMove ? change.copyFromPath.flatMap { Self.localPath($0, under: checkoutPath) } : nil
         before = origin ?? (change.action == .added ? nil : .init(path: path, revision: older))
         after = change.action == .deleted ? nil : .init(path: path, revision: newer)
     }
@@ -72,6 +74,16 @@ public struct RevisionEntry: Sendable {
     public let changes: [RevisionFileChange]
     let primaryPath: ChangePath?
     let repository: URL
+    let impact: RevisionImpact
+
+    init(subject: Subject, message: String, changes: [RevisionFileChange], primaryPath: ChangePath?, repository: URL) {
+        self.subject = subject
+        self.message = message
+        self.changes = changes
+        self.primaryPath = primaryPath
+        self.repository = repository
+        impact = RevisionImpact(changes)
+    }
 
     public var revision: RevisionRow? {
         if case .revision(let row) = subject { row } else { nil }
@@ -79,6 +91,27 @@ public struct RevisionEntry: Sendable {
 
     public var range: RevisionRange? {
         if case .range(let range) = subject { range } else { nil }
+    }
+}
+
+struct RevisionImpact: Sendable {
+    let paths: Set<ChangePath>
+    let files: Int
+    let directories: Int
+
+    init(_ changes: [RevisionFileChange]) {
+        var paths: Set<ChangePath> = []
+        var files = 0
+        var directories = 0
+        for change in changes where change.localPath != nil || change.originLocalPath != nil {
+            if let path = change.localPath { paths.insert(path) }
+            if let path = change.originLocalPath { paths.insert(path) }
+            if change.isDirectory { directories += 1 }
+            else { files += 1 }
+        }
+        self.paths = paths
+        self.files = files
+        self.directories = directories
     }
 }
 

@@ -140,6 +140,15 @@ struct WorkspaceCommands: Commands {
             }
             .disabled(model.selected?.mode != .history || model.selected?.history.scope?.isDirectory != false
                       || revisionFiles?.selectedFile?.isDirectory != false)
+            Divider()
+            Button(HistoryWriteCopy.reverse) { model.selected?.requestReverseRevision() }
+                .disabled(model.selected?.canReverseRevision != true)
+            if let copy = model.selected, let file = revisionFiles?.selectedFile {
+                Button(HistoryWriteCopy.restoreBefore) { copy.requestHistoryRestore(file, before: true) }
+                    .disabled(!copy.canRestoreHistoryFile(file, before: true))
+                Button(HistoryWriteCopy.restoreAfter) { copy.requestHistoryRestore(file, before: false) }
+                    .disabled(!copy.canRestoreHistoryFile(file, before: false))
+            }
         }
         CommandMenu("比较") {
             Button("下一处更改") { compare?.navigate(1) }

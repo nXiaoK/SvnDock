@@ -8,6 +8,39 @@ import TestSupport
 @Suite(.serialized)
 struct RevisionHistoryWindowTests {
     @Test(arguments: WindowSnapshot.testDarkModes)
+    func capturesReverseMergeConfirmation(dark: Bool) async throws {
+        let (copy, app, expected, fixture) = try await revisionWorkspace()
+        let history = copy.history
+        history.setSelection([expected.base])
+        await history.detail.waitForDetail()
+        await history.detail.compare.waitForContent()
+        let window = WindowSnapshot(MainWindow(model: app), appearance: dark ? .dark : .light)
+        defer { window.close() }
+        await window.layout()
+        let paths = try #require(window.window.contentView?.descendants(of: RevisionPathsTable.self).first)
+        let menu = try #require(paths.rowMenu?(paths.selectedRow))
+        let restore = menu.indexOfItem(withTitle: "把此文件恢复到本修订之前…")
+        try #require(restore >= 0)
+        menu.performActionForItem(at: restore)
+        #expect(copy.historyConfirmation?.fileCount == 1)
+        copy.cancelHistoryConfirmation()
+        await window.layout()
+        copy.requestReverseRevision()
+        let confirmation = try #require(copy.historyConfirmation)
+        #expect(confirmation.fileCount == 3)
+        #expect(HistoryWriteCopy.explanation(confirmation).contains("3 个文件"))
+        try await assertAndSaveRevision("reverse-merge-confirm", in: window, includingSheet: true)
+        let sheet = try #require(window.window.attachedSheet)
+        #expect(sheet.frame.width >= DesignMetrics.contentIdeal)
+        #expect(sheet.frame.width < window.window.frame.width)
+        copy.cancelHistoryConfirmation()
+        await window.layout()
+        #expect(copy.operation == nil)
+        #expect(try Data(contentsOf: fixture.workingCopy.appendingPathComponent(expected.moved))
+            .range(of: Data("lock.tryLock".utf8)) != nil)
+    }
+
+    @Test(arguments: WindowSnapshot.testDarkModes)
     func capturesComparisonBetweenTwoNativeSelections(dark: Bool) async throws {
         let (copy, app, expected, fixture) = try await revisionWorkspace()
         let window = WindowSnapshot(MainWindow(model: app), appearance: dark ? .dark : .light)
@@ -152,6 +185,6 @@ func assertAndSaveRevision(_ name: String, in window: WindowSnapshot, includingS
     try assertHistoryPNG(png)
     if expectsIncoming {
         let scroll = try #require(historyTable(in: window).enclosingScrollView)
-        #expect(try window.bannerDefects(above: scroll, in: png).isEmpty)
+        #expect(try window.bannerDefects(above: scroll, in: includingSheet ? nil : png).isEmpty)
     }
 }

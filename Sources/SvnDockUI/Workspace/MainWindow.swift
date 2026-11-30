@@ -54,6 +54,13 @@ struct MainWindow: View {
                                       confirm: { copy.confirmLocal(request) }, dismiss: copy.cancelLocalConfirmation)
             }
         }
+        .sheet(item: historyConfirmation) { request in
+            if let copy = model.selected {
+                CopyConfirmationSheet(title: HistoryWriteCopy.title(request.kind), explanation: HistoryWriteCopy.explanation(request),
+                                      actionTitle: HistoryWriteCopy.action(request.kind), confirm: { copy.confirmHistoryWrite(request) },
+                                      dismiss: copy.cancelHistoryConfirmation)
+            }
+        }
     }
 
     private var showsWelcome: Bool { model.loadState == .ready && model.workingCopies.isEmpty }
@@ -300,6 +307,10 @@ struct MainWindow: View {
 
     private var localConfirmation: Binding<LocalCopyConfirmation?> {
         Binding(get: { model.selected?.localConfirmation }, set: { if $0 == nil { model.selected?.cancelLocalConfirmation() } })
+    }
+
+    private var historyConfirmation: Binding<HistoryWriteConfirmation?> {
+        Binding(get: { model.selected?.historyConfirmation }, set: { if $0 == nil { model.selected?.cancelHistoryConfirmation() } })
     }
 
     private var filter: Binding<String> {

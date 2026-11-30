@@ -109,6 +109,13 @@ public struct CopyIssue: Identifiable, Sendable {
             }
             detail = ""
             codes = []
+        } else if let error = error as? HistoryWriteFailure {
+            reason = switch error {
+            case .conflicts(let count): .conflicted(max(count, conflictCount))
+            case .obstructed: .changedOnDisk
+            }
+            detail = ""
+            codes = []
         } else {
             reason = .other
             detail = error.localizedDescription

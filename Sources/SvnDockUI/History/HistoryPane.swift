@@ -29,6 +29,12 @@ struct HistoryPane: View {
                 }
             }
             CopyIssueBanner(copy: copy, app: app)
+            if let notice = copy.historyWriteNotice {
+                Banner(.info, HistoryWriteCopy.result(notice), actionTitle: "查看变更", action: {
+                    copy.dismissHistoryWriteNotice()
+                    copy.setMode(.changes)
+                }, secondaryAction: .init(title: "关闭", perform: copy.dismissHistoryWriteNotice))
+            }
             if let missing = history.missingRevision {
                 queryHeader("此范围内没有 \(DesignFormat.revision(missing))", action: "返回最新记录") { history.clearSearch() }
             } else if let revision = history.startingRevision {

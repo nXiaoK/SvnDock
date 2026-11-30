@@ -41,7 +41,8 @@ extension SvnClient {
                       events: @escaping @Sendable (TransferEvent) -> Void) async throws(SvnError) -> UpdateResult {
         guard revision > 0 else { throw SvnError(kind: .other, detail: "invalid merge revision") }
         let target = try Self.repositoryArgument(source, at: .number(revision))
-        let args = ["merge", "--ignore-ancestry", "--accept", "postpone", "--change", "-\(revision)", "--", target, "."]
+        let args = ["merge", "--ignore-ancestry", "--allow-mixed-revisions", "--accept", "postpone",
+                    "--change", "-\(revision)", "--", target, "."]
         return try await transfer(args, in: copy, credentials: credentials, events: events)
     }
 

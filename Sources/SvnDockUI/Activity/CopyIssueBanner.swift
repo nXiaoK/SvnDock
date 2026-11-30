@@ -109,7 +109,8 @@ enum IssueCopy {
 
     static func message(_ issue: CopyIssue) -> String {
         switch issue.reason {
-        case .outOfDate: "这些文件在仓库里有更新的版本"
+        case .outOfDate:
+            issue.action == .restoreHistoryFile ? "请先更新工作副本，再恢复到较新的修订" : "这些文件在仓库里有更新的版本"
         case .conflicted(let count): "有 \(DesignFormat.count(count)) 个冲突需要先解决"
         case .authentication: "服务器需要用户名和密码"
         case .forbidden: "当前账号没有权限执行此操作"

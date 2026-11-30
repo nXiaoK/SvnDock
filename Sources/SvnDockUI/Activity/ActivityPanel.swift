@@ -173,6 +173,8 @@ enum ActivityCopy {
         case .historyComparison: "比较历史文件"
         case .revisionPatch: "复制修订补丁"
         case .blame: "追溯文件"
+        case .reverseRevision: "撤销修订"
+        case .restoreHistoryFile: "恢复文件的历史版本"
         case .checkServer: WorkspaceCopy.checkServer
         case .compare: "读取比较"
         case .copyPatch: "复制补丁"

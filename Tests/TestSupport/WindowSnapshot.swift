@@ -116,8 +116,14 @@ public final class WindowSnapshot {
 
     /// Lists what is wrong with the tinted banner drawn directly above `list` in a saved snapshot.
     /// The banner must be one flat tint that ends at the leading edge of its column.
-    public func bannerDefects(above list: NSView, in png: URL) throws -> [String] {
-        guard let bitmap = NSBitmapImageRep(data: try Data(contentsOf: png)) else { throw CaptureError.pngEncodingFailed }
+    public func bannerDefects(above list: NSView, in png: URL? = nil) throws -> [String] {
+        let bitmap: NSBitmapImageRep
+        if let png {
+            guard let saved = NSBitmapImageRep(data: try Data(contentsOf: png)) else { throw CaptureError.pngEncodingFailed }
+            bitmap = saved
+        } else {
+            bitmap = NSBitmapImageRep(cgImage: try image(of: window))
+        }
         let scale = window.backingScaleFactor
         let column = list.convert(list.bounds, to: nil)
         let row = Int((window.frame.height - column.maxY - 4) * scale)

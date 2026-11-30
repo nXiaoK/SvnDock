@@ -36,6 +36,8 @@ public final class WorkingCopyModel: Identifiable {
     public private(set) var lastCommitResult: CommitResult?
     public private(set) var shownCommitSummary: CommitSummary?
     public internal(set) var localConfirmation: LocalCopyConfirmation?
+    public internal(set) var historyConfirmation: HistoryWriteConfirmation?
+    public internal(set) var historyWriteNotice: HistoryWriteNotice?
     public var lineEndingPreview: CommitLineEndingPreview {
         preview.restricted(to: changes.outline.commitScope.lineEndingCandidates)
     }
@@ -49,6 +51,7 @@ public final class WorkingCopyModel: Identifiable {
     private let committer: (any Committing)?
     private let updater: (any Updating)?
     let localEditor: (any LocalCopyEditing)?
+    let historyWriter: (any HistoryWriting)?
     let upgrader: (any UpgradingWorkingCopy)?
     private let localCommitAuthor: String?
     private let store: WorkingCopyStateStore
@@ -100,6 +103,7 @@ public final class WorkingCopyModel: Identifiable {
         committer = reader as? any Committing
         updater = reader as? any Updating
         localEditor = reader as? any LocalCopyEditing
+        historyWriter = reader as? any HistoryWriting
         upgrader = reader as? any UpgradingWorkingCopy
         self.localCommitAuthor = localCommitAuthor
         self.store = store
@@ -298,6 +302,7 @@ public final class WorkingCopyModel: Identifiable {
         case .history: return history.canRetryPage
         case .blame: return history.blame.canRetry
         case .revisionDetail, .revisionRange, .historyComparison, .revisionPatch: return history.detail.canRetry(issue.action)
+        case .reverseRevision, .restoreHistoryFile: return operation == nil && failedLocalEdit?.issue == issue.id
         case .registerCopy, .checkout, .stopManaging: return false
         default: return true
         }
@@ -329,8 +334,11 @@ public final class WorkingCopyModel: Identifiable {
             if let receivePatch { changes.compare.copyPatch(receivePatch) }
             return nil
         case .add, .revert, .markDeleted, .restoreMissing, .clearMissingAddition, .ignore, .restoreLineEndings,
-             .cleanup, .revertHunk, .undoHunk, .upgrade:
-            if let localEdit { return runLocal(issue.action, path: issue.path, perform: localEdit) }
+             .cleanup, .revertHunk, .undoHunk, .upgrade, .reverseRevision, .restoreHistoryFile:
+            if let localEdit {
+                let isHistoryWrite = issue.action == .reverseRevision || issue.action == .restoreHistoryFile
+                return runLocal(issue.action, path: issue.path, retryAuthentication: isHistoryWrite, perform: localEdit)
+            }
             return changes.refresh()
         case .registerCopy, .checkout, .stopManaging:
             return nil
@@ -598,6 +606,7 @@ public final class WorkingCopyModel: Identifiable {
         changes.stopRefreshing()
         history.stop()
         localConfirmation = nil
+        historyConfirmation = nil
         hunkUndo = nil
         await saveTask.wait()
     }
