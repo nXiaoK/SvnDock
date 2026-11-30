@@ -1,0 +1,197 @@
+import Foundation
+import Observation
+
+public struct RevisionRow: Identifiable, Equatable, Sendable {
+    public let number: Int
+    public let author: String?
+    public let date: Date?
+    public let subject: String
+
+    public var id: Int { number }
+}
+
+public enum HistoryListItem: Identifiable, Equatable, Sendable {
+    public enum ID: Hashable, Codable, Sendable {
+        case revision(Int), workingCopy
+    }
+
+    case revision(RevisionRow), workingCopy(Int)
+
+    public var id: ID {
+        switch self {
+        case .revision(let row): .revision(row.number)
+        case .workingCopy: .workingCopy
+        }
+    }
+}
+
+public struct HistoryScrollAnchor: Equatable, Codable, Sendable {
+    public let item: HistoryListItem.ID
+    public let offset: Double
+
+    public init(item: HistoryListItem.ID, offset: Double) {
+        self.item = item
+        self.offset = offset
+    }
+}
+
+struct HistoryPreferences: Codable, Sendable {
+    var selection: Set<Int> = []
+    var anchor: HistoryScrollAnchor?
+    var loadedCount = 0
+}
+
+struct HistoryPageRequest: Equatable, Sendable {
+    var limit = 100
+    var beforeRevision: Int?
+}
+
+struct HistoryPage: Sendable {
+    let rows: [RevisionRow]
+    let nextBeforeRevision: Int?
+    let incomingCount: Int?
+}
+
+protocol HistoryReading: Sendable {
+    func readHistoryPage(_ request: HistoryPageRequest, workingRevision: Int?) async throws -> HistoryPage
+}
+
+@MainActor
+@Observable
+public final class HistoryModel {
+    public private(set) var revisions: [RevisionRow] = []
+    public private(set) var items: [HistoryListItem] = []
+    public private(set) var listID = UUID()
+    public private(set) var selection: Set<Int>
+    public private(set) var scrollAnchor: HistoryScrollAnchor?
+    public private(set) var incomingCount: Int?
+    public private(set) var isLoading = false
+    public var hasMore: Bool { nextBeforeRevision != nil }
+    public var canRetryPage: Bool { failedPage != nil && !isLoading }
+    public var isAvailable: Bool { reader != nil }
+
+    private let reader: (any HistoryReading)?
+    private let activity: CopyActivity
+    private let pageTask = LatestTask()
+    private var nextBeforeRevision: Int?
+    private var failedPage: HistoryPageRequest?
+    private var didLoad = false
+    private var workingRevision: Int?
+    private var countedIncoming: (revision: Int, count: Int)?
+    private let restoredCount: Int
+    @ObservationIgnored var onFinished: ((ActivityAction, Result<Void, any Error>) -> Void)?
+    @ObservationIgnored var onStateChanged: (() -> Void)?
+
+    init(reader: (any HistoryReading)?, preferences: HistoryPreferences, workingRevision: Int?,
+         activity: CopyActivity) {
+        self.reader = reader
+        self.activity = activity
+        self.workingRevision = workingRevision
+        selection = Set(preferences.selection.sorted().suffix(2))
+        scrollAnchor = preferences.anchor
+        restoredCount = preferences.loadedCount
+    }
+
+    var preferences: HistoryPreferences {
+        .init(selection: selection, anchor: scrollAnchor, loadedCount: didLoad ? revisions.count : restoredCount)
+    }
+
+    func loadIfNeeded() {
+        if !didLoad, failedPage == nil, !isLoading { refresh() }
+    }
+
+    @discardableResult
+    public func refresh() -> Task<Void, Never>? {
+        load(.init(limit: min(10_000, max(100, didLoad ? revisions.count : restoredCount))))
+    }
+
+    @discardableResult
+    public func loadNextPage() -> Task<Void, Never>? {
+        guard !isLoading, failedPage == nil, let nextBeforeRevision else { return nil }
+        return load(.init(beforeRevision: nextBeforeRevision))
+    }
+
+    @discardableResult
+    public func retryPage() -> Task<Void, Never>? {
+        guard !isLoading, let failedPage else { return nil }
+        return load(failedPage)
+    }
+
+    public func waitForPage() async { await pageTask.wait() }
+
+    public func setSelection(_ selection: Set<Int>) {
+        guard selection.count <= 2, self.selection != selection else { return }
+        self.selection = selection
+        onStateChanged?()
+    }
+
+    public func rememberScroll(_ anchor: HistoryScrollAnchor?, persist: Bool = false) {
+        if scrollAnchor != anchor { scrollAnchor = anchor }
+        if persist { onStateChanged?() }
+    }
+
+    func setWorkingRevision(_ revision: Int?) {
+        guard workingRevision != revision else { return }
+        workingRevision = revision
+        updateList()
+    }
+
+    func stop() {
+        pageTask.cancel()
+        isLoading = false
+    }
+
+    private func load(_ request: HistoryPageRequest) -> Task<Void, Never>? {
+        guard let reader else { return nil }
+        isLoading = true
+        failedPage = nil
+        return pageTask.start { [weak self] in
+            guard let self else { return }
+            let base = workingRevision
+            let stop = pageTask.stopper { [weak self] in self?.isLoading = false }
+            do {
+                let page = try await activity.perform(.history, stage: .readingHistory, stop: stop) {
+                    try await reader.readHistoryPage(request, workingRevision: base)
+                }
+                try Task.checkCancellation()
+                if let before = request.beforeRevision {
+                    revisions.append(contentsOf: page.rows.filter { $0.number < before })
+                } else {
+                    revisions = page.rows
+                    countedIncoming = base.flatMap { base in page.incomingCount.map { (base, $0) } }
+                }
+                nextBeforeRevision = page.nextBeforeRevision
+                didLoad = true
+                isLoading = false
+                updateList()
+                onFinished?(.history, .success(()))
+            } catch {
+                guard !Task.isCancelled else { return }
+                isLoading = false
+                failedPage = request
+                onFinished?(.history, .failure(error))
+            }
+        }
+    }
+
+    private func updateList() {
+        var items = revisions.map(HistoryListItem.revision)
+        var count: Int?
+        if let base = workingRevision, !revisions.isEmpty {
+            if let boundary = revisions.firstIndex(where: { $0.number <= base }) {
+                items.insert(.workingCopy(base), at: boundary)
+                count = boundary
+            } else if !hasMore {
+                items.append(.workingCopy(base))
+                count = revisions.count
+            } else if countedIncoming?.revision == base {
+                count = countedIncoming?.count
+            }
+        }
+        if incomingCount != count { incomingCount = count }
+        if self.items != items {
+            self.items = items
+            listID = UUID()
+        }
+    }
+}

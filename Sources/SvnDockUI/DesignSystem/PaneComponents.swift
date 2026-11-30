@@ -113,13 +113,14 @@ struct Banner: View {
     var action: (() -> Void)?
     var actionEnabled: Bool
     var tintsBackground: Bool
+    var symbol: String?
 
     @Environment(\.colorScheme) private var appearance
     @Environment(\.colorSchemeContrast) private var contrast
 
     init(_ kind: Kind, _ message: String, compactMessage: String? = nil,
          actionTitle: String? = nil, action: (() -> Void)? = nil, actionEnabled: Bool = true,
-         tintsBackground: Bool = true) {
+         tintsBackground: Bool = true, symbol: String? = nil) {
         self.kind = kind
         self.message = message
         self.compactMessage = compactMessage
@@ -127,11 +128,12 @@ struct Banner: View {
         self.action = action
         self.actionEnabled = actionEnabled
         self.tintsBackground = tintsBackground
+        self.symbol = symbol
     }
 
     var body: some View {
         HStack(spacing: DesignMetrics.small) {
-            Image(systemName: kind.symbol).foregroundStyle(iconColor)
+            Image(systemName: symbol ?? kind.symbol).foregroundStyle(iconColor)
                 .accessibilityLabel(kind.title)
             ViewThatFits(in: .horizontal) {
                 Text(message).fixedSize(horizontal: true, vertical: false)

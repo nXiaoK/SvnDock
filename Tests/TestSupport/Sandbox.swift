@@ -4,7 +4,7 @@ import SvnKit
 
 public enum FixtureScenario: String, Sendable {
     case eolNoise = "eol-noise"
-    case conflicts, missing, unicode, incoming
+    case conflicts, missing, unicode, incoming, history
 }
 
 public struct TestCommandFailure: Error, Sendable {
@@ -90,4 +90,26 @@ public struct Fixture: Sendable {
     public func svn(_ arguments: [String], check: Bool = true) async throws -> ProcessResult {
         try await sandbox.svn(arguments, in: workingCopy, check: check)
     }
+}
+
+public struct HistoryFixtureExpected: Decodable, Sendable {
+    public let head: Int
+    public let base: Int
+    public let detailPaths: [String]
+    public let source: String
+    public let copy: String
+    public let moved: String
+    public let sourceRevision: Int
+    public let copyRevision: Int
+    public let moveRevision: Int
+    public let propertyPath: String
+    public let propertyRevision: Int
+    public let binaryPath: String
+    public let deletedPath: String
+    public let fileRevisions: [Int]
+    public let lookupRevision: Int
+    public let lookupAuthor: String
+    public let lookupPath: String
+    public let lookupMessage: String
+    public let detailMessage: String
 }

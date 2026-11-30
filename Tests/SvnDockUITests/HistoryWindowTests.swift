@@ -1,0 +1,88 @@
+import AppKit
+import SvnDockFeatures
+@testable import SvnDockUI
+import Testing
+import TestSupport
+
+@MainActor
+@Suite(.serialized)
+struct HistoryWindowTests {
+    @Test(arguments: WindowSnapshot.testDarkModes)
+    func capturesHistoryListWithNativePagination(dark: Bool) async throws {
+        let sandbox = try Sandbox()
+        async let historyFixture = sandbox.fixture(.history, small: dark)
+        async let otherFixture = sandbox.fixture(.unicode)
+        let (fixture, other) = try await (historyFixture, otherFixture)
+        let expected: HistoryFixtureExpected = try fixture.expected()
+        let app = try await appWithFixtures([fixture, other])
+        let copy = try #require(app.selected)
+        copy.setMode(.history)
+        await copy.history.waitForPage()
+        copy.history.setSelection([expected.base])
+        let window = WindowSnapshot(MainWindow(model: app), appearance: dark ? .dark : .light)
+        defer { window.close() }
+        let png = try await window.save("history-list", milestone: "M3")
+        let table = try historyTable(in: window)
+        let scroll = try #require(table.enclosingScrollView)
+        #expect(copy.history.revisions.count == 100)
+        #expect(table.numberOfRows == 101)
+        #expect(table.rect(ofRow: 0).height == DesignMetrics.historyRowHeight)
+        #expect(table.rect(ofRow: 3).height == DesignMetrics.sectionHeight)
+        #expect(table.selectedRow == 4)
+        #expect(try window.bannerDefects(above: scroll, in: png).isEmpty)
+        try assertHistoryPNG(png)
+        #expect(table.descendants(of: HistoryRevisionCell.self).count < 30)
+
+        moveHistoryViewport(in: scroll, to: table.rect(ofRow: 41).minY + 7)
+        await window.layout()
+        let anchor = try #require(copy.history.scrollAnchor)
+        let previousOrigin = scroll.documentVisibleRect.origin
+        copy.setMode(.changes)
+        await window.layout()
+        copy.setMode(.history)
+        await window.layout()
+        app.select(app.workingCopies.last?.id)
+        await window.layout()
+        app.select(copy.id)
+        await window.layout()
+        let restored = try historyTable(in: window)
+        let restoredScroll = try #require(restored.enclosingScrollView)
+        #expect(copy.history.scrollAnchor == anchor)
+        #expect(restoredScroll.documentVisibleRect.origin == previousOrigin)
+        #expect(restored.selectedRow == 4)
+        #expect(copy.history.revisions.count == 100)
+
+        for offset in stride(from: 100, to: expected.head, by: 100) {
+            moveHistoryViewport(in: restoredScroll, to: restored.rect(ofRow: restored.numberOfRows - 1).maxY)
+            await window.layout()
+            await copy.history.waitForPage()
+            await window.layout()
+            #expect(copy.history.revisions.count == min(offset + 100, expected.head))
+            #expect(restored.descendants(of: HistoryRevisionCell.self).count < 30)
+        }
+        #expect(copy.history.revisions.map(\.number) == Array((1...expected.head).reversed()))
+        #expect(restored.numberOfRows == expected.head + 1)
+    }
+}
+
+@MainActor
+func historyTable(in window: WindowSnapshot) throws -> HistoryListTable {
+    try #require(window.window.contentView?.descendants(of: HistoryListTable.self).first)
+}
+
+@MainActor
+func moveHistoryViewport(in scroll: NSScrollView, to y: CGFloat) {
+    let clip = scroll.contentView
+    clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: NSPoint(x: 0, y: y), size: clip.bounds.size)).origin)
+    scroll.reflectScrolledClipView(clip)
+}
+
+@MainActor
+func assertHistoryPNG(_ url: URL) throws {
+    let image = try #require(NSBitmapImageRep(data: Data(contentsOf: url)))
+    #expect(image.pixelsWide == 2880)
+    #expect(image.pixelsHigh == 1800)
+    for (x, y) in [(1440, 2), (1440, 1797), (2, 900), (2877, 900)] {
+        #expect(image.colorAt(x: x, y: y)?.alphaComponent == 1)
+    }
+}

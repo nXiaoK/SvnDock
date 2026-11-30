@@ -22,6 +22,7 @@ struct WorkingCopyState: Codable, Sendable {
     var incoming: IncomingStatus?
     var changes: ChangesOptions?
     var draft: CommitDraft?
+    var history: HistoryPreferences?
 }
 
 actor WorkingCopyStateStore {

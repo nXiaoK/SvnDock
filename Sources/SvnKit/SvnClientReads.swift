@@ -81,6 +81,14 @@ extension SvnClient {
         return entry
     }
 
+    func countRevisions(from newest: Int, through oldest: Int, in copy: WorkingCopy,
+                        credentials: SvnCredentials?) async throws(SvnError) -> Int {
+        let command = invocation(["log", "--xml", "--quiet", "--revision", "\(newest):\(oldest)", "--", "."],
+                                 directory: copy.localPath)
+        let result = try await execute(command, workingCopyID: copy.id, network: true, credentials: credentials)
+        return try result.parse { try SVNXMLParser.parseLog($0).count }
+    }
+
     public func revisionSummary(_ number: Int, repositoryRoot: URL, in copy: WorkingCopy,
                                 credentials: SvnCredentials? = nil) async throws(SvnError) -> [SVNDiffSummaryEntry] {
         let result = try await run(.revisionSummary(repositoryRoot: repositoryRoot, revision: number),

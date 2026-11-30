@@ -43,17 +43,32 @@ struct RecoveryTests {
             await reopened.start()
             let savedCopy = try #require(reopened.selected)
             await savedCopy.checkServer().value
-            #expect(reopened.credentials.prompt != nil)
             #expect(savedCopy.issues.first?.reason == .authentication)
+            #expect(reopened.credentials.prompt != nil)
             await reopened.credentials.submit(username: "fixture", password: right, remember: false)?.value
             #expect(reopened.credentials.prompt == nil)
             #expect(savedCopy.issues.isEmpty)
             #expect(savedCopy.incoming?.count == 0)
+            await reopened.flushDrafts()
+
+            let browsing = AppModel(paths: sandbox.paths, svnConfigDirectory: sandbox.configDirectory)
+            await browsing.start()
+            let browserCopy = try #require(browsing.selected)
+            browserCopy.setMode(.history)
+            await browserCopy.history.waitForPage()
+            #expect(browserCopy.history.revisions.isEmpty)
+            #expect(browserCopy.issues.first?.action == .history)
+            #expect(browserCopy.issues.first?.reason == .authentication)
+            #expect(browsing.credentials.prompt != nil)
+            await browsing.credentials.submit(username: "fixture", password: right, remember: false)?.value
+            #expect(browsing.credentials.prompt == nil)
+            #expect(browserCopy.issues.isEmpty)
+            #expect(browserCopy.history.revisions.map(\.number) == [2, 1])
 
             // Exercise the engine's remembered path with production storage disabled by the test harness.
             _ = try await client.login(at: repository, credentials: .init(username: "fixture", password: right), remember: true)
             #expect(await client.session.credential(for: repository) == nil)
-            await reopened.flushDrafts()
+            await browsing.flushDrafts()
         }
         let invocations = await runner.authenticated
         #expect(invocations.count >= 4)

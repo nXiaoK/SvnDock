@@ -38,6 +38,7 @@ svndock_isolated /bin/bash -euo pipefail -c '
     capturesCommitProgressAndSuccess
     capturesRecoverableOutOfDateCommit
     capturesIncomingAndUpdateResult
+    capturesHistoryListWithNativePagination
   )
   separate_appearances=(
     capturesMissingSectionAndRevertLight

@@ -167,6 +167,7 @@ enum ActivityCopy {
     static func title(_ action: ActivityAction) -> String {
         switch action {
         case .refresh: "刷新变更"
+        case .history: "读取历史"
         case .checkServer: WorkspaceCopy.checkServer
         case .compare: "读取比较"
         case .copyPatch: "复制补丁"
@@ -192,6 +193,7 @@ enum ActivityCopy {
     static func stage(_ stage: ActivityStage) -> String {
         switch stage {
         case .readingStatus: "读取状态"
+        case .readingHistory: "读取修订历史"
         case .classifying: "识别实际变更"
         case .checkingServer: "读取传入更改"
         case .readingFile: "读取文件内容"

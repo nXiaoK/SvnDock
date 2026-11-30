@@ -168,11 +168,7 @@ struct MainWindow: View {
                 }
                 .id(copy.id)
             } else {
-                VStack(spacing: 0) {
-                    PaneHeader(WorkspaceCopy.history) { EmptyView() }
-                    CopyIssueBanner(copy: copy, app: model)
-                    EmptyState("历史暂不可用", symbol: "clock")
-                }
+                HistoryPane(copy: copy, app: model).id(copy.id)
             }
         } else {
             DesignColor.canvas

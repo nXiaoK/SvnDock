@@ -20,6 +20,9 @@ enum DesignMetrics {
 
     static let fileRowHeight: CGFloat = 26
     static let sidebarRowHeight: CGFloat = 42
+    static let historyRowHeight: CGFloat = 44
+    static let historyAvatarSize: CGFloat = 22
+    static let historyTextSpacing: CGFloat = 2
     static let sectionHeight: CGFloat = 28
     static let toolbarHeight: CGFloat = 34
     static let fileHeaderHeight: CGFloat = 40
@@ -85,6 +88,7 @@ enum DesignType {
     static let badge = Font.system(size: 10, weight: .bold, design: .monospaced)
     static let code = Font.system(size: 12, design: .monospaced)
     @MainActor static let appKitSecondary = NSFont.systemFont(ofSize: secondarySize)
+    @MainActor static let appKitSecondaryHeading = NSFont.systemFont(ofSize: secondarySize, weight: .semibold)
     @MainActor static let appKitBody = NSFont.systemFont(ofSize: 13)
     @MainActor static let appKitNumbers = NSFont.monospacedDigitSystemFont(ofSize: secondarySize, weight: .regular)
 

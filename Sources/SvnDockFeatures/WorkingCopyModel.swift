@@ -12,6 +12,7 @@ public final class WorkingCopyModel: Identifiable {
     public private(set) var name: String
     public let localPath: String
     public let changes: ChangesModel
+    public let history: HistoryModel
     public let updateResults: UpdateResultsModel
     public var localURL: URL { URL(fileURLWithPath: localPath, isDirectory: true) }
 
@@ -88,6 +89,8 @@ public final class WorkingCopyModel: Identifiable {
         incoming = restored.state.incoming
         persistedDraft = restored.state.draft ?? .init()
         changes = ChangesModel(restored: restored, reader: reader, slots: slots, activity: activity)
+        history = HistoryModel(reader: reader as? any HistoryReading, preferences: restored.state.history ?? .init(),
+                               workingRevision: restored.state.snapshot?.scan.info.revision, activity: activity)
         updateResults = UpdateResultsModel(root: URL(fileURLWithPath: localPath, isDirectory: true), store: store,
                                            activity: activity)
         self.reader = reader
@@ -105,18 +108,22 @@ public final class WorkingCopyModel: Identifiable {
         changes.canEditDraft = { [weak self] in self?.isManaged == true && self?.operation == nil }
         changes.onRefreshFinished = { [weak self] result in
             self?.operationFinished(.refresh, result: result)
+            self?.history.setWorkingRevision(self?.info?.revision)
             self?.refreshLineEndingPreview()
             await self?.waitForCommitOptions()
         }
         changes.compare.onFinished = { [weak self] action, path, result in
             self?.operationFinished(action, path: path, result: result)
         }
+        history.onFinished = { [weak self] action, result in self?.operationFinished(action, result: result) }
+        history.onStateChanged = { [weak self] in self?.saveState() }
     }
 
     public func setMode(_ mode: Mode) {
         guard self.mode != mode else { return }
         self.mode = mode
         changes.setComparisonActive(selected && mode == .changes)
+        if selected && mode == .history { history.loadIfNeeded() }
         saveState()
     }
 
@@ -124,6 +131,7 @@ public final class WorkingCopyModel: Identifiable {
         self.selected = selected
         if selected { applyComparisonOptions(comparisonOptions) }
         changes.setComparisonActive(selected && mode == .changes)
+        if selected && mode == .history { history.loadIfNeeded() }
     }
 
     func applyComparisonOptions(_ options: ComparisonOptions) {
@@ -145,7 +153,11 @@ public final class WorkingCopyModel: Identifiable {
         await waitForSavedState()
     }
 
-    public func requestRefresh() { if isManaged { changes.refresh() } }
+    public func requestRefresh() {
+        guard isManaged else { return }
+        changes.refresh()
+        if mode == .history { history.refresh() }
+    }
 
     @discardableResult
     public func checkServer() -> Task<Void, Never> {
@@ -263,6 +275,7 @@ public final class WorkingCopyModel: Identifiable {
         case .commit: return operation == nil && failedCommit?.issue == issue.id
         case .update: return canUpdate && failedUpdate?.issue == issue.id
         case .compare, .copyPatch: return issue.path != nil
+        case .history: return history.canRetryPage
         case .registerCopy, .checkout, .stopManaging: return false
         default: return true
         }
@@ -276,6 +289,7 @@ public final class WorkingCopyModel: Identifiable {
         switch issue.action {
         case .refresh: return changes.refresh()
         case .checkServer: return checkServer()
+        case .history: return history.retryPage()
         case .commit:
             guard let failedCommit, let committer else { return nil }
             let intent = failedCommit.intent
@@ -541,7 +555,7 @@ public final class WorkingCopyModel: Identifiable {
     private func saveState() {
         guard isManaged else { return }
         let state = WorkingCopyState(path: localPath, snapshot: changes.cached, mode: mode, incoming: incoming,
-                                     changes: changes.savedOptions, draft: persistedDraft)
+                                     changes: changes.savedOptions, draft: persistedDraft, history: history.preferences)
         saveTask.start { [store, id] in try? await store.save(state, id: id) }
     }
 
@@ -558,6 +572,7 @@ public final class WorkingCopyModel: Identifiable {
         previewTask.cancel()
         saveTask.cancel()
         changes.stopRefreshing()
+        history.stop()
         localConfirmation = nil
         hunkUndo = nil
         await saveTask.wait()

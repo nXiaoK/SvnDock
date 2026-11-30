@@ -159,6 +159,16 @@ public actor WorkingCopyEngine {
         }
     }
 
+    public func countIncomingRevisions(after base: Int, through newest: Int) async throws -> Int {
+        guard base >= 0, newest > base else { return 0 }
+        return try await lane.withRead {
+            let info = try await self.validateRoot()
+            let credentials = await self.client.session.credential(for: info.repositoryRootURL)
+            return try await self.client.countRevisions(from: newest, through: base + 1, in: self.copy,
+                                                        credentials: credentials)
+        }
+    }
+
     public func revision(_ number: Int) async throws -> RevisionDetail {
         try await lane.withRead {
             let info = try await self.validateRoot()

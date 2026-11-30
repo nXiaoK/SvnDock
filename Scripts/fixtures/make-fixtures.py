@@ -8,6 +8,7 @@ Each scenario writes expected.json describing what a correct client must show.
     Scripts/fixtures/make-fixtures.py --out /tmp/svndock-fixtures --scenario all
 """
 import argparse, json, os, random, shutil, subprocess, sys, unicodedata
+from datetime import datetime, timedelta, timezone
 
 SVN = os.environ.get("SVNDOCK_SVN_PATH") or shutil.which("svn") or "/opt/homebrew/bin/svn"
 SVNADMIN = shutil.which("svnadmin") or os.path.join(os.path.dirname(SVN), "svnadmin")
@@ -196,15 +197,150 @@ def incoming(out):
                         "deleted": ["docs/page5.md"]}, "outOfDateOnCommit": ["docs/page0.md"], "cleanCommit": ["docs/page1.md"]})
 
 
+def dump_record(output, headers, properties=None, contents=None):
+    payload = bytearray()
+    if properties is not None:
+        for key, value in properties.items():
+            key, value = key.encode("utf-8"), value.encode("utf-8")
+            payload.extend(b"K %d\n%s\nV %d\n%s\n" % (len(key), key, len(value), value))
+        payload.extend(b"PROPS-END\n")
+        headers.append(("Prop-content-length", len(payload)))
+    if contents is not None:
+        data = contents.encode("utf-8") if isinstance(contents, str) else contents
+        headers.append(("Text-content-length", len(data)))
+        payload.extend(data)
+    if properties is not None or contents is not None:
+        headers.append(("Content-length", len(payload)))
+    for key, value in headers:
+        output.write(f"{key}: {value}\n".encode("utf-8"))
+    output.write(b"\n" + payload + b"\n\n")
+
+
+def history(out, head=1000):
+    """Load one SVN dump rather than starting a process per revision."""
+    box = Sandbox(out)
+    package = "com.example.commerce.orders.services.expiration.internal.jobs"
+    java = "app/src/main/java/" + package.replace(".", "/")
+    old = java + "/LegacyOrderExpirationJob.java"
+    copied = java + "/FallbackExpirationJob.java"
+    moved = java + "/OrderExpirationReconciliationJob.java"
+    policy = java + "/OrderExpirationPolicy.java"
+    lock = java + "/LockConfig.java"
+    config = "app/src/main/resources/application.yml"
+    binary = "fixtures/sample.bin"
+    deleted = "docs/RetiredGuide.md"
+    notes = "notes/RevisionNotes.txt"
+    needle = "notes/DirectLookup.txt"
+    base = head - 3
+    authors = ["林·北栈", "周·南舟", "顾·青禾", "沈·松岚"]
+    author = "祁·西桥"
+    end = datetime(2026, 11, 29, 10, tzinfo=timezone.utc)
+    messages = {
+        1: "导入订单服务示例",
+        2: "按订单状态筛选过期任务",
+        3: "复制过期任务作为备用计划",
+        4: "移动订单过期任务到对账入口",
+        5: "为过期策略记录维护团队",
+        123: "补充修订定位样例",
+        base: "修复订单过期任务重复执行\n多实例部署时增加分布式锁，并调整超时窗口。",
+        base + 1: "删除旧版部署指南，替换二进制样本",
+        base + 2: "为过期任务增加处理记录",
+        head: "记录本轮订单服务校验结果",
+    }
+
+    def job(name, body):
+        return java_source(package, name, 14, eol="\n").replace(b'        return input + "-3";', body.encode("utf-8"))
+
+    first_job = '        return input + "-3";'
+    filtered_job = '        return filterPending(input);'
+    locked_job = ('        if (!lock.tryLock("order-expiration")) {\n'
+                  '            return input;\n'
+                  '        }\n'
+                  '        return filterPending(input);')
+    work = os.path.join(box.root, "history.dump")
+    with open(work, "wb") as output:
+        output.write(b"SVN-fs-dump-format-version: 2\n\n")
+
+        def node(path, action, kind=None, content=None, props=None, copy=None):
+            headers = [("Node-path", "trunk" + ("/" + path if path else ""))]
+            if kind is not None:
+                headers.append(("Node-kind", kind))
+            headers.append(("Node-action", action))
+            if copy is not None:
+                source, revision = copy
+                headers.extend([("Node-copyfrom-rev", revision), ("Node-copyfrom-path", "trunk/" + source)])
+            dump_record(output, headers, props, content)
+
+        for number in range(head + 1):
+            date = end - timedelta(hours=3 * (head - number))
+            properties = {"svn:date": date.strftime("%Y-%m-%dT%H:%M:%S.000000Z")}
+            if number:
+                properties["svn:author"] = author if number == 123 else authors[number % len(authors)]
+                properties["svn:log"] = messages.get(number, f"维护订单服务示例 · 第 {number} 次校验")
+            dump_record(output, [("Revision-number", number)], properties)
+            if number == 0:
+                continue
+            if number == 1:
+                directories = {""}
+                for file in (old, policy, config, binary, deleted, notes):
+                    parent = os.path.dirname(file)
+                    while parent:
+                        directories.add(parent)
+                        parent = os.path.dirname(parent)
+                for directory in sorted(directories):
+                    node(directory, "add", "dir")
+                node(old, "add", "file", job("LegacyOrderExpirationJob", first_job))
+                node(policy, "add", "file", java_source(package, "OrderExpirationPolicy", 3, eol="\n"))
+                node(config, "add", "file", "order:\n  expirationMinutes: 30\n")
+                node(binary, "add", "file", bytes(range(256)), {"svn:mime-type": "application/octet-stream"})
+                node(deleted, "add", "file", "# 旧版部署指南\n")
+                node(notes, "add", "file", "Revision 1\n")
+            elif number == 2:
+                node(old, "change", "file", job("LegacyOrderExpirationJob", filtered_job))
+            elif number == 3:
+                node(copied, "add", "file", job("FallbackExpirationJob", filtered_job), copy=(old, 2))
+            elif number == 4:
+                node(moved, "add", "file", job("OrderExpirationReconciliationJob", filtered_job), copy=(old, 2))
+                node(old, "delete")
+            elif number == 5:
+                node(policy, "change", "file", props={"owner": "order-team"})
+            elif number == 123:
+                node(needle, "add", "file", "direct revision lookup\n")
+            elif number == base:
+                node(moved, "change", "file", job("OrderExpirationReconciliationJob", locked_job))
+                node(lock, "add", "file", java_source(package, "LockConfig", 5, eol="\n"))
+                node(config, "change", "file", "order:\n  expirationMinutes: 45\n  lock: true\n")
+            elif number == base + 1:
+                node(binary, "change", "file", bytes(reversed(range(256))) * 2)
+                node(deleted, "delete")
+            elif number == base + 2:
+                node(moved, "change", "file", job("OrderExpirationReconciliationJob", locked_job)
+                     .replace(b"        return filterPending(input);", b"        return record(filterPending(input));"))
+            else:
+                node(notes, "change", "file", f"Revision {number}\n")
+
+    with open(work, "rb") as data:
+        subprocess.run([SVNADMIN, "load", "--quiet", "--no-flush-to-disk", box.repo], stdin=data, check=True)
+    os.remove(work)
+    box.svn("checkout", "-q", "-r", str(base), box.url + "/trunk", os.path.join(box.root, "wc"))
+    box.write_expected({
+        "workingCopy": "wc", "head": head, "base": base, "detailPaths": [moved, lock, config],
+        "source": old, "copy": copied, "moved": moved, "sourceRevision": 2, "copyRevision": 3, "moveRevision": 4,
+        "propertyPath": policy, "propertyRevision": 5, "binaryPath": binary, "deletedPath": deleted,
+        "fileRevisions": [base + 2, base, 4, 2, 1], "lookupRevision": 123, "lookupAuthor": author,
+        "lookupPath": needle, "lookupMessage": messages[123], "detailMessage": messages[base],
+    })
+
+
 SCENARIOS = {"eol-noise": eol_noise, "conflicts": conflicts, "missing": missing,
-             "unicode": unicode_and_encodings, "incoming": incoming}
+             "unicode": unicode_and_encodings, "incoming": incoming, "history": history}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", required=True, help="directory that receives one sub-directory per scenario")
     parser.add_argument("--scenario", default="all", choices=["all", *SCENARIOS])
-    parser.add_argument("--small", action="store_true", help="use a 120-file eol-noise fixture for fast unit tests")
+    parser.add_argument("--small", action="store_true", help="use 120 eol-noise files or 130 history revisions")
     args = parser.parse_args()
     for name, build in SCENARIOS.items():
         if args.scenario not in ("all", name):
@@ -212,6 +348,8 @@ def main():
         target = os.path.join(args.out, name)
         if name == "eol-noise" and args.small:
             build(target, files=120, flipped=100, real=3)
+        elif name == "history" and args.small:
+            build(target, head=130)
         else:
             build(target)
         print("created", target)
