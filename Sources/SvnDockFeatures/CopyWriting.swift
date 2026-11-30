@@ -15,6 +15,10 @@ enum CommitAttempt: Sendable {
     case uncertain(SvnError)
 }
 
+enum CommitMilestone: String {
+    case svnFinished, restorationFinished, refreshFinished, draftSaved
+}
+
 protocol Updating: Sendable {
     func update(to revision: Int?, comparisonDirectory: URL,
                 events: @escaping @Sendable (TransferEvent) -> Void) async throws -> UpdateResult
@@ -105,6 +109,7 @@ final class CopyWriteOperation {
 
     func transfer<Value: Sendable>(activity: CopyActivity,
                                    onLineEndings: (LineEndingRecovery) -> Void = { _ in },
+                                   onCommitMilestone: ((CommitMilestone, ContinuousClock.Instant) -> Void)? = nil,
                                    perform: @escaping @Sendable (@escaping @Sendable (TransferEvent) -> Void) async -> Value)
         async -> Value {
         let (events, continuation) = AsyncStream<TransferEvent>.makeStream()
@@ -121,6 +126,8 @@ final class CopyWriteOperation {
             switch event {
             case .progress(let svn): publish(svn, activity: activity)
             case .lineEndings(let recovery): onLineEndings(recovery)
+            case .commitCommandFinished(let time): onCommitMilestone?(.svnFinished, time)
+            case .lineEndingsRestored(let time): onCommitMilestone?(.restorationFinished, time)
             }
         }
         stopTransfer = nil

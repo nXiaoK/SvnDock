@@ -24,6 +24,8 @@ struct CommitExecutionTests {
         let clock = ContinuousClock()
         let started = clock.now
         let heartbeat = MainActorHeartbeat()
+        var milestones: [(CommitMilestone, ContinuousClock.Instant)] = []
+        copy.onCommitMilestone = { milestones.append(($0, $1)) }
         copy.changes.setCommitMessage("  保持仓库的 CRLF\n\n只提交真正的修改  ")
         let commit = try #require(copy.commit())
         await commit.value
@@ -32,9 +34,12 @@ struct CommitExecutionTests {
         if PerformanceBudget.isIsolated { #expect(gap <= .milliseconds(50)) }
         let commands = app.activity.records.first { $0.action == .commit }?.commands
             .map { "\($0.command) \(Int($0.duration * 1_000)) ms" }.joined(separator: ", ") ?? ""
+        let timeline = milestones.map { "\($0.0.rawValue) at \(started.duration(to: $0.1))" }.joined(separator: ", ")
         print("M2 commit and refresh: longest main-actor gap \(gap)"
               + (heartbeat.longestProbeAt.map { " queued \(started.duration(to: $0))" } ?? "")
-              + " into \(started.duration(to: finished)); svn: \(commands)")
+              + " into \(started.duration(to: finished)); phases: \(timeline); svn: \(commands)")
+        #expect(milestones.map(\.0) == [.svnFinished, .restorationFinished, .refreshFinished, .draftSaved])
+        #expect(milestones.map(\.1) == milestones.map(\.1).sorted())
 
         #expect(copy.lastCommitResult == .committed(.init(revision: 2, count: 5, verified: false)))
         #expect(copy.changes.commitMessage.isEmpty)

@@ -42,6 +42,7 @@ public struct SvnCredentials: Sendable {
 struct SvnInvocationResult: Sendable {
     let process: ProcessResult
     let id: UUID
+    let finishedAt: ContinuousClock.Instant
 
     func parse<Value>(_ decode: (Data) throws -> Value) throws(SvnError) -> Value {
         do { return try decode(process.standardOutput) }
@@ -208,7 +209,8 @@ public struct SvnClient: Sendable {
                                detail: SvnRedaction.clean(String(describing: error), secret: credentials?.password),
                                invocationID: id, interrupted: kind == .cancelled || kind == .timeout)
         }
-        let elapsed = start.duration(to: clock.now).components
+        let finishedAt = clock.now
+        let elapsed = start.duration(to: finishedAt).components
         let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
         // File bodies and patches are not diagnostics. Some read commands
         // already stream or suppress stdout, so only collect metadata commands.
@@ -222,7 +224,7 @@ public struct SvnClient: Sendable {
                                    ?? failure.flatMap { Self.outputTail(Data($0.detail.utf8), secret: credentials?.password) }))
         if let failure { throw failure }
         guard let process else { throw SvnError(kind: .other, paths: paths, invocationID: id) }
-        return .init(process: process, id: id)
+        return .init(process: process, id: id, finishedAt: finishedAt)
     }
 
     private static func outputTail(_ bytes: Data?, secret: String?) -> String? {

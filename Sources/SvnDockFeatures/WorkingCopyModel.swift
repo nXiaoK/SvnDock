@@ -67,6 +67,7 @@ public final class WorkingCopyModel: Identifiable {
     private var failedUpdate: (issue: UUID, revision: Int?)?
     @ObservationIgnored var failedLocalEdit: (issue: UUID, perform: @MainActor () async throws -> Void)?
     @ObservationIgnored var onIssue: ((CopyIssue) -> Void)?
+    @ObservationIgnored var onCommitMilestone: ((CommitMilestone, ContinuousClock.Instant) -> Void)?
     private var unconfirmed: CommitIntent?
 
     private struct CommitIntent: Sendable {
@@ -337,7 +338,8 @@ public final class WorkingCopyModel: Identifiable {
         shownCommitSummary = nil
         failedCommit = nil
         await activity.recordWrite(progress, stop: stopWrite) {
-            let outcome = await write.transfer(activity: activity, onLineEndings: handleLineEndingRecovery) { events in
+            let outcome = await write.transfer(activity: activity, onLineEndings: handleLineEndingRecovery,
+                                               onCommitMilestone: onCommitMilestone) { events in
                 await committer.commit(intent.request, events: events)
             }
             switch outcome {
@@ -387,7 +389,9 @@ public final class WorkingCopyModel: Identifiable {
         changes.recordSuccessfulCommit(intent.request.message, submittedFrom: intent.originalMessage)
         write.setStage(.refreshingAfterWrite, activity: activity)
         await changes.refresh().value
+        onCommitMilestone?(.refreshFinished, .now)
         await flushDraft()
+        onCommitMilestone?(.draftSaved, .now)
         lastCommitResult = .committed(summary)
         dismissUpdateResult()
         shownCommitSummary = summary

@@ -39,6 +39,8 @@ public struct LineEndingPreservationPreview: Sendable {
 public enum TransferEvent: Sendable {
     case progress(SVNProgressSnapshot)
     case lineEndings(LineEndingRecovery)
+    case commitCommandFinished(ContinuousClock.Instant)
+    case lineEndingsRestored(ContinuousClock.Instant)
 }
 
 public struct LineEndingRecovery: Sendable {

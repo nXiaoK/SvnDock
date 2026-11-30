@@ -103,6 +103,7 @@ extension WorkingCopyEngine {
                 in: copy, paths: selection.paths, network: true, credentials: credentials,
                 username: fileUsername, onOutput: { progress.consume($0) }
             )
+            events(.commitCommandFinished(result.finishedAt))
             progress.finish()
             guard let revision = Self.committedRevision(in: result.process.standardOutputString) else {
                 throw SvnError(kind: .changedOnDisk, paths: selection.paths, invocationID: result.id)
@@ -120,6 +121,7 @@ extension WorkingCopyEngine {
         if let journal {
             for entry in staged.reversed() { events(.lineEndings(journal.restore(entry))) }
         }
+        events(.lineEndingsRestored(.now))
         return outcome
     }
 
