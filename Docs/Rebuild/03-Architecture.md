@@ -331,3 +331,50 @@ BASE 的行尾符全部是同一种 X；工作文件的行尾符全部是另一�
 | 打开 2,000 行文件的比较（内容已读到） | ≤ 50 ms |
 | 50,000 行、1% 行不同的两个文件做行比较 | ≤ 150 ms |
 | 10 万条状态项的列表滚动 | 不掉帧（列表虚拟化，行为值类型） |
+
+## 附录：离屏窗口快照的已验证写法
+
+下面的写法在 `swift test` 进程里实际跑通过（Xcode 27.2，macOS 26），能抓到工具栏、原生表格和附着的 sheet，
+不需要屏幕录制权限，也不会在屏幕上出现窗口。`WindowSnapshot` 以它为起点。
+
+```swift
+private final class OffscreenWindow: NSWindow {
+    // 默认实现会把窗口拉回屏幕内。
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+}
+
+@MainActor
+func makeOffscreenWindow(_ content: some View, size: NSSize, appearance: NSAppearance.Name) -> NSWindow {
+    _ = NSApplication.shared
+    NSApp.setActivationPolicy(.accessory)
+    let hosting = NSHostingController(rootView: content)
+    hosting.sceneBridgingOptions = [.toolbars, .title]       // 让 SwiftUI 的 .toolbar 与标题进入 NSWindow
+    let origin = NSPoint(x: -30_000, y: -30_000)
+    let window = OffscreenWindow(contentRect: NSRect(origin: origin, size: size),
+                                 styleMask: [.titled, .closable, .resizable, .miniaturizable],
+                                 backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.appearance = NSAppearance(named: appearance)
+    window.contentViewController = hosting
+    window.setContentSize(size)
+    window.setFrameOrigin(origin)
+    window.orderFront(nil)
+    return window
+}
+
+@MainActor
+func png(of window: NSWindow) -> Data? {
+    window.displayIfNeeded()
+    // 这个符号已从 SDK 头文件移除，但运行时仍在；抓取本进程自己的窗口不需要授权。
+    typealias Create = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+    guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else { return nil }
+    let create = unsafeBitCast(symbol, to: Create.self)
+    // .null = 窗口自身范围；8 = 仅此窗口；1 = 不含阴影外框
+    guard let image = create(.null, 8, UInt32(window.windowNumber), 1)?.takeRetainedValue() else { return nil }
+    return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+}
+```
+
+- 图像是后备缩放尺寸（Retina 上为 2 倍）。附着的 sheet 是另一个窗口，用 `window.attachedSheet` 同样抓取。
+- 抓取前等待模型发出的“就绪”事件，再让主运行循环转一圈完成排版；不要用固定时长的睡眠。
+- 拿不到符号或图像时让测试失败并说明原因，不要静默跳过。
