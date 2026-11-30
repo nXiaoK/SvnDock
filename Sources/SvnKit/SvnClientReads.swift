@@ -30,9 +30,15 @@ extension SvnClient {
 
     func basePreview(of path: RelativePath, in copy: WorkingCopy, limit: Int) async throws(SvnError)
         -> (data: Data?, byteCount: Int) {
-        let preview = OSAllocatedUnfairLock(initialState: (data: Data(), byteCount: 0))
         let command = baseInvocation(path, in: copy, retaining: .standardError)
-        _ = try await execute(command, workingCopyID: copy.id, paths: [path]) { chunk in
+        return try await preview(command, in: copy, paths: [path], limit: limit)
+    }
+
+    private func preview(_ command: ProcessInvocation, in copy: WorkingCopy, paths: [RelativePath] = [],
+                         limit: Int, network: Bool = false, credentials: SvnCredentials? = nil) async throws(SvnError)
+        -> (data: Data?, byteCount: Int) {
+        let preview = OSAllocatedUnfairLock(initialState: (data: Data(), byteCount: 0))
+        _ = try await execute(command, workingCopyID: copy.id, paths: paths, network: network, credentials: credentials) { chunk in
             guard chunk.stream == .standardOutput else { return }
             preview.withLock { result in
                 result.byteCount += chunk.data.count
@@ -51,8 +57,38 @@ extension SvnClient {
 
     public func content(of target: RepositoryTarget, in copy: WorkingCopy,
                         credentials: SvnCredentials? = nil) async throws(SvnError) -> Data {
+        let command = try contentInvocation(target, in: copy, retaining: .all)
+        return try await execute(command, workingCopyID: copy.id, network: true, credentials: credentials).process.standardOutput
+    }
+
+    func contentPreview(of target: RepositoryTarget, in copy: WorkingCopy, limit: Int,
+                        credentials: SvnCredentials?) async throws(SvnError) -> (data: Data?, byteCount: Int) {
+        let command = try contentInvocation(target, in: copy, retaining: .standardError)
+        return try await preview(command, in: copy, limit: limit, network: true, credentials: credentials)
+    }
+
+    private func contentInvocation(_ target: RepositoryTarget, in copy: WorkingCopy,
+                                   retaining: ProcessOutputRetention) throws(SvnError) -> ProcessInvocation {
         let argument = try Self.repositoryArgument(target.url, at: target.revision)
-        let command = invocation(["cat", "--revision", target.revision.commandLineValue, "--", argument], directory: copy.localPath)
+        return invocation(["cat", "--revision", target.revision.commandLineValue, "--", argument], directory: copy.localPath,
+                          retaining: retaining)
+    }
+
+    func repositoryProperties(of target: RepositoryTarget, in copy: WorkingCopy, names: Set<String>? = nil,
+                              credentials: SvnCredentials?) async throws(SvnError) -> [SVNProperty] {
+        let argument = try Self.repositoryArgument(target.url, at: target.revision)
+        let command = invocation(["proplist", "--xml", "--verbose", "--", argument], directory: copy.localPath)
+        let result = try await execute(command, workingCopyID: copy.id, network: true, credentials: credentials)
+        return try result.parse {
+            try SVNXMLParser.parseProperties($0, including: names, allowingBinaryValues: true).flatMap(\.properties)
+        }
+    }
+
+    func revisionPatch(_ revision: Int, repositoryRoot: URL, in copy: WorkingCopy,
+                       credentials: SvnCredentials?) async throws(SvnError) -> Data {
+        let old = try Self.repositoryArgument(repositoryRoot, at: .number(revision - 1))
+        let new = try Self.repositoryArgument(repositoryRoot, at: .number(revision))
+        let command = invocation(["diff", "--internal-diff", "-x", "-u", "--old", old, "--new", new], directory: copy.localPath)
         return try await execute(command, workingCopyID: copy.id, network: true, credentials: credentials).process.standardOutput
     }
 

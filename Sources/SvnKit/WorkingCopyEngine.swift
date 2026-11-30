@@ -186,7 +186,8 @@ public actor WorkingCopyEngine {
                 let descendants = try await self.client.deletedCopySummary(directory, revision: number, repositoryRoot: root, in: self.copy, credentials: credentials)
                 details = try details.addingDeletedCopyDescendants(descendants, of: directory)
             }
-            return details
+            let checkoutPath = try info.url.map { try SVNRepositoryPath.path(for: $0.absoluteString, in: root) }
+            return .init(repositoryRootURL: root, entry: details.entry, changes: details.changes, checkoutPath: checkoutPath)
         }
     }
 

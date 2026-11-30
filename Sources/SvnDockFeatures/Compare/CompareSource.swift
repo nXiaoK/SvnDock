@@ -46,6 +46,17 @@ public struct ComparedProperty: Sendable, Equatable, Identifiable {
     public let name: String
     public let base: Value?
     public let working: Value?
+
+    static func pairing(_ before: [SVNProperty], _ after: [SVNProperty]) -> [Self] {
+        func values(_ properties: [SVNProperty]) -> [String: Value] {
+            Dictionary(properties.map { property in
+                (property.name, property.binaryValue.map(Value.binary) ?? .text(property.value))
+            }, uniquingKeysWith: { first, _ in first })
+        }
+        let base = values(before)
+        let working = values(after)
+        return Set(base.keys).union(working.keys).sorted().map { .init(name: $0, base: base[$0], working: working[$0]) }
+    }
 }
 
 public struct ComparedDirectory: Sendable, Equatable {

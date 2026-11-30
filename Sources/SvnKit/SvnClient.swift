@@ -133,9 +133,9 @@ public struct SvnClient: Sendable {
         }
     }
 
-    public func repositoryInfo(at url: URL, directory: URL? = nil, credentials: SvnCredentials? = nil,
+    public func repositoryInfo(at url: URL, revision: RevisionSpec = .head, directory: URL? = nil, credentials: SvnCredentials? = nil,
                                remember: Bool = false) async throws(SvnError) -> SVNInfo {
-        let target = try Self.repositoryArgument(url, at: .head)
+        let target = try Self.repositoryArgument(url, at: revision)
         let result = try await execute(invocation(["info", "--xml", "--", target], directory: directory),
                                        network: !url.isFileURL, credentials: credentials, remember: remember)
         return try result.parse(SVNXMLParser.parseInfo)
@@ -158,9 +158,10 @@ public struct SvnClient: Sendable {
     }
 
     func invocation(_ arguments: [String], directory: URL?, input: Data? = nil,
-                    files: [ProcessArgumentFile] = []) -> ProcessInvocation {
+                    files: [ProcessArgumentFile] = [], retaining: ProcessOutputRetention = .all) -> ProcessInvocation {
         .init(executableURL: executableURL, arguments: arguments, currentDirectoryURL: directory,
-              environment: ["LC_ALL": "en_US.UTF-8", "LANG": "en_US.UTF-8"], standardInput: input, argumentFiles: files)
+              environment: ["LC_ALL": "en_US.UTF-8", "LANG": "en_US.UTF-8"], standardInput: input, argumentFiles: files,
+              outputRetention: retaining)
     }
 
     static func repositoryArgument(_ url: URL, at revision: SVNRevision) throws(SvnError) -> String {

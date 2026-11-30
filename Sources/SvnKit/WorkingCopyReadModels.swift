@@ -56,6 +56,13 @@ public struct IncomingSummary: Sendable {
     public let entries: [StatusEntry]
 }
 
+public struct RepositoryFile: Sendable {
+    public let data: Data?
+    public let byteCount: Int
+    public let modifiedAt: Date?
+    public let isBinary: Bool
+}
+
 public struct LogQuery: Sendable {
     public let path: RelativePath
     public let limit: Int

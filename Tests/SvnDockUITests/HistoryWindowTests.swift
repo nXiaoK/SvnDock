@@ -40,7 +40,6 @@ struct HistoryWindowTests {
         let copy = try #require(app.selected)
         copy.setMode(.history)
         await copy.history.waitForPage()
-        copy.history.setSelection([expected.base])
         let window = WindowSnapshot(MainWindow(model: app), appearance: dark ? .dark : .light)
         defer { window.close() }
         let png = try await window.save("history-list", milestone: "M3")
@@ -50,11 +49,14 @@ struct HistoryWindowTests {
         #expect(table.numberOfRows == 101)
         #expect(table.rect(ofRow: 0).height == DesignMetrics.historyRowHeight)
         #expect(table.rect(ofRow: 3).height == DesignMetrics.sectionHeight)
-        #expect(table.selectedRow == 4)
+        #expect(table.selectedRow == -1)
         #expect(try window.bannerDefects(above: scroll, in: png).isEmpty)
         try assertHistoryPNG(png)
         #expect(table.descendants(of: HistoryRevisionCell.self).count < 30)
 
+        table.selectRowIndexes(IndexSet(integer: 4), byExtendingSelection: false)
+        await copy.history.detail.waitForDetail()
+        await copy.history.detail.compare.waitForContent()
         moveHistoryViewport(in: scroll, to: table.rect(ofRow: 41).minY + 7)
         await window.layout()
         let anchor = try #require(copy.history.scrollAnchor)

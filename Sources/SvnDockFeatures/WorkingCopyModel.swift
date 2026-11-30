@@ -89,7 +89,9 @@ public final class WorkingCopyModel: Identifiable {
         incoming = restored.state.incoming
         persistedDraft = restored.state.draft ?? .init()
         changes = ChangesModel(restored: restored, reader: reader, slots: slots, activity: activity)
-        history = HistoryModel(reader: reader as? any HistoryReading, preferences: restored.state.history ?? .init(),
+        history = HistoryModel(root: URL(fileURLWithPath: localPath, isDirectory: true),
+                               reader: reader as? any HistoryReading, revisionReader: reader as? any RevisionHistoryReading,
+                               preferences: restored.state.history ?? .init(),
                                workingRevision: restored.state.snapshot?.scan.info.revision, activity: activity)
         updateResults = UpdateResultsModel(root: URL(fileURLWithPath: localPath, isDirectory: true), store: store,
                                            activity: activity)
@@ -116,6 +118,7 @@ public final class WorkingCopyModel: Identifiable {
             self?.operationFinished(action, path: path, result: result)
         }
         history.onFinished = { [weak self] action, result in self?.operationFinished(action, result: result) }
+        history.detail.onFinished = history.onFinished
         history.onStateChanged = { [weak self] in self?.saveState() }
     }
 
@@ -137,6 +140,7 @@ public final class WorkingCopyModel: Identifiable {
     func applyComparisonOptions(_ options: ComparisonOptions) {
         changes.compare.apply(options)
         updateResults.compare.apply(options)
+        history.detail.compare.apply(options)
     }
 
     public func refresh() async {
@@ -283,6 +287,7 @@ public final class WorkingCopyModel: Identifiable {
         case .update: return canUpdate && failedUpdate?.issue == issue.id
         case .compare, .copyPatch: return issue.path != nil
         case .history: return history.canRetryPage
+        case .revisionDetail, .historyComparison, .revisionPatch: return history.detail.canRetry(issue.action)
         case .registerCopy, .checkout, .stopManaging: return false
         default: return true
         }
@@ -297,6 +302,7 @@ public final class WorkingCopyModel: Identifiable {
         case .refresh: return changes.refresh()
         case .checkServer: return checkServer()
         case .history: return history.retryPage()
+        case .revisionDetail, .historyComparison, .revisionPatch: return history.detail.retry(issue.action)
         case .commit:
             guard let failedCommit, let committer else { return nil }
             let intent = failedCommit.intent

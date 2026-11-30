@@ -4,8 +4,13 @@ import SvnDockFeatures
 struct UpdateRevisionSheet: View {
     let copy: WorkingCopyModel
     @Environment(\.dismiss) private var dismiss
-    @State private var input = ""
+    @State private var input: String
     @FocusState private var focused: Bool
+
+    init(copy: WorkingCopyModel, revision: Int? = nil) {
+        self.copy = copy
+        _input = State(initialValue: revision.map(DesignFormat.revision) ?? "")
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: DesignMetrics.normal) {

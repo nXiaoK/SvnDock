@@ -168,6 +168,9 @@ enum ActivityCopy {
         switch action {
         case .refresh: "刷新变更"
         case .history: "读取历史"
+        case .revisionDetail: "读取修订详情"
+        case .historyComparison: "比较历史文件"
+        case .revisionPatch: "复制修订补丁"
         case .checkServer: WorkspaceCopy.checkServer
         case .compare: "读取比较"
         case .copyPatch: "复制补丁"

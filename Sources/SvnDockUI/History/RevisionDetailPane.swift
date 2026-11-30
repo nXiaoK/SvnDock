@@ -1,0 +1,166 @@
+import SwiftUI
+import SvnDockFeatures
+
+struct RevisionDetailPane: View {
+    let copy: WorkingCopyModel
+    let app: AppModel
+    @State private var updateRevision: Int?
+    private var model: RevisionDetailModel { copy.history.detail }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let entry = model.entry {
+                revisionHeader(entry)
+                paths
+                if let file = model.selectedFile {
+                    let before = model.usesWorkingCopy ? file.after?.revision : file.before?.revision
+                    let after = model.usesWorkingCopy ? nil : file.after?.revision
+                    ComparePane(copy: copy, app: app, context: .history(before: before, after: after,
+                                                                        workingCopy: model.usesWorkingCopy))
+                } else {
+                    EmptyState("选择文件以查看修订差异", symbol: "arrow.left.and.right.text.vertical")
+                }
+            } else if model.isLoading {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityLabel("正在读取修订详情")
+            } else if copy.history.selection.count == 1 {
+                EmptyState("无法读取修订详情", symbol: "exclamationmark.triangle")
+            } else {
+                EmptyState("选择修订以查看详情", symbol: "clock")
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityIdentifier("revision-detail")
+        .sheet(isPresented: Binding(get: { updateRevision != nil }, set: { if !$0 { updateRevision = nil } })) {
+            if let updateRevision {
+                UpdateRevisionSheet(copy: copy, revision: updateRevision)
+            }
+        }
+    }
+
+    private func revisionHeader(_ entry: RevisionEntry) -> some View {
+        let row = entry.revision
+        return VStack(alignment: .leading, spacing: DesignMetrics.small) {
+            HStack(spacing: DesignMetrics.small) {
+                Text(DesignFormat.revision(row.number)).font(DesignType.revision)
+                    .accessibilityAddTraits(.isHeader).fixedSize()
+                Text(Self.byline(row)).font(DesignType.secondary).foregroundStyle(.secondary)
+                    .lineLimit(1).help(Self.byline(row))
+                Spacer(minLength: 0)
+                Button(model.usesWorkingCopy ? "返回修订比较" : "与工作副本比较", action: model.toggleWorkingCopyComparison)
+                    .disabled(!model.canCompareWorkingCopy).fixedSize()
+                Menu {
+                    Button("更新到此修订…") { updateRevision = row.number }.disabled(!copy.canUpdate)
+                    Divider()
+                    Button("复制修订号") { WorkspaceCopy.copyToPasteboard(DesignFormat.revision(row.number)) }
+                    Button("复制说明") { WorkspaceCopy.copyToPasteboard(entry.message) }.disabled(entry.message.isEmpty)
+                    Button("复制补丁") { model.copyPatch(WorkspaceCopy.copyToPasteboard) }.disabled(!model.canCopyPatch)
+                } label: {
+                    DesignIcon("ellipsis", label: "修订操作")
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+            }
+            .controlSize(.small)
+            ViewThatFits(in: .vertical) {
+                message(entry.message).fixedSize(horizontal: false, vertical: true)
+                ScrollView { message(entry.message).frame(maxWidth: .infinity, alignment: .leading) }
+            }
+            .frame(maxHeight: DesignMetrics.historyMessageMaximum, alignment: .topLeading)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(DesignMetrics.normal)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .bottom) { Divider() }
+    }
+
+    private func message(_ text: String) -> some View {
+        Text(text.isEmpty ? "无提交说明" : text)
+            .font(DesignType.body)
+            .foregroundStyle(text.isEmpty ? Color.secondary : Color.primary)
+            .textSelection(.enabled)
+    }
+
+    private var paths: some View {
+        VStack(spacing: 0) {
+            PaneHeader("更改的文件", subtitle: pathsSubtitle) {
+                TextField("筛选文件", text: Binding(get: { model.fileFilter }, set: { model.setFileFilter($0) }))
+                    .font(DesignType.secondary)
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.small)
+                    .frame(width: DesignMetrics.revisionFilterWidth)
+                Menu {
+                    Picker("布局", selection: Binding(get: { model.style }, set: { model.setStyle($0) })) {
+                        Text("平铺").tag(ChangeViewStyle.flat)
+                        Text("树形").tag(ChangeViewStyle.tree)
+                    }
+                } label: {
+                    DesignIcon("line.3.horizontal", label: "文件列表布局")
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            }
+            if model.files.rowCount > 0 {
+                let naturalHeight = DesignMetrics.fileRowHeight * CGFloat(min(8, model.files.rowCount))
+                let height = min(naturalHeight, model.filesHeight ?? naturalHeight)
+                RevisionPathsOutline(model: model, files: model.files, selected: model.selectedFile?.id,
+                                     collapsed: model.collapsedGroups, statistics: model.fileStatistics, style: model.style)
+                    .frame(height: height)
+                RevisionFilesResizer(height: height, maximum: naturalHeight, resize: model.rememberFilesHeight)
+            } else {
+                Text(model.fileFilter.isEmpty ? "这个修订没有文件变更" : "没有匹配的文件")
+                    .font(DesignType.secondary).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: DesignMetrics.sectionHeight)
+                Divider()
+            }
+        }
+    }
+
+    private var pathsSubtitle: String {
+        let count = DesignFormat.count(model.files.pathCount)
+        guard !model.files.commonDirectory.isEmpty else { return count }
+        return count + " · " + model.files.commonDirectory
+    }
+
+    private static func byline(_ row: RevisionRow) -> String {
+        let date = row.date?.formatted(.dateTime.year().month(.twoDigits).day(.twoDigits).hour().minute()
+            .locale(Locale(identifier: "zh_CN"))) ?? "未知时间"
+        return (row.author ?? "未知作者") + " · " + date
+    }
+}
+
+private struct RevisionFilesResizer: View {
+    let height: CGFloat
+    let maximum: CGFloat
+    let resize: (Double) -> Void
+    @State private var start: CGFloat?
+
+    var body: some View {
+        Capsule()
+            .fill(.secondary.opacity(0.28))
+            .frame(width: DesignMetrics.composerGrabberWidth, height: DesignMetrics.composerGrabberHeight)
+            .frame(maxWidth: .infinity)
+            .frame(height: DesignMetrics.medium)
+            .background(DesignColor.paneChrome, ignoresSafeAreaEdges: [])
+            .overlay(alignment: .bottom) { Divider() }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                .onChanged { drag in
+                    if start == nil { start = height }
+                    resize(Double(constrained((start ?? height) + drag.translation.height)))
+                }
+                .onEnded { _ in start = nil })
+            .accessibilityLabel("文件列表高度")
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: resize(Double(constrained(height + DesignMetrics.fileRowHeight)))
+                case .decrement: resize(Double(constrained(height - DesignMetrics.fileRowHeight)))
+                @unknown default: break
+                }
+            }
+    }
+
+    private func constrained(_ value: CGFloat) -> CGFloat {
+        min(maximum, max(min(maximum, DesignMetrics.fileRowHeight * 2), value))
+    }
+}

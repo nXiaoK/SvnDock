@@ -249,7 +249,9 @@ def history(out, head=1000):
     }
 
     def job(name, body):
-        return java_source(package, name, 14, eol="\n").replace(b'        return input + "-3";', body.encode("utf-8"))
+        return (java_source(package, name, 14, eol="\n")
+                .replace(b", Map<String, Object> params", b"")
+                .replace(b'        return input + "-3";', body.encode("utf-8")))
 
     first_job = '        return input + "-3";'
     filtered_job = '        return filterPending(input);'

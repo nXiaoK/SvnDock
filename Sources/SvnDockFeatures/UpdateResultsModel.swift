@@ -111,7 +111,9 @@ public final class UpdateResultsModel {
         let data = try Data(contentsOf: directory.appendingPathComponent("files.json"))
         let versions = try JSONDecoder().decode([RelativePath: UpdatedFileComparison].self, from: data)
         guard let version = versions[try RelativePath(path.value)] else { return .unavailable }
-        if version.before.isDirectory || version.after.isDirectory { return .directory }
+        if version.before.isDirectory || version.after.isDirectory {
+            return .directory(.init(changedItems: 0, properties: []))
+        }
         guard !version.before.isUnavailable, !version.after.isUnavailable else { return .unavailable }
 
         func file(_ version: UpdatedFileVersion) throws -> ComparedFile? {

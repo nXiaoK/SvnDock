@@ -4,8 +4,9 @@ import Observation
 import SvnKit
 
 enum CapturedComparison: Sendable {
-    case files(before: ComparedFile?, after: ComparedFile?)
-    case directory
+    case files(before: ComparedFile?, after: ComparedFile?, binary: Bool = false)
+    case directory(ComparedDirectory)
+    case properties([ComparedProperty])
     case unavailable
 }
 
@@ -49,6 +50,7 @@ public final class CompareModel {
     @ObservationIgnored public private(set) var viewport: CompareDisplay.Anchor?
     @ObservationIgnored private var target: CompareTarget?
     @ObservationIgnored private var capture: (@Sendable (Int?) async throws -> CapturedComparison)?
+    @ObservationIgnored private var captureAction: ActivityAction?
     @ObservationIgnored private var directoryPaths: [ChangePath] = []
     @ObservationIgnored private var input: Input?
     @ObservationIgnored private var rendered: Rendered?
@@ -58,6 +60,7 @@ public final class CompareModel {
     @ObservationIgnored private var firstVisibleRow = 0
     @ObservationIgnored var onFinished: ((ActivityAction, ChangePath, Result<Void, any Error>) -> Void)?
     @ObservationIgnored var onBytesRead: (() -> Void)?
+    @ObservationIgnored var onDisplay: ((CompareDisplay) -> Void)?
 
     private let root: URL
     private let reader: (any ContentReading)?
@@ -87,10 +90,12 @@ public final class CompareModel {
         load(target, recording: !rescan || input == nil)
     }
 
-    func showCaptured(_ row: ChangeRow?, read: (@Sendable (Int?) async throws -> CapturedComparison)? = nil) {
+    func showCaptured(_ row: ChangeRow?, action: ActivityAction? = nil,
+                      read: (@Sendable (Int?) async throws -> CapturedComparison)? = nil) {
         reset(keepingLayout: row != nil)
         self.row = row
         capture = read
+        captureAction = action
         if let read { loadCaptured(read) }
     }
 
@@ -98,6 +103,8 @@ public final class CompareModel {
         loadTask.cancel()
         renderTask.cancel()
         patchTask.cancel()
+        capture = nil
+        captureAction = nil
         input = nil
         rendered = nil
         choices = .init()
@@ -110,20 +117,37 @@ public final class CompareModel {
         content = .loading(previous: keepingLayout ? layoutDisplay : nil)
     }
 
-    private func loadCaptured(_ read: @escaping @Sendable (Int?) async throws -> CapturedComparison) {
-        loadTask.start { [weak self, forceLoad] in
-            let result = try? await read(forceLoad ? nil : Self.byteLimit)
-            guard let self, !Task.isCancelled else { return }
-            let payload: Input.Payload = switch result {
-            case let .files(before, after):
-                .files(.init(base: before, working: after, fingerprint: nil, isBinary: false))
-            case .directory:
-                .directory(.init(changedItems: 0, properties: []))
-            case .unavailable, nil:
-                .unavailable
+    @discardableResult
+    private func loadCaptured(_ read: @escaping @Sendable (Int?) async throws -> CapturedComparison) -> Task<Void, Never> {
+        loadTask.start { [weak self, forceLoad, row, captureAction] in
+            guard let self else { return }
+            let limit = forceLoad ? nil : Self.byteLimit
+            do {
+                let result: CapturedComparison
+                if let action = captureAction, let row {
+                    let stop = loadTask.stopper { [weak self] in self?.content = .unavailable }
+                    result = try await activity.perform(action, stage: .readingFile, detail: row.path.value, stop: stop) {
+                        try await read(limit)
+                    }
+                } else {
+                    result = try await read(limit)
+                }
+                try Task.checkCancellation()
+                let payload: Input.Payload = switch result {
+                case let .files(before, after, binary):
+                    .files(.init(base: before, working: after, fingerprint: nil, isBinary: binary))
+                case .directory(let directory): .directory(directory)
+                case .properties(let properties): .properties(properties)
+                case .unavailable: .unavailable
+                }
+                input = Input(target: nil, kind: .unknown, payload: payload)
+                render()
+                if let action = captureAction, let row { onFinished?(action, row.path, .success(())) }
+            } catch {
+                guard !Task.isCancelled else { return }
+                content = captureAction != nil ? .failed : .unavailable
+                if let action = captureAction, let row { onFinished?(action, row.path, .failure(error)) }
             }
-            input = Input(target: nil, kind: .unknown, payload: payload)
-            render()
         }
     }
 
@@ -142,6 +166,10 @@ public final class CompareModel {
 
     @discardableResult
     func retry() -> Task<Void, Never>? {
+        if let capture {
+            content = .loading(previous: layoutDisplay)
+            return loadCaptured(capture)
+        }
         guard let target else { return nil }
         if input == nil { content = .loading(previous: layoutDisplay) }
         return load(target, recording: true)
@@ -308,6 +336,7 @@ public final class CompareModel {
                 ?? max(0, text.display.changes.count - 1)
             rendered = text
             content = .text(text.display)
+            onDisplay?(text.display)
         case .special(let content):
             rendered = nil
             currentChange = 0

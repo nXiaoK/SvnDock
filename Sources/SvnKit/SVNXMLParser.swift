@@ -300,7 +300,8 @@ private final class DiffSummaryXMLDelegate: NSObject, XMLParserDelegate {
         }
         entries.append(SVNDiffSummaryEntry(
             url: text, action: action,
-            kind: SVNNodeKind(svnValue: attributes["kind"])
+            kind: SVNNodeKind(svnValue: attributes["kind"]),
+            propertiesOnly: attributes["item"] == "none" && attributes["props"] == "modified"
         ))
         self.attributes = nil
         text = ""

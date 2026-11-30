@@ -135,8 +135,12 @@ struct WorkspaceCommands: Commands {
             Button("上一处更改") { compare?.navigate(-1) }
                 .keyboardShortcut(.upArrow, modifiers: [.option, .command])
                 .disabled(compare?.canNavigate(-1) != true)
-            disabled("下一个文件", key: .downArrow, modifiers: [.control, .command])
-            disabled("上一个文件", key: .upArrow, modifiers: [.control, .command])
+            Button("下一个文件") { revisionFiles?.selectNeighbor(1) }
+                .keyboardShortcut(.downArrow, modifiers: [.control, .command])
+                .disabled(revisionFiles?.canSelectNeighbor(1) != true)
+            Button("上一个文件") { revisionFiles?.selectNeighbor(-1) }
+                .keyboardShortcut(.upArrow, modifiers: [.control, .command])
+                .disabled(revisionFiles?.canSelectNeighbor(-1) != true)
             Divider()
             Button("放大比较字号") { setFont(model.comparisonOptions.fontSize + 1) }
                 .keyboardShortcut("+").disabled(compare == nil || model.comparisonOptions.fontSize >= 18)
@@ -153,9 +157,15 @@ struct WorkspaceCommands: Commands {
     }
 
     private var compare: CompareModel? {
-        guard let copy = model.selected, copy.mode == .changes else { return nil }
+        guard let copy = model.selected else { return nil }
+        if copy.mode == .history { return revisionFiles?.compare }
         if copy.updateResults.report != nil { return copy.updateResults.compare }
         return copy.shownCommitSummary == nil && copy.changes.selection.count == 1 ? copy.changes.compare : nil
+    }
+
+    private var revisionFiles: RevisionDetailModel? {
+        guard let copy = model.selected, copy.mode == .history, copy.history.detail.selectedFile != nil else { return nil }
+        return copy.history.detail
     }
 
     private func setFont(_ size: Int) {

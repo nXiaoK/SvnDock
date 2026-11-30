@@ -13,15 +13,17 @@ public struct SVNChangedPath: Identifiable, Codable, Hashable, Sendable {
     public let copyFromPath: String?
     public let copyFromRevision: Int?
     public let isMove: Bool
+    public let propertiesOnly: Bool?
 
     public init(path: String, action: SVNChangeAction, kind: SVNNodeKind,
-                copyFromPath: String? = nil, copyFromRevision: Int? = nil, isMove: Bool = false) {
+                copyFromPath: String? = nil, copyFromRevision: Int? = nil, isMove: Bool = false, propertiesOnly: Bool? = nil) {
         self.path = path
         self.action = action
         self.kind = kind
         self.copyFromPath = copyFromPath
         self.copyFromRevision = copyFromRevision
         self.isMove = isMove
+        self.propertiesOnly = propertiesOnly
     }
 
     public var id: String { path }
@@ -41,17 +43,20 @@ public struct SVNDiffSummaryEntry: Hashable, Sendable {
     public let url: String
     public let action: SVNChangeAction
     public let kind: SVNNodeKind
+    public let propertiesOnly: Bool
 }
 
 public struct SVNRevisionDetails: Hashable, Sendable {
     public let repositoryRootURL: URL
     public let entry: SVNLogEntry
     public let changes: [SVNChangedPath]
+    public let checkoutPath: String?
 
-    public init(repositoryRootURL: URL, entry: SVNLogEntry, changes: [SVNChangedPath]) {
+    public init(repositoryRootURL: URL, entry: SVNLogEntry, changes: [SVNChangedPath], checkoutPath: String? = nil) {
         self.repositoryRootURL = repositoryRootURL
         self.entry = entry
         self.changes = changes
+        self.checkoutPath = checkoutPath
     }
 
     /// Verbose logs omit descendants of copied/deleted directories. A revision
@@ -61,12 +66,13 @@ public struct SVNRevisionDetails: Hashable, Sendable {
                                  summary: [SVNDiffSummaryEntry]) throws -> SVNRevisionDetails {
         let explicit = Dictionary(entry.changedPaths.map { ($0.path, $0) }, uniquingKeysWith: { _, last in last })
         var items = try summary.map { item in
-            (path: try SVNRepositoryPath.path(for: item.url, in: root), action: item.action, kind: item.kind)
+            (path: try SVNRepositoryPath.path(for: item.url, in: root), action: item.action, kind: item.kind,
+             propertiesOnly: item.propertiesOnly)
         }
         let summaryPaths = Set(items.map(\.path))
         for logged in explicit.values where !summaryPaths.contains(logged.path) {
             _ = try SVNRepositoryPath.validate(logged.path)
-            items.append((path: logged.path, action: logged.action, kind: logged.kind))
+            items.append((path: logged.path, action: logged.action, kind: logged.kind, propertiesOnly: false))
         }
         var combined: [String: SVNChangedPath] = [:]
         for item in items {
@@ -104,7 +110,8 @@ public struct SVNRevisionDetails: Hashable, Sendable {
             } else { copyPath = nil }
             combined[path] = SVNChangedPath(
                 path: path, action: action, kind: item.kind,
-                copyFromPath: copyPath, copyFromRevision: source?.copyFromRevision
+                copyFromPath: copyPath, copyFromRevision: source?.copyFromRevision,
+                propertiesOnly: action == .modified && item.propertiesOnly ? true : nil
             )
         }
         let deleted = Set(combined.values.filter { $0.action == .deleted }.map(\.path))
@@ -119,7 +126,7 @@ public struct SVNRevisionDetails: Hashable, Sendable {
             return SVNChangedPath(
                 path: change.path, action: change.action, kind: change.kind,
                 copyFromPath: change.copyFromPath, copyFromRevision: change.copyFromRevision,
-                isMove: moved && change.comparesCopySource
+                isMove: moved && change.comparesCopySource, propertiesOnly: change.propertiesOnly
             )
         }
         // A move is one navigable item with both paths; retain unmatched deletes.
@@ -194,7 +201,7 @@ public struct SVNRevisionDetails: Hashable, Sendable {
             }
         }
         return SVNRevisionDetails(repositoryRootURL: repositoryRootURL, entry: entry,
-            changes: combined.values.sorted(by: Self.changeOrder))
+            changes: combined.values.sorted(by: Self.changeOrder), checkoutPath: checkoutPath)
     }
 
     private static func descendantSuffix(_ path: String, under root: String) -> String? {

@@ -31,7 +31,7 @@ struct UpdateResultPane: View {
                 paths
                 Divider()
                 if model.selectedPath != nil {
-                    ComparePane(copy: copy, app: app, showingUpdate: true)
+                    ComparePane(copy: copy, app: app, context: .update)
                 } else {
                     EmptyState("选择文件以比较更新前后", symbol: "arrow.left.and.right.text.vertical")
                 }

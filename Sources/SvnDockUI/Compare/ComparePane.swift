@@ -4,17 +4,50 @@ import ImageIO
 import SwiftUI
 import SvnDockFeatures
 
+enum CompareContext: Equatable {
+    case changes, update, history(before: Int?, after: Int?, workingCopy: Bool)
+
+    func label(_ side: CompareDisplay.Side) -> String {
+        switch (self, side) {
+        case (.changes, .base): "仓库版本"
+        case (.changes, .working): "工作副本"
+        case (.changes, .unified): "仓库版本与工作副本"
+        case (.update, .base): "更新前"
+        case (.update, .working): "更新后"
+        case (.update, .unified): "更新前后"
+        case let (.history(before, _, _), .base): before.map(DesignFormat.revision) ?? "修改前"
+        case (.history(_, _, true), .working): "工作副本"
+        case let (.history(_, after, false), .working): after.map(DesignFormat.revision) ?? "修改后"
+        case (.history, .unified): label(.base) + " → " + label(.working)
+        }
+    }
+}
+
 struct ComparePane: View {
     let copy: WorkingCopyModel
     let app: AppModel
-    var showingUpdate = false
-    private var model: CompareModel { showingUpdate ? copy.updateResults.compare : copy.changes.compare }
+    var context: CompareContext = .changes
+    private var model: CompareModel {
+        switch context {
+        case .changes: copy.changes.compare
+        case .update: copy.updateResults.compare
+        case .history: copy.history.detail.compare
+        }
+    }
+    private var isLocalComparison: Bool { context == .changes }
+    private var historyFile: RevisionFileChange? {
+        if case .history = context { return copy.history.detail.selectedFile }
+        return nil
+    }
     private var options: ComparisonOptions { app.comparisonOptions }
 
     var body: some View {
         VStack(spacing: 0) {
             if let row = model.row {
                 header(row)
+                if let file = historyFile, let origin = file.origin {
+                    originLabel(origin, isMove: file.isMove)
+                }
                 switch model.content {
                 case .loading, .text:
                     if let display = model.layoutDisplay {
@@ -36,9 +69,9 @@ struct ComparePane: View {
                 case .binary(let base, let working):
                     binary(base: base, working: working, row: row)
                 case .properties(let properties):
-                    ComparedPropertiesTable(properties: properties)
+                    ComparedPropertiesTable(properties: properties, context: context)
                 case .directory(let directory):
-                    if showingUpdate {
+                    if context == .update {
                         EmptyState("目录变更", symbol: "folder")
                     } else {
                         directorySummary(directory, status: row.status)
@@ -61,10 +94,11 @@ struct ComparePane: View {
     private func header(_ row: ChangeRow) -> some View {
         let directory: Bool
         if case .directory = model.content { directory = true } else { directory = row.isDirectory }
-        return PaneHeader(row.path.name, subtitle: row.path.directory, kind: .file,
+        let path = headerDirectory(row)
+        return PaneHeader(row.path.name, subtitle: path.isEmpty ? nil : path, kind: .file,
                           symbol: directory ? "folder" : "doc") {
             StatusBadge(row.status.badge)
-            if !showingUpdate {
+            if isLocalComparison {
                 fileAction(.revert, row)
                 fileAction(.markDeleted, row)
                 fileAction(.restoreMissing, row)
@@ -75,11 +109,11 @@ struct ComparePane: View {
                 }
             }
             Menu {
-                if !showingUpdate && hasWorkingFile(row) {
+                if isLocalComparison && hasWorkingFile(row) {
                     Button("在 Finder 中显示") { NSWorkspace.shared.activateFileViewerSelecting([url(row)]) }
                     Button("用默认应用打开") { NSWorkspace.shared.open(url(row)) }
                 }
-                if showingUpdate {
+                if !isLocalComparison {
                     Button("复制相对路径") { WorkspaceCopy.copyToPasteboard(row.path.value) }
                 } else {
                     Button("复制路径") { WorkspaceCopy.copyToPasteboard(url(row).path) }
@@ -94,6 +128,33 @@ struct ComparePane: View {
             .menuIndicator(.hidden)
             .fixedSize()
         }
+    }
+
+    private func headerDirectory(_ row: ChangeRow) -> String {
+        guard historyFile != nil else { return row.path.directory }
+        let common = copy.history.detail.files.commonDirectory
+        if row.path.directory == common { return "" }
+        let prefix = common + "/"
+        if row.path.directory.hasPrefix(prefix) { return String(row.path.directory.dropFirst(prefix.count)) }
+        return row.path.directory
+    }
+
+    private func originLabel(_ origin: HistoryFileVersion, isMove: Bool) -> some View {
+        let action = isMove ? "移动自" : "复制自"
+        let source = "/\(origin.path.value)"
+        return HStack(spacing: DesignMetrics.small) {
+            Text("\(action) \(DesignFormat.revision(origin.revision))").fixedSize()
+            Text(source).truncationMode(.head)
+            Spacer(minLength: 0)
+        }
+        .font(DesignType.secondary)
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+        .padding(.horizontal, DesignMetrics.normal)
+        .frame(height: DesignMetrics.comparePaneHeaderHeight)
+        .overlay(alignment: .bottom) { Divider() }
+        .help("\(action) \(DesignFormat.revision(origin.revision)) · \(source)")
+        .accessibilityIdentifier("history-copy-origin")
     }
 
     @ViewBuilder
@@ -120,8 +181,8 @@ struct ComparePane: View {
                        secondaryAction: restoreEndingsAction(row))
         } else {
             if options.ignoreLineEndings, display.lineEndingsDiffer, let change = endingChange(display) {
-                let message = showingUpdate ? "两侧换行符不同（\(change)），已忽略，只显示内容更改。"
-                    : "此文件的换行符与仓库不同（\(change)），已忽略，只显示内容更改。"
+                let message = isLocalComparison ? "此文件的换行符与仓库不同（\(change)），已忽略，只显示内容更改。"
+                    : "两侧换行符不同（\(change)），已忽略，只显示内容更改。"
                 Banner(.info, message,
                        compactMessage: "已忽略换行符差异（\(change)）",
                        actionTitle: "显示换行符差异", action: showEndings)
@@ -138,20 +199,20 @@ struct ComparePane: View {
             .overlay(alignment: .bottom) { Divider() }
             if display.rowCount > 0 {
                 AlignedTextGrid(display: display, model: model, options: options, loading: loading,
-                                showingUpdate: showingUpdate, revertHunk: hunkAction(display))
+                                context: context, revertHunk: hunkAction(display))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 EmptyState("文件没有文本内容", symbol: "doc")
             }
         }
         CompareFooter(display: display, model: model, hasRuler: !display.lineEndingsOnly && display.rowCount > 0,
-                      showingUpdate: showingUpdate)
+                      context: context)
     }
 
     private func compareHeader(_ side: CompareDisplay.Side, unversioned: Bool) -> some View {
         HStack(spacing: DesignMetrics.small) {
-            Text(CompareCopy.side(side, showingUpdate: showingUpdate)).font(DesignType.secondaryHeading)
-            if !showingUpdate {
+            Text(context.label(side)).font(DesignType.secondaryHeading)
+            if isLocalComparison {
                 if side == .base, let revision = model.revision {
                     Text("BASE · \(DesignFormat.revision(revision))").foregroundStyle(.secondary)
                 } else if side == .working {
@@ -180,7 +241,7 @@ struct ComparePane: View {
             Button("缩小") { changeFont(-1) }.disabled(options.fontSize <= 10)
             Button("重置为 12 pt") { bind(\.fontSize).wrappedValue = 12 }.disabled(options.fontSize == 12)
         }
-        if !showingUpdate {
+        if isLocalComparison {
             Divider()
             if copy.canRevertHunk, let id = model.display?.id {
                 Button("还原当前块") { copy.revertHunk(model.currentChange, from: id) }
@@ -190,16 +251,20 @@ struct ComparePane: View {
                 if model.display != nil { model.copyPatch(WorkspaceCopy.copyToPasteboard) }
             }
             .disabled(!model.canCopyPatch)
+        } else if historyFile != nil {
+            Divider()
+            Button("复制修订补丁") { copy.history.detail.copyPatch(WorkspaceCopy.copyToPasteboard) }
+                .disabled(!copy.history.detail.canCopyPatch)
         }
     }
 
     private func restoreEndingsAction(_ row: ChangeRow) -> FileRowAction? {
-        guard !showingUpdate, !copy.localTargets(.restoreLineEndings, at: [row.path]).isEmpty else { return nil }
+        guard isLocalComparison, !copy.localTargets(.restoreLineEndings, at: [row.path]).isEmpty else { return nil }
         return FileRowAction(title: LocalEditCopy.title(.restoreLineEndings)) { copy.performLocal(.restoreLineEndings, at: [row.path]) }
     }
 
     private func hunkAction(_ display: CompareDisplay) -> ((Int) -> Void)? {
-        guard !showingUpdate, display.id == model.display?.id, copy.canRevertHunk else { return nil }
+        guard isLocalComparison, display.id == model.display?.id, copy.canRevertHunk else { return nil }
         return { copy.revertHunk($0, from: display.id) }
     }
 
@@ -227,7 +292,8 @@ struct ComparePane: View {
         let right = CompareCopy.endings(working)
         if left != right { return "\(left) → \(right)" }
         if base.endsWithNewline != working.endsWithNewline {
-            return working.endsWithNewline ? "本地新增末尾换行" : "本地缺少末尾换行"
+            if isLocalComparison { return working.endsWithNewline ? "本地新增末尾换行" : "本地缺少末尾换行" }
+            return working.endsWithNewline ? "右侧新增末尾换行" : "右侧缺少末尾换行"
         }
         return "各行换行符不同"
     }
@@ -241,7 +307,7 @@ struct ComparePane: View {
                 binarySide(.base, file: base)
                 binarySide(.working, file: working)
             }
-            if !showingUpdate && hasWorkingFile(row) {
+            if isLocalComparison && hasWorkingFile(row) {
                 Button("用默认应用打开") { NSWorkspace.shared.open(url(row)) }
             }
         }
@@ -250,7 +316,7 @@ struct ComparePane: View {
     }
 
     private func binarySide(_ side: CompareDisplay.Side, file: ComparedFile?) -> some View {
-        let title = CompareCopy.side(side, showingUpdate: showingUpdate)
+        let title = context.label(side)
         return VStack(alignment: .leading, spacing: DesignMetrics.small) {
             Text(title).font(DesignType.paneTitle)
             if let file {
@@ -284,7 +350,7 @@ struct ComparePane: View {
     @ViewBuilder
     private func directorySummary(_ directory: ComparedDirectory, status: ChangeRow.Status) -> some View {
         if !directory.properties.isEmpty {
-            ComparedPropertiesTable(properties: directory.properties)
+            ComparedPropertiesTable(properties: directory.properties, context: context)
         } else {
             let count = DesignFormat.count(directory.changedItems)
             let (title, description) = switch status {
@@ -307,7 +373,7 @@ private struct CompareFooter: View {
     let display: CompareDisplay
     let model: CompareModel
     let hasRuler: Bool
-    let showingUpdate: Bool
+    let context: CompareContext
 
     var body: some View {
         HStack(spacing: 0) {
@@ -325,7 +391,7 @@ private struct CompareFooter: View {
     }
 
     private func metadata(_ document: TextDocument, side: CompareDisplay.Side) -> some View {
-        let title = CompareCopy.side(side, showingUpdate: showingUpdate)
+        let title = context.label(side)
         return HStack(spacing: DesignMetrics.small) {
             Menu {
                 Button("自动检测") { model.reinterpret(side, as: nil) }
@@ -354,6 +420,7 @@ private struct CompareFooter: View {
 
 private struct ComparedPropertiesTable: View {
     let properties: [ComparedProperty]
+    let context: CompareContext
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -361,7 +428,8 @@ private struct ComparedPropertiesTable: View {
             if properties.isEmpty {
                 EmptyState("没有属性差异", symbol: "list.bullet.rectangle")
             } else {
-                fields("属性", "仓库值", "工作副本值")
+                fields("属性", context == .changes ? "仓库值" : context.label(.base),
+                       context == .changes ? "工作副本值" : context.label(.working))
                     .font(DesignType.secondaryHeading)
                     .foregroundStyle(.secondary)
                     .frame(height: DesignMetrics.sectionHeight)
@@ -403,17 +471,6 @@ private struct ComparedPropertiesTable: View {
 }
 
 enum CompareCopy {
-    static func side(_ side: CompareDisplay.Side, showingUpdate: Bool = false) -> String {
-        switch (side, showingUpdate) {
-        case (.base, false): "仓库版本"
-        case (.working, false): "工作副本"
-        case (.unified, false): "仓库版本与工作副本"
-        case (.base, true): "更新前"
-        case (.working, true): "更新后"
-        case (.unified, true): "更新前后"
-        }
-    }
-
     static func encoding(_ value: TextDocument.Encoding) -> String {
         switch value {
         case .utf8: "UTF-8"

@@ -82,7 +82,7 @@ final class GridTextView: NSTextView {
         isHorizontallyResizable = false
         textContainerInset = NSSize(width: DesignMetrics.tight, height: 0)
         maxSize = PreparedGridText.unlimitedSize
-        setAccessibilityLabel(CompareCopy.side(prepared.column.side))
+        setAccessibilityLabel(CompareContext.changes.label(prepared.column.side))
         setAccessibilityIdentifier("compare-text-\(prepared.column.side)")
     }
 

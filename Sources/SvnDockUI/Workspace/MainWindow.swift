@@ -338,7 +338,7 @@ private struct WorkspaceDetail: View {
                     }
                 }
             } else {
-                EmptyState("选择修订以查看详情", symbol: "clock")
+                RevisionDetailPane(copy: copy, app: model).id(copy.id)
             }
         } else {
             switch model.loadState {

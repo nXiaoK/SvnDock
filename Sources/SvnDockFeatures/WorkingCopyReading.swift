@@ -80,7 +80,7 @@ protocol IncomingReading: Sendable {
 typealias CopyReader = StatusReading & ChangeClassifying & IncomingReading
 
 actor EngineReader: CopyReader, ContentReading, Committing, Updating {
-    private let root: URL
+    let root: URL
     private let id: UUID
     private let session: SvnSession
     private let cache: ClassificationCache?
@@ -144,15 +144,7 @@ actor EngineReader: CopyReader, ContentReading, Committing, Updating {
         let path = try RelativePath(target.row.path.value)
         let sides = try await workingCopyEngine().comparisonProperties(
             of: path, base: target.hasBase, working: target.hasWorking, names: mimeOnly ? ["svn:mime-type"] : nil)
-        func values(_ properties: [SVNProperty]) -> [String: ComparedProperty.Value] {
-            Dictionary(properties.map { property in
-                let value = property.binaryValue.map(ComparedProperty.Value.binary) ?? .text(property.value)
-                return (property.name, value)
-            }, uniquingKeysWith: { first, _ in first })
-        }
-        let base = values(sides.base)
-        let working = values(sides.working)
-        return Set(base.keys).union(working.keys).sorted().map { .init(name: $0, base: base[$0], working: working[$0]) }
+        return ComparedProperty.pairing(sides.base, sides.working)
     }
 
     func readPatch(_ path: ChangePath) async throws -> Data {

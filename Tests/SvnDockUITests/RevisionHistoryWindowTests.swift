@@ -1,0 +1,100 @@
+import AppKit
+import SvnDockFeatures
+@testable import SvnDockUI
+import Testing
+import TestSupport
+
+@MainActor
+@Suite(.serialized)
+struct RevisionHistoryWindowTests {
+    @Test(arguments: WindowSnapshot.testDarkModes)
+    func capturesRevisionDetailAndPathsTree(dark: Bool) async throws {
+        let (copy, app, expected, fixture) = try await revisionWorkspace()
+        let detail = copy.history.detail
+        copy.history.setSelection([expected.base])
+        await detail.waitForDetail()
+        await detail.compare.waitForContent()
+        let window = WindowSnapshot(MainWindow(model: app), appearance: dark ? .dark : .light)
+        defer { window.close() }
+        try await assertAndSaveRevision("revision-detail", in: window)
+        let content = try #require(window.window.contentView)
+        let paths = try #require(content.descendants(of: RevisionPathsTable.self).first)
+        #expect(paths.numberOfRows == 3)
+        #expect(detail.files.commonDirectory == "app/src/main")
+        #expect(detail.files.roots.allSatisfy { !$0.directory.contains("app/src/main") })
+        let filename = ChangePath(expected.moved).name
+        let cell = try #require(paths.descendants(of: RevisionFileCell.self).first { $0.nameField.stringValue == filename })
+        #expect(cell.nameField.frame.width >= cell.nameField.intrinsicContentSize.width - 0.5)
+        let grid = try #require(content.descendants(of: AlignedTextGridView.self).first)
+        #expect(grid.panes.count == 2)
+        #expect(grid.panes.map { $0.textView.accessibilityLabel() } == ["r126", "r127"])
+
+        await detail.setStyle(.tree)?.value
+        try await assertAndSaveRevision("revision-paths-tree", in: window)
+        #expect(paths.numberOfRows == 5)
+        #expect(detail.files.roots.contains { $0.name == "java/com/example/commerce/orders/services/expiration/internal/jobs" })
+        let treeCell = try #require(paths.descendants(of: RevisionFileCell.self).first { $0.nameField.stringValue == filename })
+        #expect(treeCell.nameField.frame.width >= treeCell.nameField.intrinsicContentSize.width - 0.5)
+        window.window.setFrame(NSRect(origin: window.window.frame.origin, size: DesignMetrics.windowMinimum), display: true)
+        await window.layout()
+        #expect(treeCell.nameField.frame.width >= treeCell.nameField.intrinsicContentSize.width - 0.5)
+        await detail.setFileFilter("LockConfig")?.value
+        await window.layout()
+        #expect(detail.files.pathCount == 1)
+        #expect(detail.selectedFile?.localPath == ChangePath(expected.moved))
+        #expect(FileManager.default.fileExists(atPath: fixture.workingCopy.path))
+    }
+
+    @Test func historyPagesAndDetailsStayWithinMainActorBudget() async throws {
+        let (copy, app, expected, fixture) = try await revisionWorkspace()
+        let window = WindowSnapshot(MainWindow(model: app), appearance: .light, orderForCapture: false)
+        defer { window.close() }
+        await window.layoutContent()
+        #expect(!window.window.isVisible)
+        let paging = MainActorHeartbeat()
+        await copy.history.loadNextPage()?.value
+        await window.layoutContent()
+        let pageGap = try #require(await paging.stop())
+        #expect(copy.history.revisions.count == expected.head)
+
+        let opening = MainActorHeartbeat()
+        copy.history.setSelection([expected.base])
+        await copy.history.detail.waitForDetail()
+        await copy.history.detail.compare.waitForContent()
+        await window.layoutContent()
+        let grid = try #require(window.window.contentView?.descendants(of: AlignedTextGridView.self).first)
+        await grid.waitForLayoutPreparation()
+        let detailGap = try #require(await opening.stop())
+        #expect(grid.panes.count == 2)
+        if PerformanceBudget.isIsolated {
+            #expect(pageGap <= .milliseconds(50))
+            #expect(detailGap <= .milliseconds(50))
+        }
+        print("M3 history: longest main-actor gaps — paging \(pageGap), revision detail \(detailGap)")
+        #expect(FileManager.default.fileExists(atPath: fixture.workingCopy.path))
+    }
+}
+
+@MainActor
+func revisionWorkspace() async throws -> (WorkingCopyModel, AppModel, HistoryFixtureExpected, Fixture) {
+    let fixture = try await Sandbox().fixture(.history, small: true)
+    let expected: HistoryFixtureExpected = try fixture.expected()
+    let app = try await appWithFixtures([fixture])
+    let copy = try #require(app.selected)
+    copy.setMode(.history)
+    await copy.history.waitForPage()
+    // Keep the disposable checkout alive for every read after this helper returns.
+    return (copy, app, expected, fixture)
+}
+
+@MainActor
+func assertAndSaveRevision(_ name: String, in window: WindowSnapshot, includingSheet: Bool = false) async throws {
+    await window.layout()
+    if let grid = window.window.contentView?.descendants(of: AlignedTextGridView.self).first {
+        await grid.waitForLayoutPreparation()
+    }
+    let png = try await window.save(name, milestone: "M3", includingSheet: includingSheet)
+    try assertHistoryPNG(png)
+    let scroll = try #require(historyTable(in: window).enclosingScrollView)
+    #expect(try window.bannerDefects(above: scroll, in: png).isEmpty)
+}

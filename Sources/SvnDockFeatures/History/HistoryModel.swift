@@ -88,6 +88,7 @@ protocol HistoryReading: Sendable {
 @MainActor
 @Observable
 public final class HistoryModel {
+    public let detail: RevisionDetailModel
     public private(set) var revisions: [RevisionRow] = []
     public private(set) var items: [HistoryListItem] = []
     public private(set) var listID = UUID()
@@ -117,10 +118,11 @@ public final class HistoryModel {
     @ObservationIgnored var onFinished: ((ActivityAction, Result<Void, any Error>) -> Void)?
     @ObservationIgnored var onStateChanged: (() -> Void)?
 
-    init(reader: (any HistoryReading)?, preferences: HistoryPreferences, workingRevision: Int?,
-         activity: CopyActivity) {
+    init(root: URL, reader: (any HistoryReading)?, revisionReader: (any RevisionHistoryReading)?,
+         preferences: HistoryPreferences, workingRevision: Int?, activity: CopyActivity) {
         self.reader = reader
         self.activity = activity
+        detail = RevisionDetailModel(root: root, reader: revisionReader, activity: activity)
         self.workingRevision = workingRevision
         selection = Set(preferences.selection.sorted().suffix(2))
         scrollAnchor = preferences.anchor
@@ -139,6 +141,7 @@ public final class HistoryModel {
 
     func loadIfNeeded() {
         if !didLoad, failedPage == nil, !isLoading { refresh() }
+        updateDetail()
     }
 
     @discardableResult
@@ -237,7 +240,12 @@ public final class HistoryModel {
     public func setSelection(_ selection: Set<Int>) {
         guard selection.count <= 2, self.selection != selection else { return }
         self.selection = selection
+        updateDetail()
         onStateChanged?()
+    }
+
+    private func updateDetail() {
+        detail.show(selection.count == 1 ? selection.first : nil)
     }
 
     public func rememberScroll(_ anchor: HistoryScrollAnchor?, persist: Bool = false) {
@@ -254,6 +262,7 @@ public final class HistoryModel {
     func stop() {
         pageTask.cancel()
         isLoading = false
+        detail.show(nil)
     }
 
     private func load(_ request: HistoryPageRequest) -> Task<Void, Never>? {
