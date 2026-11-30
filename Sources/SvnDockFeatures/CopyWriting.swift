@@ -16,7 +16,8 @@ enum CommitAttempt: Sendable {
 }
 
 protocol Updating: Sendable {
-    func update(to revision: Int?, events: @escaping @Sendable (TransferEvent) -> Void) async throws -> UpdateResult
+    func update(to revision: Int?, comparisonDirectory: URL,
+                events: @escaping @Sendable (TransferEvent) -> Void) async throws -> UpdateResult
 }
 
 public struct CommitLineEndingPreview: Sendable {

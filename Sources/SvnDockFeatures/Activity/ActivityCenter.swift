@@ -52,6 +52,21 @@ public struct ActivityRecord: Identifiable, Codable, Sendable {
     public let result: ActivityResult
     public let commands: [ActivityCommand]
     public var commit: CommitSummary?
+    public var update: CopyUpdateReport?
+}
+
+enum ActivityWriteDetail: Sendable {
+    case commit(CommitSummary), update(CopyUpdateReport)
+
+    var commit: CommitSummary? {
+        if case let .commit(summary) = self { return summary }
+        return nil
+    }
+
+    var update: CopyUpdateReport? {
+        if case let .update(report) = self { return report }
+        return nil
+    }
 }
 
 struct ActivitySnapshot: Codable, Sendable {
@@ -82,7 +97,7 @@ actor ActivityInvocationLog: SvnLog {
 struct CopyActivity {
     let begin: (ActivityAction, ActivityStage, String?, @escaping @MainActor () -> Void) async -> UUID
     let advance: (UUID, ActivityStage, CopyWriteProgress?) -> Void
-    let finish: (UUID, ActivityResult, CommitSummary?) async -> Void
+    let finish: (UUID, ActivityResult, ActivityWriteDetail?) async -> Void
 
     func perform<Value: Sendable>(_ action: ActivityAction, stage: ActivityStage, detail: String? = nil,
                                   stop: @escaping @MainActor () -> Void,
@@ -104,12 +119,12 @@ struct CopyActivity {
     }
 
     func recordWrite(_ progress: CopyWriteProgress, stop: @escaping @MainActor () -> Void,
-                     perform: @MainActor () async -> (ActivityResult, CommitSummary?)) async {
+                     perform: @MainActor () async -> (ActivityResult, ActivityWriteDetail?)) async {
         let id = await begin(progress.action, progress.stage, nil, stop)
         advance(id, progress.stage, progress)
-        let scoped: nonisolated(nonsending) () async -> (ActivityResult, CommitSummary?) = { await perform() }
-        let (result, summary) = await SvnActivityScope.$id.withValue(id, operation: scoped)
-        await finish(id, result, summary)
+        let scoped: nonisolated(nonsending) () async -> (ActivityResult, ActivityWriteDetail?) = { await perform() }
+        let (result, detail) = await SvnActivityScope.$id.withValue(id, operation: scoped)
+        await finish(id, result, detail)
     }
 
     func setStage(_ stage: ActivityStage) {
@@ -185,12 +200,12 @@ public final class ActivityCenter {
                 running[index].stage = stage
                 running[index].write = write
             }
-        } finish: { [weak self] id, result, commit in
-            await self?.finish(id, result: result, commit: commit)
+        } finish: { [weak self] id, result, detail in
+            await self?.finish(id, result: result, detail: detail)
         }
     }
 
-    private func finish(_ id: UUID, result: ActivityResult, commit: CommitSummary?) async {
+    private func finish(_ id: UUID, result: ActivityResult, detail: ActivityWriteDetail?) async {
         let finishedAt = Date.now
         let commands = await log.finish(id)
         guard let index = running.firstIndex(where: { $0.id == id }) else { return }
@@ -200,15 +215,21 @@ public final class ActivityCenter {
         let record = ActivityRecord(id: id, copyID: operation.copyID, copyName: operation.copyName, action: operation.action,
                                     detail: operation.detail, finishedAt: finishedAt,
                                     duration: max(0, finishedAt.timeIntervalSince(operation.startedAt)),
-                                    result: result, commands: commands, commit: commit)
+                                    result: result, commands: commands, commit: detail?.commit, update: detail?.update)
         records.insert(record, at: records.firstIndex { $0.finishedAt <= finishedAt } ?? records.endIndex)
         if result == .failed, !isPanelPresented { unread.insert(id) }
+        var expiredUpdate: UUID?
         if records.count > 50 {
             let oldest = records.removeLast()
+            expiredUpdate = oldest.update?.id
             unread.remove(oldest.id)
             expanded.remove(oldest.id)
         }
         save()
+        if let expiredUpdate {
+            await saveTask.wait()
+            await store.discardUnlistedUpdateArchive(expiredUpdate)
+        }
     }
 
     private func save() {

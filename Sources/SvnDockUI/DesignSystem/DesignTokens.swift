@@ -40,6 +40,7 @@ enum DesignMetrics {
     static let synchronousGridRows = 64
     static let overviewCardHeight: CGFloat = 80
     static let overviewIconSize: CGFloat = 34
+    static let updatePathsMaximumHeight: CGFloat = 246
     static let activityPanelWidth: CGFloat = 460
     static let activityListHeight: CGFloat = 300
     static let activityUnreadSize: CGFloat = 6

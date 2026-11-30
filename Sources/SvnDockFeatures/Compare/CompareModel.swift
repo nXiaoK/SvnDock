@@ -2,6 +2,12 @@ import CompareKit
 import Foundation
 import Observation
 
+enum CapturedComparison: Sendable {
+    case files(before: ComparedFile?, after: ComparedFile?)
+    case directory
+    case unavailable
+}
+
 @MainActor
 @Observable
 public final class CompareModel {
@@ -41,6 +47,7 @@ public final class CompareModel {
 
     @ObservationIgnored public private(set) var viewport: CompareDisplay.Anchor?
     @ObservationIgnored private var target: CompareTarget?
+    @ObservationIgnored private var capture: (@Sendable (Int?) async throws -> CapturedComparison)?
     @ObservationIgnored private var directoryPaths: [ChangePath] = []
     @ObservationIgnored private var input: Input?
     @ObservationIgnored private var rendered: Rendered?
@@ -69,19 +76,7 @@ public final class CompareModel {
     func show(_ target: CompareTarget?, paths: [ChangePath], rescan: Bool = false) {
         guard target != self.target || rescan else { return }
         if self.target?.row.path != target?.row.path {
-            loadTask.cancel()
-            renderTask.cancel()
-            patchTask.cancel()
-            input = nil
-            rendered = nil
-            choices = .init()
-            forceLoad = false
-            viewport = nil
-            scrollRequest = nil
-            firstVisibleRow = 0
-            currentChange = 0
-            isCopyingPatch = false
-            content = .loading(previous: target == nil ? nil : layoutDisplay)
+            reset(keepingLayout: target != nil)
         }
         self.target = target
         directoryPaths = paths
@@ -89,6 +84,46 @@ public final class CompareModel {
         if revision != target?.baseRevision { revision = target?.baseRevision }
         guard let target else { return }
         load(target, recording: !rescan || input == nil)
+    }
+
+    func showCaptured(_ row: ChangeRow?, read: (@Sendable (Int?) async throws -> CapturedComparison)? = nil) {
+        reset(keepingLayout: row != nil)
+        self.row = row
+        capture = read
+        if let read { loadCaptured(read) }
+    }
+
+    private func reset(keepingLayout: Bool) {
+        loadTask.cancel()
+        renderTask.cancel()
+        patchTask.cancel()
+        input = nil
+        rendered = nil
+        choices = .init()
+        forceLoad = false
+        viewport = nil
+        scrollRequest = nil
+        firstVisibleRow = 0
+        currentChange = 0
+        isCopyingPatch = false
+        content = .loading(previous: keepingLayout ? layoutDisplay : nil)
+    }
+
+    private func loadCaptured(_ read: @escaping @Sendable (Int?) async throws -> CapturedComparison) {
+        loadTask.start { [weak self, forceLoad] in
+            let result = try? await read(forceLoad ? nil : Self.byteLimit)
+            guard let self, !Task.isCancelled else { return }
+            let payload: Input.Payload = switch result {
+            case let .files(before, after):
+                .files(.init(base: before, working: after, fingerprint: nil, isBinary: false))
+            case .directory:
+                .directory(.init(changedItems: 0, properties: []))
+            case .unavailable, nil:
+                .unavailable
+            }
+            input = Input(target: nil, kind: .unknown, payload: payload)
+            render()
+        }
     }
 
     func apply(_ options: ComparisonOptions) {
@@ -112,12 +147,14 @@ public final class CompareModel {
     }
 
     public func loadLargeFile() {
-        guard case .oversized = content, let target else { return }
+        guard case .oversized = content else { return }
         forceLoad = true
         if case let .files(files) = input?.payload,
            [files.base, files.working].compactMap({ $0 }).allSatisfy({ $0.bytes != nil }) {
             render()
-        } else {
+        } else if let capture {
+            loadCaptured(capture)
+        } else if let target {
             load(target, recording: true)
         }
     }
@@ -129,7 +166,7 @@ public final class CompareModel {
     }
 
     public var canCopyPatch: Bool {
-        guard let row else { return false }
+        guard reader != nil, let row else { return false }
         return row.status != .unversioned && row.status != .ignored && row.status != .missing && !isCopyingPatch
     }
 
@@ -261,7 +298,7 @@ public final class CompareModel {
             case unavailable
         }
 
-        let target: CompareTarget
+        let target: CompareTarget?
         let kind: CompareTarget.Kind
         let payload: Payload
     }
@@ -332,8 +369,8 @@ public final class CompareModel {
             let workingFile = target.hasWorking ? try CompareFileOnDisk(root: root, path: target.row.path) : nil
             let old: FilePair?
             if case let .files(pair) = previous?.payload { old = pair } else { old = nil }
-            let reusesBase = target.hasBase && previous?.target.hasBase == true
-                && target.baseRevision == previous?.target.baseRevision && target.baseModified == previous?.target.baseModified
+            let reusesBase = target.hasBase && previous?.target?.hasBase == true
+                && target.baseRevision == previous?.target?.baseRevision && target.baseModified == previous?.target?.baseModified
                 && (old?.base?.bytes != nil || limit != nil)
             let reusesWorking = workingFile != nil && old?.fingerprint == workingFile?.fingerprint
                 && (old?.working?.bytes != nil || limit != nil)

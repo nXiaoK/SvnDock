@@ -12,9 +12,15 @@ struct CompareModelTests {
         let sandbox = try Sandbox()
         let fixture = try await sandbox.fixture(.eolNoise, small: true)
         let log = TestSvnLog()
-        let app = AppModel(paths: sandbox.paths, client: try makeClient(sandbox, log: log))
+        let client = try makeClient(sandbox, log: log)
+        let id = UUID()
+        let engine = EngineReader(root: fixture.workingCopy, id: id, session: SvnSession { client }, cache: nil,
+                                  journalDirectory: sandbox.paths.state.appendingPathComponent("eol-journal"))
+        // Count reads owned by the comparison. The commit composer can also read BASE.
+        let reader = SelectionReader(engine: engine)
+        let app = AppModel(paths: sandbox.paths) { _, _ in reader }
         let registry = WorkingCopyRegistry(location: .init(paths: sandbox.paths))
-        try await registry.save([.init(id: UUID(), path: fixture.workingCopy.path, name: "eol-noise", order: 0)])
+        try await registry.save([.init(id: id, path: fixture.workingCopy.path, name: "eol-noise", order: 0)])
         await app.start()
         let copy = try #require(app.selected)
         let changed = try #require(copy.changes.sections.first { $0.kind == .changes }?.rows.first { $0.status == .modified })
@@ -29,6 +35,7 @@ struct CompareModelTests {
         #expect(display.columns.flatMap(\.cells).contains { !$0.inline.isEmpty })
         #expect(display.columns[0].cells.contains { if case .fold = $0.kind { true } else { false } })
         let commands = await log.commands
+        #expect(await reader.baseReads == 1)
         #expect(commands.count { $0 == "cat" } == 1)
 
         var options = app.comparisonOptions
@@ -41,7 +48,7 @@ struct CompareModelTests {
         #expect(await log.commands == commands)
         for _ in 0..<3 { await copy.refresh(); await model.waitForContent() }
         #expect(model.display?.id == exact.id)
-        #expect(await log.commands.count { $0 == "cat" } == 1)
+        #expect(await reader.baseReads == 1)
 
         let file = fixture.workingCopy.appendingPathComponent(changed.path.value)
         let updated = try Data(contentsOf: file) + Data("// another local edit\n".utf8)
@@ -50,7 +57,7 @@ struct CompareModelTests {
         await model.waitForContent()
         #expect(model.display?.id != exact.id)
         #expect(model.display?.working?.lines.last == "// another local edit")
-        #expect(await log.commands.count { $0 == "cat" } == 1)
+        #expect(await reader.baseReads == 1)
 
         let previous = try #require(model.display)
         let noise = try #require(copy.changes.sections.first { $0.kind == .lineEndings }?.rows.first)
@@ -154,12 +161,14 @@ struct CompareModelTests {
 
 private actor SelectionReader: CopyReader, ContentReading {
     private let engine: EngineReader
-    private let started: AsyncStream<ChangePath>.Continuation
-    private let cancelled: AsyncStream<ChangePath>.Continuation
+    private let started: AsyncStream<ChangePath>.Continuation?
+    private let cancelled: AsyncStream<ChangePath>.Continuation?
     private var allowed: ChangePath?
     private var waiting: [ChangePath: CheckedContinuation<ComparedFile, Never>] = [:]
+    private(set) var baseReads = 0
 
-    init(engine: EngineReader, started: AsyncStream<ChangePath>.Continuation, cancelled: AsyncStream<ChangePath>.Continuation) {
+    init(engine: EngineReader, started: AsyncStream<ChangePath>.Continuation? = nil,
+         cancelled: AsyncStream<ChangePath>.Continuation? = nil) {
         self.engine = engine
         self.started = started
         self.cancelled = cancelled
@@ -177,7 +186,9 @@ private actor SelectionReader: CopyReader, ContentReading {
     func readPatch(_ path: ChangePath) async throws -> Data { try await engine.readPatch(path) }
 
     func readBase(_ target: CompareTarget, limit: Int?) async throws -> ComparedFile {
+        baseReads += 1
         let path = target.row.path
+        guard let started else { return try await engine.readBase(target, limit: limit) }
         if path == allowed {
             started.yield(path)
             return try await engine.readBase(target, limit: limit)
@@ -195,6 +206,6 @@ private actor SelectionReader: CopyReader, ContentReading {
     private func finishObsoleteRead(_ path: ChangePath) {
         let data = Data("obsolete".utf8)
         waiting.removeValue(forKey: path)?.resume(returning: .init(bytes: data, byteCount: data.count, modifiedAt: nil))
-        cancelled.yield(path)
+        cancelled?.yield(path)
     }
 }

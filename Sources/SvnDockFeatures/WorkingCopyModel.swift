@@ -12,6 +12,7 @@ public final class WorkingCopyModel: Identifiable {
     public let name: String
     public let localPath: String
     public let changes: ChangesModel
+    public let updateResults: UpdateResultsModel
     public var localURL: URL { URL(fileURLWithPath: localPath, isDirectory: true) }
 
     public var phase: ChangesModel.Phase { changes.phase }
@@ -27,6 +28,8 @@ public final class WorkingCopyModel: Identifiable {
     public var canCommit: Bool {
         committer != nil && changes.commitBlock == nil && !hasUnconfirmedDraft
     }
+    public var canUpdate: Bool { updater != nil && operation == nil }
+    public private(set) var latestUpdate: CopyUpdateReport?
     public private(set) var lastCommitResult: CommitResult?
     public private(set) var shownCommitSummary: CommitSummary?
     public var lineEndingPreview: CommitLineEndingPreview {
@@ -55,6 +58,7 @@ public final class WorkingCopyModel: Identifiable {
     @ObservationIgnored private var previewKey: (date: Date?, paths: Set<ChangePath>)?
     @ObservationIgnored private var didRecoverJournal = false
     private var failedCommit: (issue: UUID, intent: CommitIntent)?
+    private var failedUpdate: (issue: UUID, revision: Int?)?
     private var unconfirmed: CommitIntent?
 
     private struct CommitIntent: Sendable {
@@ -75,6 +79,8 @@ public final class WorkingCopyModel: Identifiable {
         incoming = restored.state.incoming
         persistedDraft = restored.state.draft ?? .init()
         changes = ChangesModel(restored: restored, reader: reader, slots: slots, activity: activity)
+        updateResults = UpdateResultsModel(root: URL(fileURLWithPath: localPath, isDirectory: true), store: store,
+                                           activity: activity)
         self.reader = reader
         committer = reader as? any Committing
         updater = reader as? any Updating
@@ -84,11 +90,12 @@ public final class WorkingCopyModel: Identifiable {
         changes.onStateChanged = { [weak self] in self?.saveState() }
         changes.onDraftChanged = { [weak self] in self?.saveDraftAfterDebounce() }
         changes.onCommitScopeChanged = { [weak self] in self?.refreshLineEndingPreview() }
-        changes.onSelectionChanged = { [weak self] in self?.dismissCommitSummary() }
+        changes.onSelectionChanged = { [weak self] in self?.dismissOperationDetail() }
         changes.canEditDraft = { [weak self] in self?.operation == nil }
         changes.onRefreshFinished = { [weak self] result in
             self?.operationFinished(.refresh, result: result)
             self?.refreshLineEndingPreview()
+            await self?.waitForCommitOptions()
         }
         changes.compare.onFinished = { [weak self] action, path, result in
             self?.operationFinished(action, path: path, result: result)
@@ -104,8 +111,13 @@ public final class WorkingCopyModel: Identifiable {
 
     func setSelected(_ selected: Bool, comparisonOptions: ComparisonOptions) {
         self.selected = selected
-        if selected { changes.compare.apply(comparisonOptions) }
+        if selected { applyComparisonOptions(comparisonOptions) }
         changes.setComparisonActive(selected && mode == .changes)
+    }
+
+    func applyComparisonOptions(_ options: ComparisonOptions) {
+        changes.compare.apply(options)
+        updateResults.compare.apply(options)
     }
 
     public func refresh() async {
@@ -118,7 +130,6 @@ public final class WorkingCopyModel: Identifiable {
             }
         }
         await changes.refresh().value
-        await waitForCommitOptions()
         await waitForSavedState()
     }
 
@@ -139,6 +150,19 @@ public final class WorkingCopyModel: Identifiable {
 
     public func dismissCommitSummary() { shownCommitSummary = nil }
 
+    public func dismissUpdateResult() { updateResults.show(nil) }
+
+    private func dismissOperationDetail() {
+        dismissCommitSummary()
+        dismissUpdateResult()
+    }
+
+    public func showUpdateResult(_ report: CopyUpdateReport) {
+        setMode(.changes)
+        dismissCommitSummary()
+        updateResults.show(report)
+    }
+
     public func dismissCommitNotice() {
         if shownCommitSummary == nil { lastCommitResult = nil }
     }
@@ -146,6 +170,16 @@ public final class WorkingCopyModel: Identifiable {
     public func stopWrite() { write.stop() }
 
     public func waitForCommitOptions() async { await previewTask.wait() }
+
+    func waitForWrite() async {
+        while let task = write.task { await task.value }
+    }
+
+    @discardableResult
+    public func update(to revision: Int? = nil) -> Task<Void, Never>? {
+        guard canUpdate, let updater, revision.map({ $0 >= 0 }) != false else { return nil }
+        return startWrite(.update) { _ = await self.performUpdate(to: revision, updater: updater) }
+    }
 
     @discardableResult
     public func commit() -> Task<Void, Never>? {
@@ -169,7 +203,7 @@ public final class WorkingCopyModel: Identifiable {
         case .retry where issue.action == .commit:
             operation == nil && failedCommit?.issue == issue.id
         case .retry where issue.action == .update:
-            operation == nil && updater != nil
+            canUpdate && failedUpdate?.issue == issue.id
         case .retry: true
         case .updateAndRetry: operation == nil && updater != nil && failedCommit?.issue == issue.id
         default: false
@@ -188,7 +222,7 @@ public final class WorkingCopyModel: Identifiable {
             let intent = failedCommit.intent
             if issue.recovery == .updateAndRetry, let updater {
                 return startWrite(.update) {
-                    if await self.updateForRetry(updater), self.canRetry(intent) {
+                    if await self.performUpdate(to: nil, updater: updater), self.canRetry(intent) {
                         self.write.prepare(.commit, total: intent.paths.count)
                         await self.performCommit(intent, committer: committer)
                     }
@@ -196,8 +230,7 @@ public final class WorkingCopyModel: Identifiable {
             }
             return startWrite(.commit, total: intent.paths.count) { await self.performCommit(intent, committer: committer) }
         case .update:
-            guard let updater else { return nil }
-            return startWrite(.update) { _ = await self.updateForRetry(updater) }
+            return update(to: failedUpdate?.revision)
         case .compare, .copyPatch:
             guard let path = issue.path else { return nil }
             setMode(.changes)
@@ -237,7 +270,7 @@ public final class WorkingCopyModel: Identifiable {
             switch outcome {
             case .committed(let revision):
                 let summary = await completeCommit(intent, revision: revision, verified: false)
-                return (.succeeded, summary)
+                return (.succeeded, .commit(summary))
             case .failed(let error):
                 lastCommitResult = .notCommitted(verified: false)
                 if error is CancellationError || (error as? SvnError)?.kind == .cancelled { return (.cancelled, nil) }
@@ -260,11 +293,11 @@ public final class WorkingCopyModel: Identifiable {
     }
 
     private func verifyCommit(_ intent: CommitIntent, committer: any Committing, cancelled: Bool)
-        async -> (ActivityResult, CommitSummary?) {
+        async -> (ActivityResult, ActivityWriteDetail?) {
         write.setStage(.verifyingCommit, activity: activity)
         switch await committer.verify(intent.request, since: intent.base) {
         case .committed(let revision):
-            return (.succeeded, await completeCommit(intent, revision: revision, verified: true))
+            return (.succeeded, .commit(await completeCommit(intent, revision: revision, verified: true)))
         case .notCommitted:
             unconfirmed = nil
             lastCommitResult = .notCommitted(verified: true)
@@ -284,31 +317,51 @@ public final class WorkingCopyModel: Identifiable {
         await changes.refresh().value
         await flushDraft()
         lastCommitResult = .committed(summary)
+        dismissUpdateResult()
         shownCommitSummary = summary
         return summary
     }
 
-    private func updateForRetry(_ updater: any Updating) async -> Bool {
+    private func performUpdate(to revision: Int?, updater: any Updating) async -> Bool {
         guard let progress = operation else { return false }
+        failedUpdate = nil
+        incomingTask.cancel()
+        isCheckingServer = false
+        if incoming != nil {
+            incoming = nil
+            saveState()
+        }
+        let id = UUID()
+        let directory = store.updateArchive(id)
         var updated = false
         await activity.recordWrite(progress, stop: stopWrite) {
             let result: Result<UpdateResult, any Error> = await write.transfer(activity: activity) { events in
-                do { return .success(try await updater.update(to: nil, events: events)) }
+                do { return .success(try await updater.update(to: revision, comparisonDirectory: directory, events: events)) }
                 catch { return .failure(error) }
             }
+            let stopped = operation?.stage == .stopping
+            write.setStage(.refreshingAfterWrite, activity: activity)
             operationFinished(.update, result: result.map { _ in () })
-            if case .success = result {
-                updated = operation?.stage != .stopping
-                return (.succeeded, nil)
+            await changes.refresh().value
+            switch result {
+            case .success(let result):
+                let report = await store.saveUpdateResult(result, id: id)
+                latestUpdate = report
+                if revision == nil, report.revision != nil, incoming == nil {
+                    incoming = IncomingStatus(count: 0, checkedAt: .now)
+                    saveState()
+                }
+                updated = !stopped && changes.phase == .idle
+                return (.succeeded, .update(report))
+            case .failure(let error):
+                await store.discardUpdateArchive(id)
+                if error is CancellationError || (error as? SvnError)?.kind == .cancelled { return (.cancelled, nil) }
+                if let issue = issues.first(where: { $0.action == .update }) { failedUpdate = (issue.id, revision) }
+                return (.failed, nil)
             }
-            if case .failure(let error) = result, (error as? SvnError)?.kind == .cancelled {
-                return (.cancelled, nil)
-            }
-            return (.failed, nil)
         }
-        write.setStage(.refreshingAfterWrite)
-        await changes.refresh().value
-        return updated && changes.phase == .idle
+        await waitForSavedState()
+        return updated
     }
 
     private func canRetry(_ intent: CommitIntent) -> Bool {

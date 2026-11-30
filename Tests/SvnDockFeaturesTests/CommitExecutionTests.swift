@@ -11,7 +11,7 @@ struct CommitExecutionTests {
         struct Expected: Decodable { let contentChanged: [String]; let added: [String] }
         let fixture = try await Sandbox().fixture(.eolNoise)
         let expected: Expected = try fixture.expected()
-        let app = try await commitFixtureApp([fixture])
+        let app = try await writeFixtureApp([fixture])
         let copy = try #require(app.selected)
         let path = try #require(expected.contentChanged.first)
         let file = fixture.workingCopy.appendingPathComponent(path)
@@ -21,9 +21,13 @@ struct CommitExecutionTests {
         #expect(copy.changes.counts?.lineEndings == 1_970)
         #expect(copy.lineEndingPreview.eligibleCount == 4)
         #expect(copy.changes.keepsRepositoryLineEndings)
+        let heartbeat = MainActorHeartbeat()
         copy.changes.setCommitMessage("  保持仓库的 CRLF\n\n只提交真正的修改  ")
         let commit = try #require(copy.commit())
         await commit.value
+        let gap = try #require(await heartbeat.stop())
+        #expect(gap <= .milliseconds(50))
+        print("M2 commit and refresh: longest main-actor gap \(gap)")
 
         #expect(copy.lastCommitResult == .committed(.init(revision: 2, count: 5, verified: false)))
         #expect(copy.changes.commitMessage.isEmpty)
@@ -54,7 +58,7 @@ struct CommitExecutionTests {
 
     @Test func commitsOnlyTwoSelectedFilesAndCanSendWorkingLineEndings() async throws {
         let fixture = try await Sandbox().fixture(.eolNoise, small: true)
-        let app = try await commitFixtureApp([fixture])
+        let app = try await writeFixtureApp([fixture])
         let copy = try #require(app.selected)
         let paths = Set(try #require(copy.changes.sections.first?.rows.prefix(2)).map(\.path))
         copy.changes.setSelection(paths)
@@ -77,7 +81,7 @@ struct CommitExecutionTests {
         async let target = sandbox.fixture(.unicode)
         async let other = sandbox.fixture(.incoming)
         let (fixture, incoming) = try await (target, other)
-        let app = try await commitFixtureApp([fixture, incoming])
+        let app = try await writeFixtureApp([fixture, incoming])
         let copy = try #require(app.selected)
         let stoppedPath = ChangePath("at@sign.txt")
         let siblingPath = ChangePath("semi;colon.txt")
@@ -136,7 +140,7 @@ struct CommitExecutionTests {
                 let file = fixture.workingCopy.appendingPathComponent(local)
                 try Data("# page 0 (local)\n\nline\n".utf8).write(to: file)
             }
-            let app = try await commitFixtureApp([fixture])
+            let app = try await writeFixtureApp([fixture])
             let copy = try #require(app.selected)
             await copy.changes.onlyCommitPaths([ChangePath(local)])?.value
             copy.changes.setCommitMessage("重试过期的文件")
@@ -168,7 +172,7 @@ struct CommitExecutionTests {
 }
 
 @MainActor
-private func commitFixtureApp(_ fixtures: [Fixture]) async throws -> AppModel {
+func writeFixtureApp(_ fixtures: [Fixture]) async throws -> AppModel {
     let sandbox = try #require(fixtures.first?.sandbox)
     try await WorkingCopyRegistry(location: .init(paths: sandbox.paths)).save(fixtures.enumerated().map { index, fixture in
         .init(id: UUID(), path: fixture.workingCopy.path, name: fixture.root.lastPathComponent, order: index)

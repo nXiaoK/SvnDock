@@ -15,9 +15,18 @@ extension FocusedValues {
         get { self[ToggleSelectionCommandKey.self] }
         set { self[ToggleSelectionCommandKey.self] = newValue }
     }
+
+    var svndockUpdateRevision: (@MainActor () -> Void)? {
+        get { self[UpdateRevisionCommandKey.self] }
+        set { self[UpdateRevisionCommandKey.self] = newValue }
+    }
 }
 
 private struct ToggleSelectionCommandKey: FocusedValueKey {
+    typealias Value = @MainActor () -> Void
+}
+
+private struct UpdateRevisionCommandKey: FocusedValueKey {
     typealias Value = @MainActor () -> Void
 }
 
@@ -25,6 +34,7 @@ struct WorkspaceCommands: Commands {
     let model: AppModel
     @FocusedValue(\.svndockSearch) private var search
     @FocusedValue(\.svndockToggleSelection) private var toggleSelection
+    @FocusedValue(\.svndockUpdateRevision) private var updateRevision
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
@@ -45,9 +55,14 @@ struct WorkspaceCommands: Commands {
             Button(WorkspaceCopy.checkServer) { model.selected?.checkServer() }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(model.selected == nil)
-            disabled(WorkspaceCopy.update, key: "u")
-            disabled(WorkspaceCopy.updateAll, key: "u", modifiers: [.command, .shift])
-            disabled("更新到指定修订…")
+            Button(WorkspaceCopy.update) { model.selected?.update() }
+                .keyboardShortcut("u")
+                .disabled(model.selected?.canUpdate != true)
+            Button(WorkspaceCopy.updateAll) { model.updateAll() }
+                .keyboardShortcut("u", modifiers: [.command, .shift])
+                .disabled(model.workingCopies.isEmpty || model.isUpdatingAll)
+            Button(WorkspaceCopy.updateRevision) { updateRevision?() }
+                .disabled(updateRevision == nil)
             disabled("清理工作副本")
             if let copy = model.selected {
                 CopyLocationActions(copy: copy, includeLocalPath: true)
@@ -110,8 +125,9 @@ struct WorkspaceCommands: Commands {
     }
 
     private var compare: CompareModel? {
-        guard let copy = model.selected, copy.mode == .changes, copy.changes.selection.count == 1 else { return nil }
-        return copy.changes.compare
+        guard let copy = model.selected, copy.mode == .changes else { return nil }
+        if copy.updateResults.report != nil { return copy.updateResults.compare }
+        return copy.shownCommitSummary == nil && copy.changes.selection.count == 1 ? copy.changes.compare : nil
     }
 
     private func setFont(_ size: Int) {

@@ -11,6 +11,7 @@ enum WorkspaceCopy {
     static let refresh = "刷新"
     static let checkServer = "检查服务器"
     static let update = "更新"
+    static let updateRevision = "更新到指定修订…"
     static let updateAll = "全部更新"
     static let commit = "提交"
     static let activity = "活动"

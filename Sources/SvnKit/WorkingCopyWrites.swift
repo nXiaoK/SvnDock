@@ -6,11 +6,26 @@ extension WorkingCopyEngine {
         try await client.checkout(request, events: events)
     }
 
-    public func update(to revision: RevisionSpec,
+    public func update(to revision: RevisionSpec, comparisonDirectory: URL? = nil,
                        events: @escaping @Sendable (TransferEvent) -> Void = { _ in }) async throws -> UpdateResult {
         try await withWrite { info in
             let credentials = await self.client.session.credential(for: info.repositoryRootURL)
-            return try await self.client.update(to: revision, in: self.copy, credentials: credentials, events: events)
+            guard let comparisonDirectory else {
+                return try await self.client.update(to: revision, in: self.copy, credentials: credentials, events: events)
+            }
+            var target = revision
+            if revision == .head, let url = info.url,
+               let remote = try? await self.client.repositoryInfo(at: url, directory: self.copy.localPath, credentials: credentials),
+               let number = remote.revision {
+                target = .number(number)
+            }
+            let capture = WorkingCopyUpdateCapture(directory: comparisonDirectory, root: self.copy.localPath)
+            let candidates = (try? await self.client.updateComparisonPaths(to: target, in: self.copy, credentials: credentials)) ?? []
+            let before = (try? capture.prepare(paths: candidates)) ?? [:]
+            try Task.checkCancellation()
+            let result = try await self.client.update(to: target, in: self.copy, credentials: credentials, events: events)
+            // After SVN succeeds, finish the result even if cancellation arrived while it exited.
+            return capture.finish(result, before: before)
         }
     }
 

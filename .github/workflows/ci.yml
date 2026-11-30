@@ -41,7 +41,7 @@ jobs:
 
       - name: Run tests
         id: tests
-        run: Scripts/test.sh -c release --skip 'fullFixtureMeetsBudgetAndInvalidatesOnlyTheEditedFile|fullFixturePreservesChangesAndMeetsRefreshBudget|sidebarWithFixtureCounts|CompareWindowTests|CommitWindowTests'
+        run: Scripts/test.sh -c release --skip 'fullFixtureMeetsBudgetAndInvalidatesOnlyTheEditedFile|fullFixturePreservesChangesAndMeetsRefreshBudget|sidebarWithFixtureCounts|CompareWindowTests|CommitWindowTests|UpdateWindowTests|commitsExactlyTheDefaultScopeAndPreservesRepositoryLineEndings|checksIncomingAndReopensTheBeforeAndAfterComparison'
 
       - name: Measure classification without other fixture workloads
         run: Scripts/test.sh -c release --skip-build --filter fullFixtureMeetsBudgetAndInvalidatesOnlyTheEditedFile
@@ -90,10 +90,15 @@ jobs:
         if: ${{ !cancelled() && steps.tests.outcome == 'success' }}
         run: Scripts/test.sh -c release --skip-build --filter 'comparisonSnapshotsUseFixtureContent|scrollsAFullTenThousandLineDocumentDrawingOnlyVisibleRows'
 
-      - name: Verify commit snapshots in fresh window test processes
+      - name: Measure commit and update without other fixture workloads
+        run: |
+          Scripts/test.sh -c release --skip-build --filter commitsExactlyTheDefaultScopeAndPreservesRepositoryLineEndings
+          Scripts/test.sh -c release --skip-build --filter checksIncomingAndReopensTheBeforeAndAfterComparison
+
+      - name: Verify write workflow snapshots in fresh window test processes
         shell: bash
         run: |
-          for test in composerSnapshotsAndNativeCommitRangeControls capturesCommitProgressAndSuccess capturesRecoverableOutOfDateCommit; do
+          for test in composerSnapshotsAndNativeCommitRangeControls capturesCommitProgressAndSuccess capturesRecoverableOutOfDateCommit capturesIncomingAndUpdateResult; do
             output="$RUNNER_TEMP/svndock-$test.txt"
             Scripts/test.sh -c release --skip-build --filter "$test" | tee "$output"
             grep -F "Test $test" "$output" | grep -F 'with 2 test cases passed'

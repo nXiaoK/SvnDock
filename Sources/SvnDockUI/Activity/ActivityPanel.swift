@@ -30,6 +30,7 @@ struct ActivityToolbarIcon: View {
 
 struct ActivityPanel: View {
     let center: ActivityCenter
+    var openUpdate: ((ActivityRecord) -> Void)?
     @State private var exporting = false
     @State private var exportFailed = false
 
@@ -107,6 +108,9 @@ struct ActivityPanel: View {
         DisclosureGroup(isExpanded: Binding(get: { center.expanded.contains(item.id) },
                                              set: { center.setExpanded(item.id, expanded: $0) })) {
             VStack(alignment: .leading, spacing: DesignMetrics.small) {
+                if item.update != nil, let openUpdate {
+                    Button("查看更新结果") { openUpdate(item) }.buttonStyle(.link).font(DesignType.toolbar)
+                }
                 if item.commands.isEmpty {
                     Text("没有 svn 命令").foregroundStyle(.secondary)
                 } else {
@@ -192,6 +196,7 @@ enum ActivityCopy {
     }
 
     static func label(_ record: ActivityRecord) -> String {
+        if let result = record.update { return UpdateCopy.title(result) }
         guard let commit = record.commit else { return title(record.action) }
         let revision = DesignFormat.revision(commit.revision)
         return commit.verified ? "已确认提交为 \(revision)" : "提交 \(revision)"

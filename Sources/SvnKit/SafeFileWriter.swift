@@ -10,6 +10,24 @@ enum SafeFileWriter {
         }
     }
 
+    static func snapshot(_ path: RelativePath, in root: URL, to target: URL) throws -> Int {
+        try withFile(path, in: root) { _, _, source, original in
+            if fclonefileat(source, AT_FDCWD, target.path, UInt32(CLONE_NOOWNERCOPY)) != 0 {
+                let destination = open(target.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+                guard destination >= 0 else { throw ioError(path) }
+                defer { close(destination) }
+                guard fcopyfile(source, destination, nil, copyfile_flags_t(COPYFILE_DATA)) == 0 else {
+                    throw ioError(path)
+                }
+            }
+            var current = stat()
+            guard fstat(source, &current) == 0, current.st_size == original.st_size,
+                  current.st_mtimespec.tv_sec == original.st_mtimespec.tv_sec,
+                  current.st_mtimespec.tv_nsec == original.st_mtimespec.tv_nsec else { throw changed(path) }
+            return Int(original.st_size)
+        }
+    }
+
     static func replace(_ path: RelativePath, in root: URL, expected: Data, with replacement: Data) throws {
         try withFile(path, in: root) { directory, name, source, original in
             guard try contents(of: source) == expected else { throw changed(path) }

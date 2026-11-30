@@ -204,8 +204,10 @@ extension EngineReader {
         return try await workingCopyEngine().recoverLineEndings()
     }
 
-    func update(to revision: Int?, events: @escaping @Sendable (TransferEvent) -> Void) async throws -> UpdateResult {
-        try await workingCopyEngine().update(to: revision.map(RevisionSpec.number) ?? .head, events: events)
+    func update(to revision: Int?, comparisonDirectory: URL,
+                events: @escaping @Sendable (TransferEvent) -> Void) async throws -> UpdateResult {
+        try await workingCopyEngine().update(to: revision.map(RevisionSpec.number) ?? .head,
+                                            comparisonDirectory: comparisonDirectory, events: events)
     }
 }
 

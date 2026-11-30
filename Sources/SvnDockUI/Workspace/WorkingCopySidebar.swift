@@ -47,7 +47,8 @@ struct WorkingCopySidebar: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
                 Spacer()
-                Button(WorkspaceCopy.updateAll) {}.disabled(true)
+                Button(WorkspaceCopy.updateAll) { model.updateAll() }
+                    .disabled(model.workingCopies.isEmpty || model.isUpdatingAll)
             }
             .buttonStyle(.borderless)
             .font(DesignType.toolbar)
@@ -64,7 +65,7 @@ struct WorkingCopySidebar: View {
 
     @ViewBuilder
     private func actions(for copy: WorkingCopyModel) -> some View {
-        Button(WorkspaceCopy.update) {}.disabled(true)
+        Button(WorkspaceCopy.update) { copy.update() }.disabled(!copy.canUpdate)
         Button(WorkspaceCopy.checkServer) { copy.checkServer() }
         Button("查看历史") {
             model.select(copy.id)

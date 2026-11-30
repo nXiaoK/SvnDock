@@ -7,7 +7,8 @@ import SvnDockFeatures
 struct ComparePane: View {
     let copy: WorkingCopyModel
     let app: AppModel
-    private var model: CompareModel { copy.changes.compare }
+    var showingUpdate = false
+    private var model: CompareModel { showingUpdate ? copy.updateResults.compare : copy.changes.compare }
     private var options: ComparisonOptions { app.comparisonOptions }
 
     var body: some View {
@@ -37,7 +38,11 @@ struct ComparePane: View {
                 case .properties(let properties):
                     ComparedPropertiesTable(properties: properties)
                 case .directory(let directory):
-                    directorySummary(directory, deleted: row.status == .deleted || row.status == .missing)
+                    if showingUpdate {
+                        EmptyState("目录变更", symbol: "folder")
+                    } else {
+                        directorySummary(directory, deleted: row.status == .deleted || row.status == .missing)
+                    }
                 case .unavailable:
                     EmptyState("没有可比较的内容", symbol: "doc")
                 case .failed:
@@ -60,11 +65,15 @@ struct ComparePane: View {
                           symbol: directory ? "folder" : "doc") {
             StatusBadge(row.status.badge)
             Menu {
-                if hasWorkingFile(row) {
+                if !showingUpdate && hasWorkingFile(row) {
                     Button("在 Finder 中显示") { NSWorkspace.shared.activateFileViewerSelecting([url(row)]) }
                     Button("用默认应用打开") { NSWorkspace.shared.open(url(row)) }
                 }
-                Button("复制路径") { WorkspaceCopy.copyToPasteboard(url(row).path) }
+                if showingUpdate {
+                    Button("复制相对路径") { WorkspaceCopy.copyToPasteboard(row.path.value) }
+                } else {
+                    Button("复制路径") { WorkspaceCopy.copyToPasteboard(url(row).path) }
+                }
             } label: {
                 DesignIcon("ellipsis", label: "文件操作")
             }
@@ -89,7 +98,9 @@ struct ComparePane: View {
                        description: endingChange(display), actionTitle: "显示换行符差异", action: showEndings)
         } else {
             if options.ignoreLineEndings, display.lineEndingsDiffer, let change = endingChange(display) {
-                Banner(.info, "此文件的换行符与仓库不同（\(change)），已忽略，只显示内容更改。",
+                let message = showingUpdate ? "两侧换行符不同（\(change)），已忽略，只显示内容更改。"
+                    : "此文件的换行符与仓库不同（\(change)），已忽略，只显示内容更改。"
+                Banner(.info, message,
                        compactMessage: "已忽略换行符差异（\(change)）",
                        actionTitle: "显示换行符差异", action: showEndings)
             }
@@ -104,22 +115,25 @@ struct ComparePane: View {
             .frame(height: DesignMetrics.comparePaneHeaderHeight)
             .overlay(alignment: .bottom) { Divider() }
             if display.rowCount > 0 {
-                AlignedTextGrid(display: display, model: model, options: options, loading: loading)
+                AlignedTextGrid(display: display, model: model, options: options, loading: loading, showingUpdate: showingUpdate)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 EmptyState("文件没有文本内容", symbol: "doc")
             }
         }
-        CompareFooter(display: display, model: model, hasRuler: !display.lineEndingsOnly && display.rowCount > 0)
+        CompareFooter(display: display, model: model, hasRuler: !display.lineEndingsOnly && display.rowCount > 0,
+                      showingUpdate: showingUpdate)
     }
 
     private func compareHeader(_ side: CompareDisplay.Side, unversioned: Bool) -> some View {
         HStack(spacing: DesignMetrics.small) {
-            Text(CompareCopy.side(side)).font(DesignType.secondaryHeading)
-            if side == .base, let revision = model.revision {
-                Text("BASE · \(DesignFormat.revision(revision))").foregroundStyle(.secondary)
-            } else if side == .working {
-                Text(unversioned ? "未纳管" : "本地修改").foregroundStyle(.secondary)
+            Text(CompareCopy.side(side, showingUpdate: showingUpdate)).font(DesignType.secondaryHeading)
+            if !showingUpdate {
+                if side == .base, let revision = model.revision {
+                    Text("BASE · \(DesignFormat.revision(revision))").foregroundStyle(.secondary)
+                } else if side == .working {
+                    Text(unversioned ? "未纳管" : "本地修改").foregroundStyle(.secondary)
+                }
             }
             Spacer(minLength: 0)
         }
@@ -143,11 +157,13 @@ struct ComparePane: View {
             Button("缩小") { changeFont(-1) }.disabled(options.fontSize <= 10)
             Button("重置为 12 pt") { bind(\.fontSize).wrappedValue = 12 }.disabled(options.fontSize == 12)
         }
-        Divider()
-        Button("复制补丁") {
-            if model.display != nil { model.copyPatch(WorkspaceCopy.copyToPasteboard) }
-        }
+        if !showingUpdate {
+            Divider()
+            Button("复制补丁") {
+                if model.display != nil { model.copyPatch(WorkspaceCopy.copyToPasteboard) }
+            }
             .disabled(!model.canCopyPatch)
+        }
     }
 
     private func bind<Value>(_ key: WritableKeyPath<ComparisonOptions, Value>) -> Binding<Value> {
@@ -188,7 +204,7 @@ struct ComparePane: View {
                 binarySide(.base, file: base)
                 binarySide(.working, file: working)
             }
-            if hasWorkingFile(row) {
+            if !showingUpdate && hasWorkingFile(row) {
                 Button("用默认应用打开") { NSWorkspace.shared.open(url(row)) }
             }
         }
@@ -197,8 +213,9 @@ struct ComparePane: View {
     }
 
     private func binarySide(_ side: CompareDisplay.Side, file: ComparedFile?) -> some View {
-        VStack(alignment: .leading, spacing: DesignMetrics.small) {
-            Text(CompareCopy.side(side)).font(DesignType.paneTitle)
+        let title = CompareCopy.side(side, showingUpdate: showingUpdate)
+        return VStack(alignment: .leading, spacing: DesignMetrics.small) {
+            Text(title).font(DesignType.paneTitle)
             if let file {
                 Text(CompareCopy.size(file.byteCount)).font(DesignType.body.monospacedDigit())
                 Text(file.modifiedAt?.formatted(.dateTime.year().month().day().hour().minute()) ?? "修改时间未知")
@@ -206,7 +223,7 @@ struct ComparePane: View {
                 if let bytes = file.bytes, let preview = Self.imagePreview(bytes) {
                     Image(nsImage: preview).resizable().scaledToFit()
                         .frame(maxHeight: DesignMetrics.binaryPreviewMaximum)
-                        .accessibilityLabel("\(CompareCopy.side(side))的图片预览")
+                        .accessibilityLabel("\(title)的图片预览")
                 }
             } else {
                 Text("没有此版本").font(DesignType.body).foregroundStyle(.secondary)
@@ -249,6 +266,7 @@ private struct CompareFooter: View {
     let display: CompareDisplay
     let model: CompareModel
     let hasRuler: Bool
+    let showingUpdate: Bool
 
     var body: some View {
         HStack(spacing: 0) {
@@ -266,7 +284,8 @@ private struct CompareFooter: View {
     }
 
     private func metadata(_ document: TextDocument, side: CompareDisplay.Side) -> some View {
-        HStack(spacing: DesignMetrics.small) {
+        let title = CompareCopy.side(side, showingUpdate: showingUpdate)
+        return HStack(spacing: DesignMetrics.small) {
             Menu {
                 Button("自动检测") { model.reinterpret(side, as: nil) }
                 Divider()
@@ -279,7 +298,7 @@ private struct CompareFooter: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .help("重新解释\(CompareCopy.side(side))的编码")
+            .help("重新解释\(title)的编码")
             Text(CompareCopy.endings(document)).fixedSize()
             Text(CompareCopy.lines(document.lines.count)).fixedSize()
             Spacer(minLength: 0)
@@ -288,7 +307,7 @@ private struct CompareFooter: View {
         .padding(.horizontal, DesignMetrics.normal)
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(CompareCopy.side(side))
+        .accessibilityLabel(title)
     }
 }
 
@@ -343,11 +362,14 @@ private struct ComparedPropertiesTable: View {
 }
 
 enum CompareCopy {
-    static func side(_ side: CompareDisplay.Side) -> String {
-        switch side {
-        case .base: "仓库版本"
-        case .working: "工作副本"
-        case .unified: "仓库版本与工作副本"
+    static func side(_ side: CompareDisplay.Side, showingUpdate: Bool = false) -> String {
+        switch (side, showingUpdate) {
+        case (.base, false): "仓库版本"
+        case (.working, false): "工作副本"
+        case (.unified, false): "仓库版本与工作副本"
+        case (.base, true): "更新前"
+        case (.working, true): "更新后"
+        case (.unified, true): "更新前后"
         }
     }
 

@@ -7,6 +7,7 @@ struct AlignedTextGrid: NSViewRepresentable {
     let model: CompareModel
     let options: ComparisonOptions
     let loading: Bool
+    var showingUpdate = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -18,7 +19,8 @@ struct AlignedTextGrid: NSViewRepresentable {
             return
         }
         grid.present(display, from: model, options: options,
-                     theme: GridTheme(dark: scheme == .dark, increased: contrast == .increased))
+                     theme: GridTheme(dark: scheme == .dark, increased: contrast == .increased),
+                     showingUpdate: showingUpdate)
     }
 }
 
@@ -69,16 +71,18 @@ final class AlignedTextGridView: NSView {
         let wraps: Bool
         let invisibles: Bool
         let theme: GridTheme
+        let showingUpdate: Bool
     }
 
-    func present(_ display: CompareDisplay, from model: CompareModel, options: ComparisonOptions, theme: GridTheme) {
+    func present(_ display: CompareDisplay, from model: CompareModel, options: ComparisonOptions, theme: GridTheme,
+                 showingUpdate: Bool = false) {
         let id = display.id
         onExpand = { [weak model] row, count in model?.expand(row, from: id, by: count) }
         onScroll = { [weak model] anchor, row in model?.rememberViewport(anchor, firstVisibleRow: row, from: id) }
         let anchor = model.viewport
         let style = Style(fontSize: options.fontSize,
                           wraps: display.columns.first?.side == .unified && options.wrapsUnified,
-                          invisibles: options.showsInvisibles, theme: theme)
+                          invisibles: options.showsInvisibles, theme: theme, showingUpdate: showingUpdate)
         pendingScroll = model.scrollRequest
         if pendingID == display.id, pendingStyle == style {
             if self.display?.id == display.id { applyScrollRequest() }
@@ -130,6 +134,9 @@ final class AlignedTextGridView: NSView {
             }
         } else {
             replacePanes(with: prepared)
+        }
+        if pendingStyle?.showingUpdate == true {
+            for pane in panes { pane.textView.setAccessibilityLabel(CompareCopy.side(pane.side, showingUpdate: true)) }
         }
         for (pane, ranges) in zip(panes, selected) {
             pane.textView.selectedRanges = ranges

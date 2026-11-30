@@ -53,7 +53,7 @@ public final class ChangesModel {
     @ObservationIgnored var onCommitScopeChanged: (() -> Void)?
     @ObservationIgnored var onSelectionChanged: (() -> Void)?
     @ObservationIgnored var canEditDraft: (() -> Bool)?
-    @ObservationIgnored var onRefreshFinished: ((Result<Void, any Error>) -> Void)?
+    @ObservationIgnored var onRefreshFinished: ((Result<Void, any Error>) async -> Void)?
     @ObservationIgnored private(set) var cached: ClassifiedScan?
     @ObservationIgnored private var savedAnchor: ChangeScrollAnchor?
     @ObservationIgnored private var filteredAnchor: ChangeScrollAnchor?
@@ -277,11 +277,11 @@ public final class ChangesModel {
             try await activity.perform(.refresh, stage: .readingStatus, stop: stop) {
                 try await readChanges()
             }
-            if !Task.isCancelled { onRefreshFinished?(.success(())) }
+            if !Task.isCancelled { await onRefreshFinished?(.success(())) }
         } catch {
             guard !Task.isCancelled else { return }
             phase = .failed
-            onRefreshFinished?(.failure(error))
+            await onRefreshFinished?(.failure(error))
         }
     }
 
@@ -303,7 +303,6 @@ public final class ChangesModel {
         try Task.checkCancellation()
         cached = ClassifiedScan(scan: scan, classification: classification)
         data = settled
-        isProjectingCommitScope = true
         var pruned = draft
         settled.commitCandidates.prune(&pruned)
         if pruned != draft {

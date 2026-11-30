@@ -118,9 +118,36 @@ struct OverviewPane: View {
     private var server: some View {
         VStack(alignment: .leading, spacing: DesignMetrics.small) {
             Text("服务器").font(DesignType.paneTitle).accessibilityAddTraits(.isHeader)
-            Label("未检查", systemImage: "circle.dashed")
-                .font(DesignType.body).foregroundStyle(.secondary)
+            HStack(spacing: DesignMetrics.small) {
+                if copy.isCheckingServer {
+                    OperationSpinner(running: true)
+                        .frame(width: DesignMetrics.pillHeight, height: DesignMetrics.pillHeight)
+                    Text("正在检查").foregroundStyle(.secondary)
+                } else {
+                    Label(serverStatus, systemImage: serverSymbol).foregroundStyle(.secondary)
+                    if let incoming = copy.incoming, incoming.count > 0 {
+                        Button(WorkspaceCopy.update) { copy.update() }.disabled(!copy.canUpdate)
+                    } else {
+                        Button("检查") { copy.checkServer() }
+                    }
+                }
+            }
+            .font(DesignType.body)
+            .buttonStyle(.link)
+            .accessibilityIdentifier("server-status")
         }
+    }
+
+    var serverStatus: String {
+        guard let incoming = copy.incoming else { return "未检查" }
+        let time = incoming.checkedAt.formatted(.dateTime.hour().minute())
+        let status = incoming.count > 0 ? "有 \(DesignFormat.count(incoming.count)) 个传入更改" : "已是最新"
+        return status + "（" + time + "）"
+    }
+
+    private var serverSymbol: String {
+        guard let incoming = copy.incoming else { return "circle.dashed" }
+        return incoming.count > 0 ? "arrow.down.circle" : "checkmark.circle"
     }
 
     private var recentActivity: some View {
@@ -130,7 +157,14 @@ struct OverviewPane: View {
             if recent.isEmpty {
                 Text("没有最近活动").font(DesignType.body).foregroundStyle(.secondary)
             } else {
-                ForEach(recent) { record in ActivityRecordLabel(record: record).help(record.finishedAt.formatted()) }
+                ForEach(recent) { record in
+                    if let report = record.update {
+                        Button { copy.showUpdateResult(report) } label: { ActivityRecordLabel(record: record) }
+                            .buttonStyle(.plain).help("查看更新结果")
+                    } else {
+                        ActivityRecordLabel(record: record).help(record.finishedAt.formatted())
+                    }
+                }
             }
         }
     }

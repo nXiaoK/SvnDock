@@ -13,6 +13,7 @@ public final class AppModel {
     public private(set) var loadState: LoadState = .loading
     public private(set) var comparisonOptions = ComparisonOptions()
     public private(set) var columnWidths: WorkspaceColumnWidths?
+    public private(set) var isUpdatingAll = false
     public let activity: ActivityCenter
     public var selected: WorkingCopyModel? { workingCopies.first { $0.id == selectedID } }
 
@@ -108,7 +109,7 @@ public final class AppModel {
         let options = options.clamped
         guard options != comparisonOptions else { return }
         comparisonOptions = options
-        selected?.changes.compare.apply(options)
+        selected?.applyComparisonOptions(options)
         preferencesTask.start { [store] in try? await store.saveComparisonOptions(options) }
     }
 
@@ -119,6 +120,29 @@ public final class AppModel {
 
     public func flushDrafts() async {
         for copy in workingCopies { await copy.flushDraft() }
+        await activity.waitForPersistence()
+    }
+
+    @discardableResult
+    public func updateAll() -> Task<Void, Never>? {
+        guard !isUpdatingAll, !workingCopies.isEmpty else { return nil }
+        isUpdatingAll = true
+        let copies = workingCopies
+        return Task {
+            defer { isUpdatingAll = false }
+            for copy in copies {
+                await copy.waitForWrite()
+                await copy.update()?.value
+            }
+            await activity.waitForPersistence()
+        }
+    }
+
+    public func openUpdateResult(_ record: ActivityRecord) {
+        guard let report = record.update, let copy = workingCopies.first(where: { $0.id == record.copyID }) else { return }
+        select(copy.id)
+        copy.showUpdateResult(report)
+        activity.setPanelPresented(false)
     }
 
     public func rememberColumnWidths(_ widths: WorkspaceColumnWidths) {

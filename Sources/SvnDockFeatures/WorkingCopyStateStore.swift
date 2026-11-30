@@ -1,5 +1,6 @@
 import Foundation
 import SvnDockShared
+import SvnKit
 
 public struct WorkspaceColumnWidths: Codable, Equatable, Sendable {
     public let sidebar: Double
@@ -71,6 +72,32 @@ actor WorkingCopyStateStore {
 
     func saveActivity(_ snapshot: ActivitySnapshot) throws {
         try write(snapshot, to: activityFile)
+    }
+
+    nonisolated func updateArchive(_ id: UUID) -> URL {
+        paths.state.appendingPathComponent("update-results", isDirectory: true)
+            .appendingPathComponent(id.uuidString, isDirectory: true)
+    }
+
+    func saveUpdateResult(_ result: UpdateResult, id: UUID) -> CopyUpdateReport {
+        let report = CopyUpdateReport(id: id, result: result)
+        let directory = updateArchive(id)
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            try write(result.comparisons, to: directory.appendingPathComponent("files.json"))
+        } catch {
+            discardUpdateArchive(id)
+        }
+        return report
+    }
+
+    func discardUpdateArchive(_ id: UUID) {
+        try? FileManager.default.removeItem(at: updateArchive(id))
+    }
+
+    func discardUnlistedUpdateArchive(_ id: UUID) {
+        if !loadActivity().records.contains(where: { $0.update?.id == id }) { discardUpdateArchive(id) }
     }
 
     func loadColumnWidths() -> WorkspaceColumnWidths? {

@@ -11,6 +11,7 @@ struct ChangesPane: View {
             PaneHeader(WorkspaceCopy.changes, subtitle: summary) { options }
             CopyIssueBanner(copy: copy)
             CommitNotice(copy: copy)
+            UpdateResultBanner(copy: copy)
             if model.outline.roots.isEmpty {
                 empty
             } else {

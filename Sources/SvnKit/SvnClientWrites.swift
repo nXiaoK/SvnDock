@@ -26,6 +26,17 @@ extension SvnClient {
         return try await transfer(args, in: copy, credentials: credentials, events: events)
     }
 
+    func updateComparisonPaths(to revision: RevisionSpec, in copy: WorkingCopy, credentials: SvnCredentials?) async throws
+        -> [RelativePath] {
+        let command = invocation(["diff", "--summarize", "--xml", "--revision", "BASE:\(revision.commandLineValue)", "--", "."],
+                                 directory: copy.localPath)
+        let result = try await execute(command, workingCopyID: copy.id, network: true, credentials: credentials)
+        let resolver = try SVNLocalPathResolver(rootURL: copy.localPath)
+        return try result.parse(SVNXMLParser.parseDiffSummary).compactMap { item in
+            (try? resolver.relativePath(item.url)).flatMap { try? RelativePath($0) }
+        }
+    }
+
     func reverseMerge(_ revision: Int, from source: URL, in copy: WorkingCopy, credentials: SvnCredentials?,
                       events: @escaping @Sendable (TransferEvent) -> Void) async throws(SvnError) -> UpdateResult {
         guard revision > 0 else { throw SvnError(kind: .other, detail: "invalid merge revision") }

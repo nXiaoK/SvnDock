@@ -8,6 +8,7 @@ struct MainWindow: View {
     var restoresColumns = false
     @State private var visibility = NavigationSplitViewVisibility.all
     @State private var outlineFocusedCopyID: UUID?
+    @State private var revisionCopy: WorkingCopyModel?
     @FocusState private var searchFocused: Bool
 
     var body: some View {
@@ -39,7 +40,7 @@ struct MainWindow: View {
                     Color.clear.contentShape(Rectangle())
                         .onTapGesture { model.activity.setPanelPresented(false) }
                         .accessibilityHidden(true)
-                    ActivityPanel(center: model.activity)
+                    ActivityPanel(center: model.activity, openUpdate: model.openUpdateResult)
                         .padding(.top, DesignMetrics.small)
                         .padding(.trailing, DesignMetrics.searchWidth + DesignMetrics.normal)
                         .onExitCommand { model.activity.setPanelPresented(false) }
@@ -51,6 +52,8 @@ struct MainWindow: View {
         .toolbar { toolbar }
         .focusedSceneValue(\.svndockSearch, focusSearchAction)
         .focusedSceneValue(\.svndockToggleSelection, toggleSelectionAction)
+        .focusedSceneValue(\.svndockUpdateRevision, revisionAction)
+        .sheet(item: $revisionCopy) { UpdateRevisionSheet(copy: $0) }
     }
 
     @ViewBuilder
@@ -88,12 +91,22 @@ struct MainWindow: View {
             .disabled(model.selected == nil)
         }
         ToolbarItemGroup(placement: .primaryAction) {
-            Button {} label: {
+            Button { model.selected?.update() } label: {
                 let count = model.selected?.incoming?.count ?? 0
-                Label(count > 0 ? "更新 \(DesignFormat.count(count))" : WorkspaceCopy.update, systemImage: "arrow.down")
-                    .labelStyle(.titleAndIcon)
+                Label {
+                    HStack(spacing: DesignMetrics.tight) {
+                        Text(WorkspaceCopy.update)
+                        if count > 0 {
+                            Text(DesignFormat.count(count)).monospacedDigit().foregroundStyle(Color.accentColor)
+                        }
+                    }
+                } icon: {
+                    Image(systemName: "arrow.down")
+                }
+                .labelStyle(.titleAndIcon)
+                .accessibilityLabel(count > 0 ? "更新，\(DesignFormat.count(count)) 个传入更改" : WorkspaceCopy.update)
             }
-            .disabled(true)
+            .disabled(model.selected?.canUpdate != true)
             .help(WorkspaceCopy.update)
             Button { changes?.requestCommitFocus() } label: {
                 Label(WorkspaceCopy.commit, systemImage: "arrow.up").labelStyle(.titleAndIcon)
@@ -110,7 +123,7 @@ struct MainWindow: View {
             Menu {
                 if let copy = model.selected {
                     Button(WorkspaceCopy.checkServer) { copy.checkServer() }
-                    Button("更新到指定修订…") {}.disabled(true)
+                    Button(WorkspaceCopy.updateRevision) { revisionCopy = copy }.disabled(!copy.canUpdate)
                     Button("清理工作副本") {}.disabled(true)
                     Divider()
                     CopyLocationActions(copy: copy)
@@ -159,6 +172,11 @@ struct MainWindow: View {
         return { changes.toggleCommitPaths(changes.selection) }
     }
 
+    private var revisionAction: (@MainActor () -> Void)? {
+        guard let copy = model.selected, copy.canUpdate else { return nil }
+        return { revisionCopy = copy }
+    }
+
     private var filter: Binding<String> {
         Binding(get: { changes?.filter ?? "" }, set: { changes?.setFilter($0) })
     }
@@ -179,7 +197,9 @@ private struct WorkspaceDetail: View {
     var body: some View {
         if let copy = model.selected {
             if copy.mode == .changes {
-                if let summary = copy.shownCommitSummary {
+                if let report = copy.updateResults.report {
+                    UpdateResultPane(copy: copy, app: model, report: report).id(report.id)
+                } else if let summary = copy.shownCommitSummary {
                     CommitResultPane(copy: copy, summary: summary)
                 } else {
                     switch copy.changes.selection.count {

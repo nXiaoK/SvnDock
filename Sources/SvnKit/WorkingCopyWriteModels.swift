@@ -57,6 +57,23 @@ public struct UpdateResult: Sendable {
 
     public let revision: Int?
     public let items: [Item]
+    public let comparisons: [RelativePath: UpdatedFileComparison]
+
+    init(revision: Int?, items: [Item], comparisons: [RelativePath: UpdatedFileComparison] = [:]) {
+        self.revision = revision
+        self.items = items
+        self.comparisons = comparisons
+    }
+}
+
+public enum UpdatedFileVersion: Codable, Sendable {
+    case absent, directory, unavailable
+    case file(id: UUID, byteCount: Int, modifiedAt: Date)
+}
+
+public struct UpdatedFileComparison: Codable, Sendable {
+    public let before: UpdatedFileVersion
+    public let after: UpdatedFileVersion
 }
 
 public struct RevertPlan: Sendable {
