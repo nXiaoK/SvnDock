@@ -38,6 +38,8 @@ enum DesignMetrics {
     static let maximumWrapIndent: CGFloat = 160
     static let binaryPreviewMaximum: CGFloat = 220
     static let synchronousGridRows = 64
+    static let overviewCardHeight: CGFloat = 80
+    static let overviewIconSize: CGFloat = 34
     static let badgeSize: CGFloat = 16
     static let checkSize: CGFloat = 14
     static let iconSize: CGFloat = 15
@@ -66,6 +68,8 @@ enum DesignType {
     static let secondaryHeading = Font.system(size: 11, weight: .semibold)
     static let toolbar = Font.system(size: 12)
     static let windowTitle = Font.system(size: 15, weight: .semibold)
+    static let detailTitle = Font.system(size: 22, weight: .semibold)
+    static let overviewCount = Font.system(size: 22, weight: .semibold).monospacedDigit()
     static let paneTitle = Font.system(size: 13, weight: .semibold)
     static let revision = Font.system(size: 17, weight: .semibold, design: .monospaced)
     static let monospacedSecondary = Font.system(size: 11, design: .monospaced)

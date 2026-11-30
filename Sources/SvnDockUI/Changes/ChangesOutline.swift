@@ -8,6 +8,7 @@ struct ChangesOutline: NSViewRepresentable {
     let phase: ChangesModel.Phase
     let selection: Set<ChangePath>
     let expansion: [ChangeNodeID: Bool]
+    let sectionReveal: ChangeSectionReveal?
     let workingCopyURL: URL
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model, workingCopyURL: workingCopyURL) }
@@ -16,7 +17,7 @@ struct ChangesOutline: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.update(projection, phase: phase, selection: selection, expansion: expansion,
-                                   tree: model.style == .tree)
+                                   tree: model.style == .tree, sectionReveal: sectionReveal)
     }
 
     static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
@@ -118,7 +119,8 @@ struct ChangesOutline: NSViewRepresentable {
         }
 
         func update(_ projection: ChangesProjection, phase: ChangesModel.Phase,
-                    selection: Set<ChangePath>, expansion: [ChangeNodeID: Bool], tree: Bool) {
+                    selection: Set<ChangePath>, expansion: [ChangeNodeID: Bool], tree: Bool,
+                    sectionReveal: ChangeSectionReveal?) {
             guard let outline else { return }
             updating = true
             defer { updating = false }
@@ -159,6 +161,12 @@ struct ChangesOutline: NSViewRepresentable {
             })
             if indexes != outline.selectedRowIndexes { outline.selectRowIndexes(indexes, byExtendingSelection: false) }
             if filterChanged || projectionChanged || movedExpansion { restoreScroll(targetAnchor) }
+            if projection.filter.isEmpty, let sectionReveal, let item = items[.section(sectionReveal.section)],
+               outline.row(forItem: item) >= 0 {
+                restoreScroll(.init(node: item.id, offset: 0))
+                model.rememberScroll(anchor)
+                model.didRevealSection(sectionReveal)
+            }
         }
 
         /// Keep AppKit item identities when paths survive. Replace only the

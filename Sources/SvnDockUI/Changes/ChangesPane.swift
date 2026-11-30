@@ -12,7 +12,8 @@ struct ChangesPane: View {
                 empty
             } else {
                 ChangesOutline(model: model, projection: model.outline, phase: model.phase,
-                               selection: model.selection, expansion: model.expansion, workingCopyURL: copy.localURL)
+                               selection: model.selection, expansion: model.expansion,
+                               sectionReveal: model.pendingSectionReveal, workingCopyURL: copy.localURL)
             }
             Color.clear
                 .frame(height: DesignMetrics.composerMinimumHeight)

@@ -55,11 +55,13 @@ struct MainWindow: View {
     private var detail: some View {
         if let copy = model.selected {
             if copy.mode == .changes {
-                if copy.changes.selection.count == 1 {
+                switch copy.changes.selection.count {
+                case 0:
+                    OverviewPane(copy: copy)
+                case 1:
                     ComparePane(copy: copy, app: model).id(copy.id)
-                } else {
-                    EmptyState(copy.changes.selection.isEmpty ? "选择文件以查看详情" : "文件详情暂不可用",
-                               symbol: "doc.text.magnifyingglass")
+                default:
+                    MultiSelectionPane(count: copy.changes.selection.count, summary: copy.changes.selectionSummary)
                 }
             } else {
                 EmptyState("选择修订以查看详情", symbol: "clock")

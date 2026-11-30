@@ -56,7 +56,7 @@ public enum ChangeViewStyle: String, Codable, Sendable { case flat, tree }
 public enum ChangeSortOrder: String, Codable, Sendable { case path, name }
 
 public struct ChangeRow: Equatable, Sendable {
-    public enum Status: Sendable, Equatable {
+    public enum Status: CaseIterable, Hashable, Sendable {
         case modified, added, deleted, replaced, conflict, unversioned, missing, ignored
     }
 
@@ -64,6 +64,17 @@ public struct ChangeRow: Equatable, Sendable {
     public let status: Status
     public let isDirectory: Bool
     public let whitespaceOnly: Bool
+}
+
+public struct SelectedStatusCount: Identifiable, Equatable, Sendable {
+    public var id: ChangeRow.Status { status }
+    public let status: ChangeRow.Status
+    public let count: Int
+}
+
+public struct ChangeSectionReveal: Equatable, Sendable {
+    public let id = UUID()
+    public let section: ChangeSectionKind
 }
 
 public struct ChangeSection: Equatable, Sendable {

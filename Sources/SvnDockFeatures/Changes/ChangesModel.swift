@@ -18,16 +18,30 @@ public final class ChangesModel {
     public var sort: ChangeSortOrder { options.sort }
     public var showIgnored: Bool { options.showIgnored }
     public var selection: Set<ChangePath> { options.selection }
+    public var selectionSummary: [SelectedStatusCount] {
+        var counts: [ChangeRow.Status: Int] = [:]
+        for path in selection {
+            if let status = data?.comparisonTargets[path]?.row.status { counts[status, default: 0] += 1 }
+        }
+        return ChangeRow.Status.allCases.compactMap { status in
+            counts[status].map { SelectedStatusCount(status: status, count: $0) }
+        }
+    }
     public var expansion: [ChangeNodeID: Bool] { outline.filter.isEmpty ? options.expansion : filteredExpansion }
     public var scrollAnchor: ChangeScrollAnchor? { outline.filter.isEmpty ? savedAnchor : filteredAnchor }
+    public var pendingSectionReveal: ChangeSectionReveal? {
+        sectionReveal?.id == revealedSectionID ? nil : sectionReveal
+    }
 
     @ObservationIgnored var onStateChanged: (() -> Void)?
     @ObservationIgnored private(set) var cached: ClassifiedScan?
     @ObservationIgnored private var savedAnchor: ChangeScrollAnchor?
     @ObservationIgnored private var filteredAnchor: ChangeScrollAnchor?
+    @ObservationIgnored private var revealedSectionID: UUID?
     private var options: ChangesOptions
     private var filteredExpansion: [ChangeNodeID: Bool] = [:]
     private var appliedFilter: String
+    private var sectionReveal: ChangeSectionReveal?
     private var data: ChangesData?
     private var comparisonActive = false
     private var comparisonNeedsRescan = false
@@ -75,12 +89,7 @@ public final class ChangesModel {
             catch { return }
             guard let self, !Task.isCancelled else { return }
             onStateChanged?()
-            let filter = Self.trimmed(filter)
-            guard filter != appliedFilter else { return }
-            filteredExpansion.removeAll()
-            filteredAnchor = nil
-            appliedFilter = filter
-            rebuildProjection()
+            applyFilter(Self.trimmed(filter))
         }
     }
 
@@ -143,6 +152,20 @@ public final class ChangesModel {
         }
     }
 
+    public func revealSection(_ section: ChangeSectionKind) {
+        guard data?.sections.contains(where: { $0.kind == section }) == true else { return }
+        filterTask.cancel()
+        options.filter = ""
+        applyFilter("")
+        options.expansion[.section(section)] = true
+        sectionReveal = .init(section: section)
+        onStateChanged?()
+    }
+
+    public func didRevealSection(_ request: ChangeSectionReveal) {
+        if sectionReveal?.id == request.id { revealedSectionID = request.id }
+    }
+
     public func rememberScroll(_ anchor: ChangeScrollAnchor?, persist: Bool = false) {
         if !outline.filter.isEmpty {
             filteredAnchor = anchor
@@ -182,6 +205,14 @@ public final class ChangesModel {
         } catch {
             if !Task.isCancelled { phase = .failed }
         }
+    }
+
+    private func applyFilter(_ filter: String) {
+        guard filter != appliedFilter else { return }
+        filteredExpansion.removeAll()
+        filteredAnchor = nil
+        appliedFilter = filter
+        rebuildProjection()
     }
 
     @discardableResult
