@@ -10,11 +10,21 @@ extension FocusedValues {
         get { self[SearchCommandKey.self] }
         set { self[SearchCommandKey.self] = newValue }
     }
+
+    var svndockToggleSelection: (@MainActor () -> Void)? {
+        get { self[ToggleSelectionCommandKey.self] }
+        set { self[ToggleSelectionCommandKey.self] = newValue }
+    }
+}
+
+private struct ToggleSelectionCommandKey: FocusedValueKey {
+    typealias Value = @MainActor () -> Void
 }
 
 struct WorkspaceCommands: Commands {
     let model: AppModel
     @FocusedValue(\.svndockSearch) private var search
+    @FocusedValue(\.svndockToggleSelection) private var toggleSelection
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
@@ -59,8 +69,16 @@ struct WorkspaceCommands: Commands {
             Button(WorkspaceCopy.activity) { model.activity.setPanelPresented(!model.activity.isPanelPresented) }
             Divider()
             disabled(WorkspaceCopy.commit, key: .return)
-            disabled("聚焦提交说明", key: .return, modifiers: [.command, .shift])
-            disabled("勾选或取消勾选所选", key: .space, modifiers: [])
+            Button("聚焦提交说明") { changes?.requestCommitFocus() }
+                .keyboardShortcut(.return, modifiers: [.command, .shift])
+                .disabled(changes == nil)
+            Button("勾选或取消勾选所选") { toggleSelection?() }
+                .keyboardShortcut(.space, modifiers: [])
+                .disabled(toggleSelection == nil)
+            Button("仅提交所选…") {
+                if let changes { changes.onlyCommitPaths(changes.selection) }
+            }
+            .disabled(changes?.toggleIncludesSelected == nil)
             disabled("添加所选", key: "a", modifiers: [.option, .command])
             disabled("还原所选…", key: .delete)
             disabled("查看所选的历史", key: "y")
@@ -82,6 +100,11 @@ struct WorkspaceCommands: Commands {
             Button("重置比较字号") { setFont(12) }
                 .keyboardShortcut("0").disabled(compare == nil || model.comparisonOptions.fontSize == 12)
         }
+    }
+
+    private var changes: ChangesModel? {
+        guard let copy = model.selected, copy.mode == .changes else { return nil }
+        return copy.changes
     }
 
     private var compare: CompareModel? {

@@ -28,6 +28,8 @@ public final class WorkingCopyModel: Identifiable {
     private let activity: CopyActivity
     private let incomingTask = LatestTask()
     private let saveTask = LatestTask()
+    private let draftSaveTask = LatestTask()
+    private var persistedDraft: CommitDraft
     private var selected = false
 
     init(restored: RestoredCopy, reader: any CopyReader, store: WorkingCopyStateStore, slots: RefreshSlots,
@@ -37,11 +39,13 @@ public final class WorkingCopyModel: Identifiable {
         localPath = restored.registration.path
         mode = restored.state.mode
         incoming = restored.state.incoming
+        persistedDraft = restored.state.draft ?? .init()
         changes = ChangesModel(restored: restored, reader: reader, slots: slots, activity: activity)
         self.reader = reader
         self.store = store
         self.activity = activity
         changes.onStateChanged = { [weak self] in self?.saveState() }
+        changes.onDraftChanged = { [weak self] in self?.saveDraftAfterDebounce() }
         changes.onRefreshFinished = { [weak self] result in self?.operationFinished(.refresh, result: result) }
         changes.compare.onFinished = { [weak self] action, path, result in
             self?.operationFinished(action, path: path, result: result)
@@ -101,6 +105,27 @@ public final class WorkingCopyModel: Identifiable {
 
     func waitForSavedState() async { await saveTask.wait() }
 
+    func flushDraft() async {
+        draftSaveTask.cancel()
+        saveDraft()
+        await waitForSavedState()
+    }
+
+    private func saveDraftAfterDebounce() {
+        draftSaveTask.start { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(400)) }
+            catch { return }
+            guard !Task.isCancelled else { return }
+            self?.saveDraft()
+        }
+    }
+
+    private func saveDraft() {
+        guard persistedDraft != changes.draft else { return }
+        persistedDraft = changes.draft
+        saveState()
+    }
+
     private func readIncoming() async {
         defer { if !Task.isCancelled { isCheckingServer = false } }
 
@@ -135,7 +160,7 @@ public final class WorkingCopyModel: Identifiable {
 
     private func saveState() {
         let state = WorkingCopyState(path: localPath, snapshot: changes.cached, mode: mode, incoming: incoming,
-                                     changes: changes.savedOptions)
+                                     changes: changes.savedOptions, draft: persistedDraft)
         saveTask.start { [store, id] in try? await store.save(state, id: id) }
     }
 }

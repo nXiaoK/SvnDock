@@ -202,26 +202,36 @@ enum CheckState {
     }
 }
 
-struct ReadOnlyCheckbox: View {
+struct CommitCheckbox: NSViewRepresentable {
     var state: CheckState
+    var action: (() -> Void)?
 
-    var body: some View { NativeCheckbox(state: state).disabled(true) }
+    @MainActor
+    final class Coordinator: NSObject {
+        var state: CheckState = .unavailable
+        var action: (() -> Void)?
 
-    private struct NativeCheckbox: NSViewRepresentable {
-        var state: CheckState
-
-        func makeNSView(context: Context) -> NSButton {
-            let button = NSButton(checkboxWithTitle: "", target: nil, action: nil)
-            button.controlSize = .small
-            button.allowsMixedState = true
-            button.setAccessibilityLabel("纳入提交")
-            return button
-        }
-
-        func updateNSView(_ button: NSButton, context: Context) {
+        @objc func activate(_ button: NSButton) {
             button.state = state.value
-            button.isEnabled = false
+            action?()
         }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton(checkboxWithTitle: "", target: context.coordinator, action: #selector(Coordinator.activate(_:)))
+        button.controlSize = .small
+        button.allowsMixedState = true
+        button.setAccessibilityLabel("纳入提交")
+        return button
+    }
+
+    func updateNSView(_ button: NSButton, context: Context) {
+        context.coordinator.state = state
+        context.coordinator.action = action
+        button.state = state.value
+        button.isEnabled = action != nil
     }
 }
 
@@ -232,24 +242,27 @@ struct SectionHeader: View {
     var note: String?
     var processing = false
     var conflict = false
+    var toggle: (() -> Void)?
 
     @Environment(\.colorScheme) private var appearance
     @Environment(\.colorSchemeContrast) private var contrast
 
     init(_ title: String, count: Int, check: CheckState = .unavailable,
-         note: String? = nil, processing: Bool = false, conflict: Bool = false) {
+         note: String? = nil, processing: Bool = false, conflict: Bool = false, toggle: (() -> Void)? = nil) {
         self.title = title
         self.count = count
         self.check = check
         self.note = note
         self.processing = processing
         self.conflict = conflict
+        self.toggle = toggle
     }
 
     var body: some View {
         HStack(spacing: DesignMetrics.tight) {
             if check != .unavailable {
-                ReadOnlyCheckbox(state: check)
+                CommitCheckbox(state: check, action: toggle)
+                    .disabled(toggle == nil)
                     .frame(width: DesignMetrics.checkSize, height: DesignMetrics.checkSize)
             }
             Text(title).font(DesignType.secondaryHeading)
@@ -289,6 +302,8 @@ struct FileRow: View {
     var note: String?
     var statistics: LineStatistics?
     var selected = false
+    var excluded = false
+    var toggle: (() -> Void)?
 
     var body: some View {
         HStack(spacing: DesignMetrics.small) {
@@ -296,7 +311,7 @@ struct FileRow: View {
                 if check == .unavailable {
                     Color.clear.accessibilityHidden(true)
                 } else {
-                    ReadOnlyCheckbox(state: check)
+                    CommitCheckbox(state: check, action: toggle).disabled(toggle == nil)
                 }
             }
             .frame(width: DesignMetrics.checkSize, height: DesignMetrics.checkSize)
@@ -318,14 +333,8 @@ struct FileRow: View {
                     .frame(minWidth: DesignMetrics.minimumDirectoryWidth, alignment: .leading)
             }
             Spacer(minLength: 0)
-            if let note {
-                Text(note)
-                    .font(DesignType.secondary)
-                    .foregroundStyle(secondary)
-                    .padding(.horizontal, DesignMetrics.tight)
-                    .background(DesignColor.neutralPill, in: .rect(cornerRadius: DesignMetrics.smallRadius))
-                    .fixedSize()
-            }
+            if excluded { tag("不提交") }
+            if let note { tag(note) }
             if let statistics { LineStatisticsLabel(statistics: statistics, selected: selected) }
             if let status { StatusBadge(status, selected: selected) }
         }
@@ -336,4 +345,14 @@ struct FileRow: View {
     }
 
     private var secondary: Color { selected ? DesignColor.selectedSecondary : .secondary }
+
+    private func tag(_ title: String) -> some View {
+        Text(title)
+            .font(DesignType.secondary)
+            .foregroundStyle(secondary)
+            .padding(.horizontal, DesignMetrics.tight)
+            .background(selected ? DesignColor.selectedBadge : DesignColor.neutralPill,
+                        in: .rect(cornerRadius: DesignMetrics.smallRadius))
+            .fixedSize()
+    }
 }

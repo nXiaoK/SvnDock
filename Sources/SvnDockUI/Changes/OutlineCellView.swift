@@ -7,13 +7,15 @@ struct OutlineCellContent: View {
     let phase: ChangesModel.Phase
     var selected: Bool
     let flat: Bool
+    var toggle: (() -> Void)?
 
     var body: some View {
         switch content {
         case let .section(kind, count, mark):
             HStack(spacing: DesignMetrics.tight) {
                 SectionHeader(kind.title, count: count, check: mark.checkState, note: note(for: kind),
-                              processing: kind == .changes && phase == .classifying, conflict: kind == .conflicts)
+                              processing: kind == .changes && phase == .classifying, conflict: kind == .conflicts,
+                              toggle: toggle)
                 if kind == .conflicts {
                     Button("逐个解决") {}
                         .buttonStyle(.link)
@@ -27,7 +29,8 @@ struct OutlineCellContent: View {
         case let .row(row):
             FileRow(name: row.name, directory: row.directory, isDirectory: row.isDirectory,
                     status: row.change?.status.badge, check: row.mark.checkState,
-                    note: row.change?.whitespaceOnly == true ? "仅空白" : nil, selected: selected)
+                    note: row.change?.whitespaceOnly == true ? "仅空白" : nil, selected: selected,
+                    excluded: row.excluded, toggle: toggle)
                 .padding(.leading, flat ? DesignMetrics.normal : 0)
                 .padding(.trailing, DesignMetrics.small)
         }
@@ -90,6 +93,7 @@ private extension ChangeMark {
         case .unavailable: .unavailable
         case .unchecked: .unchecked
         case .checked: .checked
+        case .mixed: .mixed
         }
     }
 }

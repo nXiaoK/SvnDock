@@ -58,6 +58,10 @@ enum DesignMetrics {
     static let groupSpacing: CGFloat = 2
     static let minimumDirectoryWidth: CGFloat = 24
     static let messageHeight: CGFloat = 76
+    static let composerEditorMinimum: CGFloat = 56
+    static let composerEditorMaximum: CGFloat = 280
+    static let composerGrabberWidth: CGFloat = 24
+    static let composerGrabberHeight: CGFloat = 3
     static let composerMinimumHeight: CGFloat = 120
     static let emptyExampleHeight: CGFloat = 150
     static let searchWidth: CGFloat = 190
@@ -79,6 +83,7 @@ enum DesignType {
     static let badge = Font.system(size: 10, weight: .bold, design: .monospaced)
     static let code = Font.system(size: 12, design: .monospaced)
     @MainActor static let appKitSecondary = NSFont.systemFont(ofSize: secondarySize)
+    @MainActor static let appKitBody = NSFont.systemFont(ofSize: 13)
     @MainActor static let appKitNumbers = NSFont.monospacedDigitSystemFont(ofSize: secondarySize, weight: .regular)
 
     static func appKitCode(_ size: Int) -> NSFont {

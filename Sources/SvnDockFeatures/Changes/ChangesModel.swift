@@ -17,6 +17,17 @@ public final class ChangesModel {
     public var style: ChangeViewStyle { options.style }
     public var sort: ChangeSortOrder { options.sort }
     public var showIgnored: Bool { options.showIgnored }
+    public var commitMessage: String { draft.message }
+    public var recentCommitMessages: [String] { draft.recentMessages }
+    public var checkedCount: Int { outline.commitScope.count }
+    public var requiredParentCount: Int { outline.commitScope.requiredParents.count }
+    public var composerEditorHeight: Double? { options.composerEditorHeight }
+    public var commitBlock: CommitBlock? {
+        if checkedCount == 0 { return .nothingChecked }
+        if draft.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .missingMessage }
+        return nil
+    }
+    public private(set) var commitFocusRequest: UUID?
     public private(set) var selection: Set<ChangePath>
     public var selectionSummary: [SelectedStatusCount] {
         var counts: [ChangeRow.Status: Int] = [:]
@@ -34,12 +45,14 @@ public final class ChangesModel {
     }
 
     @ObservationIgnored var onStateChanged: (() -> Void)?
+    @ObservationIgnored var onDraftChanged: (() -> Void)?
     @ObservationIgnored var onRefreshFinished: ((Result<Void, any Error>) -> Void)?
     @ObservationIgnored private(set) var cached: ClassifiedScan?
     @ObservationIgnored private var savedAnchor: ChangeScrollAnchor?
     @ObservationIgnored private var filteredAnchor: ChangeScrollAnchor?
     @ObservationIgnored private var revealedSectionID: UUID?
     private var options: ChangesOptions
+    private(set) var draft: CommitDraft
     private var filteredExpansion: [ChangeNodeID: Bool] = [:]
     private var appliedFilter: String
     private var sectionReveal: ChangeSectionReveal?
@@ -56,6 +69,7 @@ public final class ChangesModel {
     init(restored: RestoredCopy, reader: any StatusReading & ChangeClassifying, slots: RefreshSlots, activity: CopyActivity) {
         let options = restored.state.changes ?? ChangesOptions()
         self.options = options
+        draft = restored.state.draft ?? .init()
         selection = options.selection
         savedAnchor = options.scrollAnchor
         appliedFilter = Self.trimmed(options.filter)
@@ -87,6 +101,55 @@ public final class ChangesModel {
     }
 
     public func waitForRefresh() async { await refreshTask.wait() }
+
+    public func setCommitMessage(_ message: String) {
+        guard draft.message != message else { return }
+        draft.message = message
+        onDraftChanged?()
+    }
+
+    public func requestCommitFocus() { commitFocusRequest = UUID() }
+
+    public func didFocusCommitMessage(_ request: UUID) {
+        if commitFocusRequest == request { commitFocusRequest = nil }
+    }
+
+    public func rememberComposerEditorHeight(_ height: Double) {
+        guard height.isFinite, height > 0, height != options.composerEditorHeight else { return }
+        options.composerEditorHeight = height
+        onStateChanged?()
+    }
+
+    public var toggleIncludesSelected: Bool? { toggleIncludes(selection) }
+
+    public func toggleIncludes(_ paths: Set<ChangePath>) -> Bool? {
+        guard let candidates = data?.commitCandidates else { return nil }
+        let eligible = candidates.eligible(paths)
+        guard !eligible.isEmpty else { return nil }
+        return candidates.shouldInclude(eligible, draft: draft)
+    }
+
+    @discardableResult
+    public func toggleCommitPaths(_ paths: Set<ChangePath>) -> Task<Void, Never>? {
+        guard let candidates = data?.commitCandidates else { return nil }
+        let eligible = candidates.eligible(paths)
+        guard !eligible.isEmpty else { return nil }
+        let included = candidates.shouldInclude(eligible, draft: draft)
+        candidates.setIncluded(included, paths: eligible, draft: &draft)
+        onDraftChanged?()
+        return rebuildProjection()
+    }
+
+    @discardableResult
+    public func onlyCommitPaths(_ paths: Set<ChangePath>) -> Task<Void, Never>? {
+        guard let candidates = data?.commitCandidates else { return nil }
+        let eligible = candidates.eligible(paths)
+        guard !eligible.isEmpty else { return nil }
+        candidates.includeOnly(eligible, draft: &draft)
+        onDraftChanged?()
+        requestCommitFocus()
+        return rebuildProjection()
+    }
 
     public func setFilter(_ filter: String) {
         guard filter != options.filter else { return }
@@ -214,6 +277,12 @@ public final class ChangesModel {
         try Task.checkCancellation()
         cached = ClassifiedScan(scan: scan, classification: classification)
         data = settled
+        var pruned = draft
+        settled.commitCandidates.prune(&pruned)
+        if pruned != draft {
+            draft = pruned
+            onDraftChanged?()
+        }
         let availableSelection = selection.intersection(settled.paths)
         if selection != availableSelection { selection = availableSelection }
         comparisonNeedsRescan = !comparisonActive
@@ -236,8 +305,8 @@ public final class ChangesModel {
 
     @discardableResult
     private func rebuildProjection() -> Task<Void, Never> {
-        projectionTask.start { [weak self, data, options, appliedFilter, outline] in
-            let projection = await Self.project(data, options: options, filter: appliedFilter, previous: outline)
+        projectionTask.start { [weak self, data, options, draft, appliedFilter, outline] in
+            let projection = await Self.project(data, options: options, draft: draft, filter: appliedFilter, previous: outline)
             guard let self, !Task.isCancelled, projection.id != self.outline.id else { return }
             self.outline = projection
         }
@@ -253,9 +322,9 @@ public final class ChangesModel {
     }
 
     @concurrent
-    private static func project(_ data: ChangesData?, options: ChangesOptions, filter: String,
+    private static func project(_ data: ChangesData?, options: ChangesOptions, draft: CommitDraft, filter: String,
                                 previous: ChangesProjection) async -> ChangesProjection {
-        let projection = data?.project(options: options, filter: filter) ?? .empty
+        let projection = data?.project(options: options, filter: filter, draft: draft) ?? .empty
         return projection.keepingIdentityIfEqual(to: previous)
     }
 }

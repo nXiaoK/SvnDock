@@ -42,5 +42,7 @@ struct SvnDockMain {
 }
 
 private struct SvnDockShell: App {
-    var body: some Scene { SvnDockScene() }
+    @NSApplicationDelegateAdaptor(SvnDockLifecycle.self) private var lifecycle
+
+    var body: some Scene { SvnDockScene(lifecycle: lifecycle) }
 }

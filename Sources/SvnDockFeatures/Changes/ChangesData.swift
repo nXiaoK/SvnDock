@@ -42,16 +42,17 @@ public enum ChangeSectionKind: String, CaseIterable, Codable, Hashable, Sendable
         }
     }
 
-    func mark(provisional: Bool) -> ChangeMark {
-        switch self {
-        case .changes: provisional ? .unchecked : .checked
-        case .lineEndings: .unchecked
-        case .conflicts, .unversioned, .missing, .ignored: .unavailable
-        }
-    }
+    var allowsCommit: Bool { self == .changes || self == .lineEndings }
 }
 
-public enum ChangeMark: Sendable, Equatable { case unavailable, unchecked, checked }
+public enum ChangeMark: Sendable, Equatable {
+    case unavailable, unchecked, checked, mixed
+
+    fileprivate mutating func combine(_ other: Self) {
+        if self == .unavailable { self = other }
+        else if other != .unavailable, self != other { self = .mixed }
+    }
+}
 public enum ChangeViewStyle: String, Codable, Sendable { case flat, tree }
 public enum ChangeSortOrder: String, Codable, Sendable { case path, name }
 
@@ -106,6 +107,8 @@ public struct ChangeOutlineNode: Equatable, Sendable {
         public let isDirectory: Bool
         public let change: ChangeRow?
         public let mark: ChangeMark
+        public let excluded: Bool
+        public let requiredParent: Bool
     }
 
     public enum Content: Equatable, Sendable {
@@ -116,6 +119,13 @@ public struct ChangeOutlineNode: Equatable, Sendable {
     public let id: ChangeNodeID
     public let content: Content
     public let children: [ChangeOutlineNode]
+
+    fileprivate var mark: ChangeMark {
+        switch content {
+        case .section(_, _, let mark): mark
+        case .row(let row): row.mark
+        }
+    }
 }
 
 public struct ChangesProjection: Sendable {
@@ -125,12 +135,13 @@ public struct ChangesProjection: Sendable {
     public let counts: CopyCounts?
     public let filter: String
     public let provisional: Bool
+    let commitScope: CommitScope
 
-    static let empty = Self(sections: [], roots: [], counts: nil, filter: "", provisional: false)
+    static let empty = Self(sections: [], roots: [], counts: nil, filter: "", provisional: false, commitScope: .init())
 
     func keepingIdentityIfEqual(to previous: Self) -> Self {
         if filter == previous.filter, counts == previous.counts, provisional == previous.provisional,
-           roots == previous.roots {
+           commitScope == previous.commitScope, roots == previous.roots {
             return previous
         }
         return self
@@ -145,6 +156,7 @@ struct ChangesOptions: Codable, Equatable, Sendable {
     var selection: Set<ChangePath> = []
     var expansion: [ChangeNodeID: Bool] = [:]
     var scrollAnchor: ChangeScrollAnchor?
+    var composerEditorHeight: Double?
 }
 
 struct ChangesData: Sendable {
@@ -154,6 +166,7 @@ struct ChangesData: Sendable {
     let provisional: Bool
     let comparisonTargets: [ChangePath: CompareTarget]
     let changedPaths: [ChangePath]
+    let commitCandidates: CommitCandidates
 
     init(_ scan: CopyScan, natures: [RelativePath: ChangeNature], provisional: Bool) {
         self.provisional = provisional
@@ -173,6 +186,7 @@ struct ChangesData: Sendable {
             return ChangeSection(kind: kind, rows: rows)
         }
         self.sections = sections
+        commitCandidates = CommitCandidates(provisional ? [] : sections)
         paths = Set(sections.flatMap { $0.rows.map(\.path) })
         comparisonTargets = targets
         changedPaths = Array(targets.keys)
@@ -182,7 +196,8 @@ struct ChangesData: Sendable {
                                                 unversioned: bySection[.unversioned]?.count ?? 0)
     }
 
-    func project(options: ChangesOptions, filter: String) -> ChangesProjection {
+    func project(options: ChangesOptions, filter: String, draft: CommitDraft = .init()) -> ChangesProjection {
+        let scope = commitCandidates.scope(for: draft)
         let visible = sections.compactMap { section -> ChangeSection? in
             guard section.kind != .ignored || options.showIgnored else { return nil }
             let rows = filter.isEmpty ? section.rows : section.rows.filter { $0.path.value.localizedStandardContains(filter) }
@@ -192,18 +207,21 @@ struct ChangesData: Sendable {
             })
         }
         let roots = visible.map { section in
-            let mark = section.kind.mark(provisional: provisional)
+            let marks = SectionCommitMarks(available: section.kind.allowsCommit, provisional: provisional,
+                                           scope: scope, excluded: draft.excluded)
             let children: [ChangeOutlineNode]
             switch options.style {
             case .flat:
-                children = section.rows.map { Self.fileNode($0, directory: $0.path.directory, mark: mark) }
+                children = section.rows.map { marks.fileNode($0, directory: $0.path.directory) }
             case .tree:
-                children = ChangeTree(section: section, mark: mark, order: options.sort).nodes()
+                children = ChangeTree(section: section, marks: marks, order: options.sort).nodes()
             }
+            let mark = children.reduce(into: ChangeMark.unavailable) { $0.combine($1.mark) }
             return ChangeOutlineNode(id: .section(section.kind),
                                      content: .section(section.kind, count: section.count, mark: mark), children: children)
         }
-        return ChangesProjection(sections: visible, roots: roots, counts: counts, filter: filter, provisional: provisional)
+        return ChangesProjection(sections: visible, roots: roots, counts: counts, filter: filter,
+                                 provisional: provisional, commitScope: scope)
     }
 
     private static func row(_ entry: StatusEntry, _ relative: RelativePath,
@@ -223,7 +241,7 @@ struct ChangesData: Sendable {
             case .replaced: (section, status) = (.changes, .replaced)
             default:
                 guard entry.isActualChange else { return nil }
-                section = nature == .lineEndingsOnly ? .lineEndings : .changes
+                section = nature == .lineEndingsOnly && entry.propertyStatus != .modified ? .lineEndings : .changes
                 status = .modified
             }
         }
@@ -262,11 +280,22 @@ struct ChangesData: Sendable {
         return lhs.value.utf8.lexicographicallyPrecedes(rhs.value.utf8)
     }
 
-    fileprivate static func fileNode(_ row: ChangeRow, directory: String, mark: ChangeMark,
-                                     children: [ChangeOutlineNode] = []) -> ChangeOutlineNode {
-        .init(id: .path(row.path), content: .row(.init(name: row.path.name, directory: directory,
-                                                     isDirectory: row.isDirectory, change: row, mark: mark)),
-              children: children)
+}
+
+private struct SectionCommitMarks {
+    let available: Bool
+    let provisional: Bool
+    let scope: CommitScope
+    let excluded: Set<ChangePath>
+
+    func fileNode(_ row: ChangeRow, directory: String, children: [ChangeOutlineNode] = []) -> ChangeOutlineNode {
+        let included = available && scope.paths.contains(row.path)
+        let initial: ChangeMark = available ? (included ? .checked : .unchecked) : .unavailable
+        let mark = children.reduce(into: initial) { $0.combine($1.mark) }
+        return .init(id: .path(row.path), content: .row(.init(name: row.path.name, directory: directory,
+                     isDirectory: row.isDirectory, change: row, mark: mark,
+                     excluded: available && !provisional && !included && excluded.contains(row.path),
+                     requiredParent: available && scope.requiredParents.contains(row.path))), children: children)
     }
 }
 
@@ -298,7 +327,7 @@ private struct ChangeTree {
     }
 
     let section: ChangeSection
-    let mark: ChangeMark
+    let marks: SectionCommitMarks
     let order: ChangeSortOrder
 
     func nodes() -> [ChangeOutlineNode] {
@@ -306,7 +335,7 @@ private struct ChangeTree {
         for row in section.rows { root.insert(row) }
         let children = nodes(of: root)
         if let rootChange = root.change {
-            return [ChangesData.fileNode(rootChange, directory: "", mark: mark)] + children
+            return [marks.fileNode(rootChange, directory: "")] + children
         }
         return children
     }
@@ -326,9 +355,11 @@ private struct ChangeTree {
         }
         let children = nodes(of: branch)
         if let change = branch.change {
-            return ChangesData.fileNode(change, directory: "", mark: mark, children: children)
+            return marks.fileNode(change, directory: "", children: children)
         }
-        let row = ChangeOutlineNode.Row(name: name, directory: "", isDirectory: true, change: nil, mark: mark)
+        let mark = children.reduce(into: ChangeMark.unavailable) { $0.combine($1.mark) }
+        let row = ChangeOutlineNode.Row(name: name, directory: "", isDirectory: true, change: nil, mark: mark,
+                                        excluded: false, requiredParent: false)
         return ChangeOutlineNode(id: .folder(section.kind, branch.path), content: .row(row), children: children)
     }
 }

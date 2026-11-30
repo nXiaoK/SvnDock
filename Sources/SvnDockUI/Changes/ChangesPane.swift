@@ -3,6 +3,7 @@ import SvnDockFeatures
 
 struct ChangesPane: View {
     let copy: WorkingCopyModel
+    var onOutlineFocus: (Bool) -> Void = { _ in }
     private var model: ChangesModel { copy.changes }
 
     var body: some View {
@@ -14,12 +15,15 @@ struct ChangesPane: View {
             } else {
                 ChangesOutline(model: model, projection: model.outline, phase: model.phase,
                                selection: model.selection, expansion: model.expansion,
-                               sectionReveal: model.pendingSectionReveal, workingCopyURL: copy.localURL)
+                               sectionReveal: model.pendingSectionReveal, workingCopyURL: copy.localURL,
+                               onFocusChanged: onOutlineFocus)
             }
-            Color.clear
-                .frame(height: DesignMetrics.composerMinimumHeight)
-                .overlay(alignment: .top) { Divider() }
-                .accessibilityHidden(true)
+            CommitComposer(message: Binding(get: { model.commitMessage }, set: model.setCommitMessage),
+                           checkedCount: model.checkedCount, disabledReason: model.commitBlock?.title,
+                           recentMessages: model.recentCommitMessages, requiredParentCount: model.requiredParentCount,
+                           editorHeight: model.composerEditorHeight ?? DesignMetrics.messageHeight,
+                           resize: { model.rememberComposerEditorHeight(Double($0)) }, focusRequest: model.commitFocusRequest,
+                           didFocus: model.didFocusCommitMessage, commit: {})
         }
     }
 
@@ -65,6 +69,16 @@ struct ChangesPane: View {
             ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityLabel("正在读取变更")
+        }
+    }
+}
+
+private extension CommitBlock {
+    var title: String {
+        switch self {
+        case .nothingChecked: "没有勾选任何文件"
+        case .missingMessage: "请填写提交说明"
+        case .operationRunning: "正在执行其它操作"
         }
     }
 }

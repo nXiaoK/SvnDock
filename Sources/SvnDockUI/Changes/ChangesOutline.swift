@@ -10,6 +10,7 @@ struct ChangesOutline: NSViewRepresentable {
     let expansion: [ChangeNodeID: Bool]
     let sectionReveal: ChangeSectionReveal?
     let workingCopyURL: URL
+    var onFocusChanged: (Bool) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model, workingCopyURL: workingCopyURL) }
 
@@ -17,7 +18,7 @@ struct ChangesOutline: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.update(projection, phase: phase, selection: selection, expansion: expansion,
-                                   tree: model.style == .tree, sectionReveal: sectionReveal)
+                                   tree: model.style == .tree, sectionReveal: sectionReveal, onFocusChanged: onFocusChanged)
     }
 
     static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
@@ -50,6 +51,11 @@ struct ChangesOutline: NSViewRepresentable {
                     ancestor = item.parent
                 }
                 return false
+            }
+
+            func collectPaths(into paths: inout Set<ChangePath>) {
+                if case let .path(path) = id { paths.insert(path) }
+                for child in children { child.collectPaths(into: &paths) }
             }
         }
 
@@ -122,8 +128,9 @@ struct ChangesOutline: NSViewRepresentable {
 
         func update(_ projection: ChangesProjection, phase: ChangesModel.Phase,
                     selection: Set<ChangePath>, expansion: [ChangeNodeID: Bool], tree: Bool,
-                    sectionReveal: ChangeSectionReveal?) {
+                    sectionReveal: ChangeSectionReveal?, onFocusChanged: @escaping (Bool) -> Void) {
             guard let outline else { return }
+            outline.onFocusChanged = onFocusChanged
             updating = true
             defer { updating = false }
             let targetAnchor = model.scrollAnchor
@@ -143,8 +150,7 @@ struct ChangesOutline: NSViewRepresentable {
             if classificationChanged, let changes = items[.section(.changes)] {
                 let row = outline.row(forItem: changes)
                 if row >= 0, let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: false) as? OutlineCellView {
-                    cell.render(OutlineCellContent(content: changes.content, phase: phase, selected: false,
-                                                   flat: indentation == 0))
+                    cell.render(cellContent(changes, selected: false, flat: indentation == 0))
                 }
             }
 
@@ -293,9 +299,8 @@ struct ChangesOutline: NSViewRepresentable {
             guard let item = item as? Item else { return nil }
             let id = NSUserInterfaceItemIdentifier(item.isSection ? "change-section" : "change-file")
             let rowIndex = outlineView.row(forItem: item)
-            let content = OutlineCellContent(content: item.content, phase: phase,
-                                             selected: rowIndex >= 0 && outlineView.isRowSelected(rowIndex),
-                                             flat: outlineView.indentationPerLevel == 0)
+            let content = cellContent(item, selected: rowIndex >= 0 && outlineView.isRowSelected(rowIndex),
+                                      flat: outlineView.indentationPerLevel == 0)
             if let cell = outlineView.makeView(withIdentifier: id, owner: self) as? OutlineCellView {
                 cell.render(content)
                 return cell
@@ -303,6 +308,26 @@ struct ChangesOutline: NSViewRepresentable {
             let cell = OutlineCellView(content)
             cell.identifier = id
             return cell
+        }
+
+        private func cellContent(_ item: Item, selected: Bool, flat: Bool) -> OutlineCellContent {
+            let toggle: (() -> Void)?
+            if model.outline.provisional || isRequiredLeaf(item) {
+                toggle = nil
+            } else {
+                toggle = { [weak self, weak item] in
+                    guard let self, let item else { return }
+                    var paths: Set<ChangePath> = []
+                    item.collectPaths(into: &paths)
+                    model.toggleCommitPaths(paths)
+                }
+            }
+            return OutlineCellContent(content: item.content, phase: phase, selected: selected, flat: flat, toggle: toggle)
+        }
+
+        private func isRequiredLeaf(_ item: Item) -> Bool {
+            if item.children.isEmpty, case .row(let row) = item.content { return row.requiredParent }
+            return false
         }
 
         func outlineViewSelectionDidChange(_ notification: Notification) {
@@ -371,20 +396,31 @@ struct ChangesOutline: NSViewRepresentable {
 
         private func makeMenu(for row: Int) -> NSMenu? {
             guard let outline, let item = outline.item(atRow: row) as? Item, case let .path(path) = item.id else { return nil }
-            let indexes = outline.selectedRowIndexes.contains(row) ? outline.selectedRowIndexes : IndexSet(integer: row)
-            let paths = indexes.compactMap { index -> ChangePath? in
-                guard let item = outline.item(atRow: index) as? Item, case let .path(path) = item.id else { return nil }
-                return path
-            }
+            let paths = outline.selectedRowIndexes.contains(row) ? model.selection : [path]
             let menu = NSMenu()
+            if let includes = model.toggleIncludes(paths) {
+                menu.addItem(menuItem(includes ? "勾选" : "取消勾选", action: #selector(togglePaths(_:)), value: paths))
+                menu.addItem(menuItem("仅提交所选…", action: #selector(onlyPaths(_:)), value: paths))
+                menu.addItem(.separator())
+            }
             menu.addItem(menuItem("复制相对路径", action: #selector(copyPaths(_:)),
-                                  value: paths.map(\.value).joined(separator: "\n")))
+                                  value: paths.map(\.value).sorted().joined(separator: "\n")))
             if paths.count == 1 {
                 let file = workingCopyURL.appendingPathComponent(path.value)
                 menu.addItem(menuItem("在 Finder 中显示", action: #selector(reveal(_:)), value: file))
                 menu.addItem(menuItem("用默认应用打开", action: #selector(open(_:)), value: file))
             }
             return menu
+        }
+
+        @objc private func togglePaths(_ item: NSMenuItem) {
+            if let paths = item.representedObject as? Set<ChangePath> { model.toggleCommitPaths(paths) }
+        }
+
+        @objc private func onlyPaths(_ item: NSMenuItem) {
+            guard let paths = item.representedObject as? Set<ChangePath> else { return }
+            model.setSelection(paths)
+            model.onlyCommitPaths(paths)
         }
 
         private func menuItem(_ title: String, action: Selector, value: Any) -> NSMenuItem {
@@ -410,6 +446,19 @@ struct ChangesOutline: NSViewRepresentable {
 
 final class ChangesOutlineTable: NSOutlineView {
     var rowMenu: ((Int) -> NSMenu?)?
+    var onFocusChanged: ((Bool) -> Void)?
+
+    override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+        onFocusChanged?(true)
+        return true
+    }
+
+    override func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
+        onFocusChanged?(false)
+        return true
+    }
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let row = row(at: convert(event.locationInWindow, from: nil))

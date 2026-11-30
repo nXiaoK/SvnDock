@@ -7,6 +7,7 @@ struct MainWindow: View {
     let model: AppModel
     var restoresColumns = false
     @State private var visibility = NavigationSplitViewVisibility.all
+    @State private var outlineFocusedCopyID: UUID?
     @FocusState private var searchFocused: Bool
 
     var body: some View {
@@ -49,13 +50,18 @@ struct MainWindow: View {
         .navigationSubtitle(model.selected.map(WorkspaceCopy.subtitle) ?? "")
         .toolbar { toolbar }
         .focusedSceneValue(\.svndockSearch, focusSearchAction)
+        .focusedSceneValue(\.svndockToggleSelection, toggleSelectionAction)
     }
 
     @ViewBuilder
     private var content: some View {
         if let copy = model.selected {
             if copy.mode == .changes {
-                ChangesPane(copy: copy).id(copy.id)
+                ChangesPane(copy: copy) { focused in
+                    if focused { outlineFocusedCopyID = copy.id }
+                    else if outlineFocusedCopyID == copy.id { outlineFocusedCopyID = nil }
+                }
+                .id(copy.id)
             } else {
                 VStack(spacing: 0) {
                     PaneHeader(WorkspaceCopy.history) { EmptyView() }
@@ -89,10 +95,10 @@ struct MainWindow: View {
             }
             .disabled(true)
             .help(WorkspaceCopy.update)
-            Button {} label: {
+            Button { changes?.requestCommitFocus() } label: {
                 Label(WorkspaceCopy.commit, systemImage: "arrow.up").labelStyle(.titleAndIcon)
             }
-                .disabled(true)
+                .disabled(changes == nil)
                 .help(WorkspaceCopy.commit)
         }
         ToolbarItemGroup(placement: .primaryAction) {
@@ -145,6 +151,12 @@ struct MainWindow: View {
     private var focusSearchAction: (@MainActor () -> Void)? {
         guard changes != nil else { return nil }
         return { searchFocused = true }
+    }
+
+    private var toggleSelectionAction: (@MainActor () -> Void)? {
+        guard let outlineFocusedCopyID, outlineFocusedCopyID == model.selectedID,
+              let changes, changes.toggleIncludesSelected != nil else { return nil }
+        return { changes.toggleCommitPaths(changes.selection) }
     }
 
     private var filter: Binding<String> {
@@ -213,9 +225,9 @@ private struct WorkspaceDetail: View {
 
 @MainActor
 public struct SvnDockScene: Scene {
-    @State private var model = AppModel.standard()
+    private let model: AppModel
 
-    public init() {}
+    public init(lifecycle: SvnDockLifecycle) { model = lifecycle.model }
 
     public var body: some Scene {
         Window(WorkspaceCopy.productName, id: "main") {
@@ -232,5 +244,18 @@ public struct SvnDockScene: Scene {
             SidebarCommands()
             WorkspaceCommands(model: model)
         }
+    }
+}
+
+@MainActor
+public final class SvnDockLifecycle: NSObject, NSApplicationDelegate {
+    let model = AppModel.standard()
+
+    public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        Task {
+            await model.flushDrafts()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 }

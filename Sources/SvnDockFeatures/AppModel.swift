@@ -113,6 +113,10 @@ public final class AppModel {
         for copy in workingCopies { copy.refreshIfStale(at: date) }
     }
 
+    public func flushDrafts() async {
+        for copy in workingCopies { await copy.flushDraft() }
+    }
+
     public func rememberColumnWidths(_ widths: WorkspaceColumnWidths) {
         guard widths.isValid, widths != columnWidths else { return }
         columnWidths = widths

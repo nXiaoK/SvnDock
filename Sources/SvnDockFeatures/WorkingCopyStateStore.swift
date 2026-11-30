@@ -20,6 +20,7 @@ struct WorkingCopyState: Codable, Sendable {
     var mode: WorkingCopyModel.Mode = .changes
     var incoming: IncomingStatus?
     var changes: ChangesOptions?
+    var draft: CommitDraft?
 }
 
 actor WorkingCopyStateStore {
@@ -41,7 +42,8 @@ actor WorkingCopyStateStore {
             let changes = state.snapshot.map {
                 ChangesData($0.scan, natures: $0.classification.natures, provisional: false)
             }
-            let projection = changes?.project(options: options, filter: ChangesModel.trimmed(options.filter)) ?? .empty
+            let projection = changes?.project(options: options, filter: ChangesModel.trimmed(options.filter),
+                                              draft: state.draft ?? .init()) ?? .empty
             return RestoredCopy(registration: registration, state: state, changes: changes, projection: projection)
         }
     }
