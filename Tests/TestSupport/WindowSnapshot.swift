@@ -1,0 +1,116 @@
+import AppKit
+import CoreGraphics
+import Darwin
+import SwiftUI
+
+/// Captures only this process's own offscreen windows without activating it.
+@MainActor
+public final class WindowSnapshot {
+    public enum Appearance: String, CaseIterable {
+        case light, dark
+
+        fileprivate var name: NSAppearance.Name {
+            switch self {
+            case .light: .aqua
+            case .dark: .darkAqua
+            }
+        }
+    }
+
+    public enum CaptureError: Error {
+        case missingWindowServerSymbol
+        case windowImageUnavailable
+        case invalidImageSize(width: Int, height: Int)
+        case pngEncodingFailed
+    }
+
+    private final class OffscreenWindow: NSWindow {
+        override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+    }
+
+    public let window: NSWindow
+    private let appearance: Appearance
+
+    public init(_ content: some View, appearance: Appearance, size: NSSize = .init(width: 1440, height: 900)) {
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.accessory)
+        let hosting = NSHostingController(rootView: content)
+        hosting.sceneBridgingOptions = [.toolbars, .title]
+        let frame = NSRect(origin: NSPoint(x: -30_000, y: -30_000), size: size)
+        let window = OffscreenWindow(contentRect: frame, styleMask: [.titled, .closable, .resizable, .miniaturizable],
+                                     backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: appearance.name)
+        window.toolbarStyle = .unified
+        window.contentViewController = hosting
+        window.setFrame(frame, display: true)
+        window.orderFront(nil)
+        self.window = window
+        self.appearance = appearance
+    }
+
+    public func close() { window.close() }
+
+    public func layout() async {
+        // Let SwiftUI bridge scene metadata and commit the view on the next main run-loop turn.
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        window.contentView?.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        CATransaction.flush()
+    }
+
+    @discardableResult
+    public func save(_ name: String, milestone: String = "M1") async throws -> URL {
+        await layout()
+        typealias CreateImage = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+        // The symbol is still exported on macOS 26, despite removal from the SDK headers.
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else {
+            throw CaptureError.missingWindowServerSymbol
+        }
+        let create = unsafeBitCast(symbol, to: CreateImage.self)
+        guard let image = create(.null, 8, CGWindowID(window.windowNumber), 1)?.takeRetainedValue() else {
+            throw CaptureError.windowImageUnavailable
+        }
+        let fitted = try fittedToWindow(image)
+        guard let data = NSBitmapImageRep(cgImage: fitted).representation(using: .png, properties: [:]) else {
+            throw CaptureError.pngEncodingFailed
+        }
+        let directory = Sandbox.repositoryRoot.appendingPathComponent(".build/snapshots/" + milestone, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = directory.appendingPathComponent(name + "-" + appearance.rawValue + ".png")
+        try data.write(to: file, options: .atomic)
+        return file
+    }
+
+    private func fittedToWindow(_ image: CGImage) throws -> CGImage {
+        let scale = window.backingScaleFactor
+        let width = Int(window.frame.width * scale)
+        let height = Int(window.frame.height * scale)
+        if image.width == width, image.height == height { return image }
+
+        // On macOS 26 WindowServer trims part of the outer frame when excluding
+        // the shadow. Restore that transparent area without resampling content.
+        guard width - image.width >= 0, width - image.width <= Int(32 * scale),
+              height - image.height >= 0, height - image.height <= Int(32 * scale),
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            throw CaptureError.invalidImageSize(width: image.width, height: image.height)
+        }
+        context.draw(image, in: CGRect(x: (width - image.width) / 2, y: (height - image.height) / 2,
+                                      width: image.width, height: image.height))
+        guard let fitted = context.makeImage() else { throw CaptureError.pngEncodingFailed }
+        return fitted
+    }
+}
+
+@MainActor
+public extension NSView {
+    func descendants<View: NSView>(of type: View.Type) -> [View] {
+        subviews.flatMap { child in
+            ((child as? View).map { [$0] } ?? []) + child.descendants(of: type)
+        }
+    }
+}

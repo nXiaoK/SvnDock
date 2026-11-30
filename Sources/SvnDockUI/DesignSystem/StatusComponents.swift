@@ -1,0 +1,310 @@
+import AppKit
+import SwiftUI
+
+struct StatusBadge: View {
+    enum Kind: CaseIterable, Hashable {
+        case modified, added, deleted, replaced, conflict, unversioned, missing, ignored
+
+        var letter: String {
+            switch self {
+            case .modified: "M"
+            case .added: "A"
+            case .deleted: "D"
+            case .replaced: "R"
+            case .conflict: "C"
+            case .unversioned: "?"
+            case .missing: "!"
+            case .ignored: "I"
+            }
+        }
+
+        var title: String {
+            switch self {
+            case .modified: "已修改"
+            case .added: "已新增"
+            case .deleted: "已删除"
+            case .replaced: "已替换"
+            case .conflict: "冲突"
+            case .unversioned: "未纳管"
+            case .missing: "缺失"
+            case .ignored: "已忽略"
+            }
+        }
+    }
+
+    let kind: Kind
+    var selected: Bool
+
+    @Environment(\.colorScheme) private var appearance
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    init(_ kind: Kind, selected: Bool = false) {
+        self.kind = kind
+        self.selected = selected
+    }
+
+    var body: some View {
+        let palette = DesignColor.badge(kind, dark: appearance == .dark, increased: contrast == .increased)
+        Text(kind.letter)
+            .font(DesignType.badge)
+            .foregroundStyle(selected ? DesignColor.selectedLabel : palette.foreground)
+            .frame(width: DesignMetrics.badgeSize, height: DesignMetrics.badgeSize)
+            .background(selected ? DesignColor.selectedBadge : palette.background,
+                        in: .rect(cornerRadius: DesignMetrics.smallRadius))
+            .help(kind.title)
+            .accessibilityLabel(kind.title)
+    }
+}
+
+struct CountPill: View {
+    enum Kind {
+        case count(Int), conflict(Int), incoming(Int), unread, working
+    }
+
+    let kind: Kind
+
+    @Environment(\.colorScheme) private var appearance
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    init(_ kind: Kind) { self.kind = kind }
+
+    var body: some View {
+        Group {
+            switch kind {
+            case .count(0):
+                Text("—").foregroundStyle(.secondary).accessibilityLabel("没有实际变更")
+            case .count(let count):
+                pill(text: DesignFormat.count(count), label: "\(DesignFormat.count(count)) 个实际变更",
+                     foreground: .secondary, background: DesignColor.neutralPill)
+            case .conflict(let count):
+                let palette = DesignColor.badge(.conflict, dark: appearance == .dark, increased: contrast == .increased)
+                pill(text: DesignFormat.count(count), label: "\(DesignFormat.count(count)) 个冲突",
+                     icon: "exclamationmark.triangle", foreground: palette.foreground, background: palette.background)
+            case .incoming(let count):
+                pill(text: DesignFormat.count(count), label: "\(DesignFormat.count(count)) 个传入更改",
+                     icon: "arrow.down", foreground: .accentColor, background: DesignColor.incomingFill)
+            case .unread:
+                DesignIcon("circle", label: "尚未读取").font(DesignType.secondary)
+            case .working:
+                ProgressView().controlSize(.small).accessibilityLabel("正在执行操作")
+            }
+        }
+        .font(DesignType.secondaryHeading.monospacedDigit())
+        .frame(minWidth: DesignMetrics.pillHeight, minHeight: DesignMetrics.pillHeight,
+               maxHeight: DesignMetrics.pillHeight)
+    }
+
+    private func pill(text: String, label: String, icon: String? = nil,
+                      foreground: Color, background: Color) -> some View {
+        HStack(spacing: DesignMetrics.groupSpacing) {
+            if let icon { Image(systemName: icon) }
+            Text(text)
+        }
+        .foregroundStyle(foreground)
+        .padding(.horizontal, DesignMetrics.pillInset)
+        .frame(height: DesignMetrics.pillHeight)
+        .background(background, in: Capsule())
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .help(label)
+    }
+}
+
+struct DesignIcon: View {
+    let symbol: String
+    let label: String
+
+    init(_ symbol: String, label: String) {
+        self.symbol = symbol
+        self.label = label
+    }
+
+    var body: some View {
+        Image(systemName: symbol)
+            .accessibilityLabel(label)
+            .help(label)
+    }
+}
+
+struct LineStatistics: Equatable {
+    var added: Int
+    var deleted: Int
+}
+
+struct LineStatisticsLabel: View {
+    let statistics: LineStatistics
+    var selected = false
+
+    @Environment(\.colorScheme) private var appearance
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        HStack(spacing: DesignMetrics.tight) {
+            if statistics.added > 0 {
+                Text("+\(DesignFormat.count(statistics.added))")
+                    .foregroundStyle(color(.added))
+            }
+            if statistics.deleted > 0 {
+                Text("−\(DesignFormat.count(statistics.deleted))")
+                    .foregroundStyle(color(.deleted))
+            }
+        }
+        .font(DesignType.monospacedSecondary)
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("新增 \(statistics.added) 行，删除 \(statistics.deleted) 行")
+    }
+
+    private func color(_ kind: StatusBadge.Kind) -> Color {
+        selected ? DesignColor.selectedSecondary :
+            DesignColor.badge(kind, dark: appearance == .dark, increased: contrast == .increased).foreground
+    }
+}
+
+enum CheckState {
+    case unavailable, unchecked, checked, mixed
+
+    var value: NSControl.StateValue {
+        switch self {
+        case .unavailable, .unchecked: .off
+        case .checked: .on
+        case .mixed: .mixed
+        }
+    }
+}
+
+struct ReadOnlyCheckbox: View {
+    var state: CheckState
+
+    var body: some View { NativeCheckbox(state: state).disabled(true) }
+
+    private struct NativeCheckbox: NSViewRepresentable {
+        var state: CheckState
+
+        func makeNSView(context: Context) -> NSButton {
+            let button = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+            button.controlSize = .small
+            button.allowsMixedState = true
+            button.setAccessibilityLabel("纳入提交")
+            return button
+        }
+
+        func updateNSView(_ button: NSButton, context: Context) {
+            button.state = state.value
+            button.isEnabled = false
+        }
+    }
+}
+
+struct SectionHeader: View {
+    let title: String
+    let count: Int
+    var check: CheckState = .unavailable
+    var note: String?
+    var processing = false
+    var conflict = false
+
+    @Environment(\.colorScheme) private var appearance
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    init(_ title: String, count: Int, check: CheckState = .unavailable,
+         note: String? = nil, processing: Bool = false, conflict: Bool = false) {
+        self.title = title
+        self.count = count
+        self.check = check
+        self.note = note
+        self.processing = processing
+        self.conflict = conflict
+    }
+
+    var body: some View {
+        HStack(spacing: DesignMetrics.tight) {
+            if check != .unavailable {
+                ReadOnlyCheckbox(state: check)
+                    .frame(width: DesignMetrics.checkSize, height: DesignMetrics.checkSize)
+            }
+            Text(title).font(DesignType.secondaryHeading)
+                .foregroundStyle(conflict ? conflictTitle : .secondary)
+            Text(DesignFormat.count(count))
+                .font(DesignType.secondary.monospacedDigit())
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            if let note {
+                Text(note)
+                    .font(DesignType.secondary)
+                    .lineLimit(1)
+                    .foregroundStyle(.secondary)
+            }
+            if processing {
+                ProgressView().controlSize(.small)
+                    .frame(width: DesignMetrics.pillHeight, height: DesignMetrics.pillHeight)
+                    .accessibilityHidden(true)
+            }
+        }
+        .frame(height: DesignMetrics.sectionHeight)
+        .accessibilityElement(children: .contain)
+    }
+
+    private var conflictTitle: Color {
+        DesignColor.badge(.deleted, dark: appearance == .dark, increased: contrast == .increased).foreground
+    }
+}
+
+struct FileRow: View {
+    let name: String
+    var directory: String = ""
+    var isDirectory = false
+    var status: StatusBadge.Kind?
+    var check: CheckState = .unavailable
+    var note: String?
+    var statistics: LineStatistics?
+    var selected = false
+
+    var body: some View {
+        HStack(spacing: DesignMetrics.small) {
+            Group {
+                if check == .unavailable {
+                    Color.clear.accessibilityHidden(true)
+                } else {
+                    ReadOnlyCheckbox(state: check)
+                }
+            }
+            .frame(width: DesignMetrics.checkSize, height: DesignMetrics.checkSize)
+            Image(systemName: isDirectory ? "folder" : "doc")
+                .font(DesignType.body)
+                .foregroundStyle(secondary)
+                .frame(width: DesignMetrics.iconSize)
+                .accessibilityHidden(true)
+            Text(name)
+                .font(DesignType.body)
+                .foregroundStyle(selected ? DesignColor.selectedLabel : .primary)
+                .truncationMode(.middle)
+                .layoutPriority(1)
+            if !directory.isEmpty {
+                Text(directory)
+                    .font(DesignType.secondary)
+                    .foregroundStyle(secondary)
+                    .truncationMode(.head)
+                    .frame(minWidth: DesignMetrics.minimumDirectoryWidth, alignment: .leading)
+            }
+            Spacer(minLength: 0)
+            if let note {
+                Text(note)
+                    .font(DesignType.secondary)
+                    .foregroundStyle(secondary)
+                    .padding(.horizontal, DesignMetrics.tight)
+                    .background(DesignColor.neutralPill, in: .rect(cornerRadius: DesignMetrics.smallRadius))
+                    .fixedSize()
+            }
+            if let statistics { LineStatisticsLabel(statistics: statistics, selected: selected) }
+            if let status { StatusBadge(status, selected: selected) }
+        }
+        .lineLimit(1)
+        .frame(height: DesignMetrics.fileRowHeight)
+        .accessibilityElement(children: .contain)
+        .help(directory.isEmpty ? name : directory + "/" + name)
+    }
+
+    private var secondary: Color { selected ? DesignColor.selectedSecondary : .secondary }
+}

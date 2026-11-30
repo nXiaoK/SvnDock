@@ -1,0 +1,183 @@
+import AppKit
+import SwiftUI
+
+struct PaneHeader<Trailing: View>: View {
+    enum Kind { case pane, file }
+
+    let title: String
+    var subtitle: String?
+    var kind: Kind
+    @ViewBuilder var trailing: () -> Trailing
+
+    init(_ title: String, subtitle: String? = nil, kind: Kind = .pane,
+         @ViewBuilder trailing: @escaping () -> Trailing) {
+        self.title = title
+        self.subtitle = subtitle
+        self.kind = kind
+        self.trailing = trailing
+    }
+
+    var body: some View {
+        HStack(spacing: DesignMetrics.small) {
+            Text(title).font(DesignType.paneTitle).lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
+                .layoutPriority(1)
+            if let subtitle {
+                Text(subtitle)
+                    .font(DesignType.secondary)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.head)
+            }
+            Spacer(minLength: 0)
+            trailing()
+        }
+        .padding(.horizontal, DesignMetrics.normal)
+        .frame(height: kind == .pane ? DesignMetrics.toolbarHeight : DesignMetrics.fileHeaderHeight)
+        .background(DesignColor.canvas)
+        .overlay(alignment: .bottom) { Divider() }
+    }
+}
+
+struct EmptyState: View {
+    let title: String
+    var symbol: String
+    var description: String?
+    var actionTitle: String?
+    var action: (() -> Void)?
+
+    init(_ title: String, symbol: String, description: String? = nil,
+         actionTitle: String? = nil, action: (() -> Void)? = nil) {
+        self.title = title
+        self.symbol = symbol
+        self.description = description
+        self.actionTitle = actionTitle
+        self.action = action
+    }
+
+    var body: some View {
+        VStack(spacing: DesignMetrics.small) {
+            Image(systemName: symbol)
+                .font(.system(size: DesignMetrics.emptyIconSize))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(DesignType.windowTitle)
+                .accessibilityAddTraits(.isHeader)
+            if let description {
+                Text(description).font(DesignType.body).foregroundStyle(.secondary)
+            }
+            if let actionTitle, let action {
+                Button(actionTitle, action: action)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .padding(DesignMetrics.large)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct Banner: View {
+    enum Kind {
+        case info, warning, error
+
+        var symbol: String {
+            switch self {
+            case .info: "info.circle"
+            case .warning: "exclamationmark.triangle"
+            case .error: "exclamationmark.octagon"
+            }
+        }
+
+        var title: String {
+            switch self {
+            case .info: "信息"
+            case .warning: "提示"
+            case .error: "错误"
+            }
+        }
+    }
+
+    let kind: Kind
+    let message: String
+    var actionTitle: String?
+    var action: (() -> Void)?
+
+    @Environment(\.colorScheme) private var appearance
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    init(_ kind: Kind, _ message: String, actionTitle: String? = nil, action: (() -> Void)? = nil) {
+        self.kind = kind
+        self.message = message
+        self.actionTitle = actionTitle
+        self.action = action
+    }
+
+    var body: some View {
+        HStack(spacing: DesignMetrics.small) {
+            Image(systemName: kind.symbol).foregroundStyle(iconColor)
+                .accessibilityLabel(kind.title)
+            Text(message).truncationMode(.tail).help(message)
+            Spacer(minLength: 0)
+            if let actionTitle, let action {
+                Button(actionTitle, action: action)
+                    .buttonStyle(.link)
+                    .fixedSize()
+            }
+        }
+        .font(DesignType.toolbar)
+        .lineLimit(1)
+        .padding(.horizontal, DesignMetrics.normal)
+        .padding(.vertical, DesignMetrics.small)
+        .background(background)
+        .overlay(alignment: .bottom) { Divider() }
+    }
+
+    private var background: Color {
+        let dark = appearance == .dark
+        let increased = contrast == .increased
+        switch kind {
+        case .info: return DesignColor.comparison(.automatic, dark: dark, increased: increased)
+        case .warning: return DesignColor.comparison(.conflict, dark: dark, increased: increased)
+        case .error: return DesignColor.badge(.deleted, dark: dark, increased: increased).background
+        }
+    }
+
+    private var iconColor: Color {
+        switch kind {
+        case .info: .accentColor
+        case .warning: DesignColor.badge(.modified, dark: appearance == .dark, increased: contrast == .increased).foreground
+        case .error: DesignColor.badge(.deleted, dark: appearance == .dark, increased: contrast == .increased).foreground
+        }
+    }
+}
+
+struct Footer: View {
+    var left: [String]
+    var right: [String] = []
+
+    var body: some View {
+        HStack(spacing: 0) {
+            side(left)
+            if !right.isEmpty {
+                Divider()
+                side(right)
+            }
+        }
+        .font(DesignType.secondary.monospacedDigit())
+        .foregroundStyle(.secondary)
+        .frame(height: DesignMetrics.footerHeight)
+        .background(DesignColor.paneChrome)
+        .overlay(alignment: .top) { Divider() }
+    }
+
+    private func side(_ items: [String]) -> some View {
+        HStack(spacing: DesignMetrics.small) {
+            ForEach(items.indices, id: \.self) { Text(items[$0]) }
+            Spacer(minLength: 0)
+        }
+        .lineLimit(1)
+        .padding(.horizontal, DesignMetrics.normal)
+        .frame(maxWidth: .infinity)
+    }
+}
