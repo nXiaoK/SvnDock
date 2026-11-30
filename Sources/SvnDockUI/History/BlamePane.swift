@@ -61,11 +61,13 @@ struct BlamePane: View {
             }
             .width(DesignMetrics.blameRevisionWidth)
             TableColumn("作者") { row in
-                Text(row.author ?? "未知作者").font(DesignType.secondary).lineLimit(1)
+                let author = row.author ?? "未知作者"
+                Text(author).font(DesignType.secondary).lineLimit(1).help(author)
             }
             .width(DesignMetrics.blameAuthorWidth)
             TableColumn("时间") { row in
-                Text(row.date.map(DesignFormat.historyDate) ?? "未知时间").font(DesignType.secondary).lineLimit(1)
+                let date = row.date.map(DesignFormat.historyDate) ?? "未知时间"
+                Text(date).font(DesignType.secondary).lineLimit(1).help(date)
             }
             .width(DesignMetrics.blameDateWidth)
             TableColumn("文件内容") { row in

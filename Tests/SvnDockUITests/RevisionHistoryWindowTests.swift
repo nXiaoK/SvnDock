@@ -85,6 +85,18 @@ struct RevisionHistoryWindowTests {
         #expect(table.numberOfRows > 70)
         let first = try #require(rows.first)
         #expect(first.revision == 1)
+        let codeColumn = try #require(table.tableColumns.last)
+        let codeWidth = (first.code as NSString).size(withAttributes: [.font: DesignType.appKitCode(12)]).width
+        #expect(codeColumn.width >= codeWidth + DesignMetrics.medium)
+        let secondaryFont: [NSAttributedString.Key: Any] = [.font: DesignType.appKitSecondary]
+        let authorWidth = try #require(rows.compactMap(\.author).map {
+            ($0 as NSString).size(withAttributes: secondaryFont).width
+        }.max())
+        let dateWidth = try #require(rows.compactMap(\.date).map {
+            (DesignFormat.historyDate($0) as NSString).size(withAttributes: secondaryFont).width
+        }.max())
+        #expect(table.tableColumns[2].width >= authorWidth)
+        #expect(table.tableColumns[3].width >= dateWidth)
         table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
         await window.layout()
         await history.detail.waitForDetail()

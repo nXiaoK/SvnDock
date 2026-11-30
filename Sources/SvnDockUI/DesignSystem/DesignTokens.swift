@@ -26,10 +26,10 @@ enum DesignMetrics {
     static let historyFilterWidth: CGFloat = 260
     static let historyMessageMaximum: CGFloat = 115
     static let revisionFilterWidth: CGFloat = 126
-    static let blameLineNumberWidth: CGFloat = 28
-    static let blameRevisionWidth: CGFloat = 54
-    static let blameAuthorWidth: CGFloat = 62
-    static let blameDateWidth: CGFloat = 106
+    static let blameLineNumberWidth: CGFloat = 26
+    static let blameRevisionWidth: CGFloat = 48
+    static let blameAuthorWidth: CGFloat = 48
+    static let blameDateWidth: CGFloat = 102
     static let sectionHeight: CGFloat = 28
     static let toolbarHeight: CGFloat = 34
     static let fileHeaderHeight: CGFloat = 40
