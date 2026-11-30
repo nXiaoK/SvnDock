@@ -11,9 +11,13 @@ struct CopyIssueBanner: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
 
-    init(copy: WorkingCopyModel) {
-        self.init(issues: copy.issues, canRecover: copy.canRecover,
-                  recover: { copy.retry($0, receivePatch: WorkspaceCopy.copyToPasteboard) }, dismiss: copy.dismissIssue)
+    init(copy: WorkingCopyModel, app: AppModel? = nil) {
+        self.init(issues: copy.issues,
+                  canRecover: { app?.canRecover($0, for: copy) ?? copy.canRecover($0) },
+                  recover: { issue in
+                      if let app { app.recover(issue, for: copy, receiveText: WorkspaceCopy.copyToPasteboard) }
+                      else { copy.retry(issue, receivePatch: WorkspaceCopy.copyToPasteboard) }
+                  }, dismiss: copy.dismissIssue)
     }
 
     init(issues: [CopyIssue], canRecover: @escaping (CopyIssue) -> Bool, recover: @escaping (CopyIssue) -> Void,
@@ -89,7 +93,17 @@ struct CopyIssueBanner: View {
 
 enum IssueCopy {
     static func compactMessage(_ issue: CopyIssue) -> String? {
-        issue.reason == .outOfDate ? "仓库中有更新版本" : nil
+        switch issue.reason {
+        case .outOfDate: "仓库中有更新版本"
+        case .conflicted(let count): "需先解决 \(DesignFormat.count(count)) 个冲突"
+        case .authentication: "服务器需要登录"
+        case .forbidden: "当前账号没有权限"
+        case .changedOnDisk: "磁盘上的文件已更改"
+        case .workingCopyFormat: "工作副本格式不兼容"
+        case .executableMissing: "未找到 SVN（需 1.10+）"
+        case .unsupportedVersion: issue.detail.isEmpty ? "需要 SVN 1.10+" : "SVN \(issue.detail) · 需 1.10+"
+        default: nil
+        }
     }
 
     static func message(_ issue: CopyIssue) -> String {
@@ -102,7 +116,10 @@ enum IssueCopy {
         case .network: "无法连接服务器"
         case .timeout: "连接服务器超时"
         case .workingCopyLocked: "上一次操作被中断"
-        case .hookRejected, .lockedByOther, .other:
+        case .hookRejected: issue.hookOutput ?? (issue.detail.isEmpty ? "提交被仓库钩子拒绝" : issue.detail)
+        case .lockedByOther: issue.lockOwner.map { "“\($0)”持有文件锁" }
+            ?? (issue.detail.isEmpty ? "文件被他人锁定" : issue.detail)
+        case .other:
             issue.detail.isEmpty ? "无法完成操作" : issue.detail
         case .workingCopyUnavailable: "工作副本目录不可用"
         case .fileUnavailable: "无法读取所选文件"

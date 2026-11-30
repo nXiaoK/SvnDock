@@ -5,7 +5,7 @@ import SvnKit
 public enum ActivityAction: String, Codable, Sendable {
     case refresh, checkServer, compare, copyPatch, commit, update
     case add, revert, markDeleted, restoreMissing, clearMissingAddition, ignore, restoreLineEndings, cleanup, revertHunk, undoHunk
-    case registerCopy, checkout, stopManaging
+    case registerCopy, checkout, stopManaging, upgrade
 }
 public enum ActivityStage: Equatable, Sendable {
     case readingStatus, classifying, checkingServer, readingFile, comparing, readingPatch

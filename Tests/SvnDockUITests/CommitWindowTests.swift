@@ -168,6 +168,7 @@ struct CommitWindowTests {
         let window = WindowSnapshot(MainWindow(model: app), appearance: appearance)
         defer { window.close() }
         try await window.save("commit-out-of-date", milestone: "M2")
+        try await window.save("issue-out-of-date", milestone: "M2")
         let editor = try #require(window.window.contentView?.descendants(of: CommitMessageTextView.self).first)
         #expect(editor.string == "修改页面标题")
         #expect(editor.isEditable)

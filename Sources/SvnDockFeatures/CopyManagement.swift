@@ -60,7 +60,10 @@ extension AppModel {
     }
 
     public func dismissManagementSheet() { managementSheet = nil }
-    public func dismissWorkspaceIssue(_ issue: CopyIssue) { workspaceIssues.removeAll { $0.id == issue.id } }
+    public func dismissWorkspaceIssue(_ issue: CopyIssue) {
+        workspaceIssues.removeAll { $0.id == issue.id }
+        workspaceRetries[issue.id] = nil
+    }
 
     @discardableResult
     public func addExistingCopies(_ directories: [URL]) -> Task<Void, Never>? {
@@ -74,7 +77,7 @@ extension AppModel {
                     insertWorkspaceIssue(.init(action: .registerCopy, reason: .registrationNotWorkingCopy,
                                                detail: directory.lastPathComponent))
                 } catch {
-                    addWorkspaceFailure(error, action: .registerCopy)
+                    addWorkspaceFailure(error, action: .registerCopy, retry: .addCopies([directory]))
                 }
             }
             guard !roots.isEmpty else { return }
@@ -106,7 +109,7 @@ extension AppModel {
                     return await self.finishCheckout(root, id: copyID, activity: scope)
                 case .failure(let error):
                     if error is CancellationError || (error as? SvnError)?.kind == .cancelled { return (.cancelled, nil) }
-                    self.addWorkspaceFailure(error, action: .checkout)
+                    self.addWorkspaceFailure(error, action: .checkout, retry: .checkout(checkout))
                     return (.failed, nil)
                 }
             }
@@ -119,7 +122,7 @@ extension AppModel {
         await enqueueRegistryChange {
             do {
                 registered = try await self.register([(root, id)])
-                self.workspaceIssues.removeAll { $0.action == .checkout }
+                for issue in self.workspaceIssues where issue.action == .checkout { self.dismissWorkspaceIssue(issue) }
             } catch {
                 self.addWorkspaceFailure(error, action: .registerCopy)
             }
@@ -226,12 +229,17 @@ extension AppModel {
         }
     }
 
-    func insertWorkspaceIssue(_ issue: CopyIssue) {
-        workspaceIssues.removeAll { $0.action == issue.action && $0.reason == issue.reason && $0.detail == issue.detail }
+    func insertWorkspaceIssue(_ issue: CopyIssue, retry: WorkspaceRetry? = nil) {
+        for existing in workspaceIssues where existing.action == issue.action && existing.reason == issue.reason
+            && existing.detail == issue.detail {
+            dismissWorkspaceIssue(existing)
+        }
+        workspaceRetries[issue.id] = retry
         workspaceIssues.insert(issue, at: 0)
+        offerAuthentication(issue)
     }
 
-    func addWorkspaceFailure(_ error: any Error, action: ActivityAction) {
-        if let issue = CopyIssue(error: error, action: action) { insertWorkspaceIssue(issue) }
+    func addWorkspaceFailure(_ error: any Error, action: ActivityAction, retry: WorkspaceRetry? = nil) {
+        if let issue = CopyIssue(error: error, action: action) { insertWorkspaceIssue(issue, retry: retry) }
     }
 }

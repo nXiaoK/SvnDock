@@ -3,13 +3,14 @@ import SvnDockFeatures
 
 struct ChangesPane: View {
     let copy: WorkingCopyModel
+    var app: AppModel?
     var onOutlineFocus: (Bool) -> Void = { _ in }
     private var model: ChangesModel { copy.changes }
 
     var body: some View {
         VStack(spacing: 0) {
             PaneHeader(WorkspaceCopy.changes, subtitle: summary) { options }
-            CopyIssueBanner(copy: copy)
+            CopyIssueBanner(copy: copy, app: app)
             CommitNotice(copy: copy)
             UpdateResultBanner(copy: copy)
             if model.outline.roots.isEmpty {

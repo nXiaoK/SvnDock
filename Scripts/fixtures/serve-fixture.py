@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Expose one disposable fixture via svnserve inetd on an ephemeral loopback port."""
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import socket
 import subprocess
@@ -16,12 +17,19 @@ configuration = root / "repo" / "conf"
 )
 (configuration / "passwd").write_text("[users]\nfixture = fixture-password\n")
 
-with socket.create_server(("127.0.0.1", 0)) as server:
+
+def serve(connection):
+    with connection:
+        subprocess.run(
+            [sys.argv[2], "--inetd", "--root", str(root)],
+            stdin=connection, stdout=connection, check=False,
+        )
+
+
+# A single remote status request can open a second connection while its first
+# session is still active. Accept both before waiting for either to finish.
+with socket.create_server(("127.0.0.1", 0)) as server, ThreadPoolExecutor(max_workers=8) as workers:
     print(server.getsockname()[1], flush=True)
     while True:
         connection, _ = server.accept()
-        with connection:
-            subprocess.run(
-                [sys.argv[2], "--inetd", "--root", str(root)],
-                stdin=connection, stdout=connection, check=False,
-            )
+        workers.submit(serve, connection)

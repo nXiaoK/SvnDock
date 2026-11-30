@@ -17,6 +17,10 @@ public final class AppModel {
     public internal(set) var workspaceIssues: [CopyIssue] = []
     public internal(set) var managementSheet: CopyManagementSheet?
     public let activity: ActivityCenter
+    public let credentials: CredentialsCoordinator
+    public internal(set) var recoverySheet: WorkspaceRecoverySheet?
+    public internal(set) var svnToolStatus: SvnToolStatus = .checking
+    public internal(set) var certificateLaunchFailed = false
     public var selected: WorkingCopyModel? { workingCopies.first { $0.id == selectedID } }
 
     let registry: WorkingCopyRegistry
@@ -24,6 +28,9 @@ public final class AppModel {
     let copyManager: (any WorkingCopyManaging)?
     let checkoutWrite = CopyWriteOperation()
     @ObservationIgnored var registryTask: Task<Void, Never>?
+    @ObservationIgnored var workspaceRetries: [UUID: WorkspaceRetry] = [:]
+    @ObservationIgnored var retryAfterSettings: (@MainActor () -> Task<Void, Never>?)?
+    let recoveryTask = LatestTask()
     private let slots = RefreshSlots()
     private let makeReader: (RegisteredWorkingCopy, ClassificationCache?) -> any CopyReader
     private let localCommitAuthor: String?
@@ -69,6 +76,7 @@ public final class AppModel {
         activity = ActivityCenter(store: store, log: log)
         self.localCommitAuthor = localCommitAuthor
         self.copyManager = copyManager
+        credentials = CredentialsCoordinator(service: copyManager as? any RepositorySigningIn)
         self.makeReader = makeReader
     }
 
@@ -101,9 +109,13 @@ public final class AppModel {
 
     func makeCopy(_ copy: RestoredCopy) -> WorkingCopyModel {
         let reader = makeReader(copy.registration, copy.state.snapshot?.classification.cache)
-        return WorkingCopyModel(restored: copy, reader: reader, store: store, slots: slots,
+        let model = WorkingCopyModel(restored: copy, reader: reader, store: store, slots: slots,
                                 activity: activity.scope(copyID: copy.registration.id, name: copy.registration.name),
                                 localCommitAuthor: localCommitAuthor)
+        model.onIssue = { [weak self, weak model] issue in
+            if let model { self?.offerAuthentication(issue, for: model) }
+        }
+        return model
     }
 
     public func select(_ id: UUID?) { select(id, refresh: true) }
@@ -113,6 +125,9 @@ public final class AppModel {
         selected?.setSelected(false, comparisonOptions: comparisonOptions)
         selectedID = id
         selected?.setSelected(true, comparisonOptions: comparisonOptions)
+        if let selected, let issue = selected.issues.first(where: { $0.reason == .authentication }) {
+            offerAuthentication(issue, for: selected)
+        }
         if refresh, !starting { selected?.refreshIfStale() }
     }
 

@@ -22,6 +22,9 @@ public struct CopyIssue: Identifiable, Sendable {
     public let reason: Reason
     public let detail: String
     public let codes: [Int]
+    public let authenticationRealm: String?
+    public let hookOutput: String?
+    public let lockOwner: String?
 
     public var recovery: Recovery? {
         switch reason {
@@ -51,13 +54,20 @@ public struct CopyIssue: Identifiable, Sendable {
         self.path = path
         self.detail = detail
         codes = []
+        authenticationRealm = nil
+        hookOutput = nil
+        lockOwner = nil
     }
 
     init?(error: any Error, action: ActivityAction, path: ChangePath? = nil, conflictCount: Int = 0) {
         guard !Task.isCancelled, !(error is CancellationError) else { return nil }
         self.action = action
         self.path = path
-        if let error = error as? SvnError {
+        let svnError = error as? SvnError
+        authenticationRealm = svnError?.authenticationRealm
+        hookOutput = svnError?.hookOutput
+        lockOwner = svnError?.lockOwner
+        if let error = svnError {
             detail = error.detail.trimmingCharacters(in: .whitespacesAndNewlines)
             codes = error.codes
             switch error.kind {

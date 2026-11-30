@@ -118,6 +118,12 @@ public final class ChangesModel {
 
     func localTarget(at path: ChangePath) -> CompareTarget? { data?.comparisonTargets[path] }
 
+    var firstConflict: ChangePath? {
+        data?.sections.first { $0.kind == .conflicts }?.rows.min {
+            $0.path.value.utf8.lexicographicallyPrecedes($1.path.value.utf8)
+        }?.path
+    }
+
     func affectedLocalCount(_ paths: Set<ChangePath>) -> Int {
         guard let data else { return paths.count }
         let recursive = Set(paths.filter { path in

@@ -5,6 +5,14 @@ public struct CopyInfo: Codable, Equatable, Sendable {
     public let branch: String?
     public let revision: Int?
     public let repositoryURL: URL?
+    let repositoryRootURL: URL?
+
+    init(branch: String?, revision: Int?, repositoryURL: URL?, repositoryRootURL: URL? = nil) {
+        self.branch = branch
+        self.revision = revision
+        self.repositoryURL = repositoryURL
+        self.repositoryRootURL = repositoryRootURL
+    }
 }
 
 public struct CopyCounts: Equatable, Sendable {
@@ -90,14 +98,11 @@ actor EngineReader: CopyReader, ContentReading, Committing, Updating {
     func readStatus(includeIgnored: Bool) async throws -> CopyScan {
         let result = try await workingCopyEngine().statusWithInfo(includeIgnored: includeIgnored)
         let info = result.info
-        let url = info.url.flatMap { url -> URL? in
-            var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
-            components?.user = nil
-            components?.password = nil
-            return components?.url
-        }
-        let branch = url.flatMap { url in info.repositoryRootURL.map { Self.branch(url, below: $0) } }
-        return .init(info: .init(branch: branch, revision: info.revision, repositoryURL: url), status: result.snapshot,
+        let url = RepositoryDisplay.withoutUserInfo(info.url)
+        let root = RepositoryDisplay.withoutUserInfo(info.repositoryRootURL)
+        let branch = url.flatMap { url in root.map { Self.branch(url, below: $0) } }
+        return .init(info: .init(branch: branch, revision: info.revision, repositoryURL: url, repositoryRootURL: root),
+                     status: result.snapshot,
                      includesIgnored: includeIgnored)
     }
 

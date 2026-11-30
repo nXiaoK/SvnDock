@@ -432,7 +432,7 @@ public enum SVNOperationKind: Codable, Hashable, Sendable {
     case add(paths: [String], parents: Bool, force: Bool, depth: SVNDepth?)
     case delete(paths: [String])
     case revert(paths: [String], depth: SVNDepth)
-    case cleanup
+    case cleanup, upgrade
     case diff(paths: [String], depth: SVNDepth? = nil)
     case classifiedDiff(paths: [String], ignoringWhitespace: Bool)
     case log(paths: [String], limit: Int, beforeRevision: Int? = nil, startAtBase: Bool? = nil, search: String? = nil)
@@ -446,7 +446,7 @@ public enum SVNOperationKind: Codable, Hashable, Sendable {
 
     public var mutatesWorkingCopy: Bool {
         switch self {
-        case .update, .commit, .add, .delete, .revert, .restoreFile, .cleanup, .resolve, .setIgnore:
+        case .update, .commit, .add, .delete, .revert, .restoreFile, .cleanup, .upgrade, .resolve, .setIgnore:
             return true
         case .status, .info, .infoTargets, .historicalInfo, .diff, .classifiedDiff, .log, .revisionLog, .revisionSummary, .revisionCopyDeletionSummary, .revisionDiff, .properties:
             return false

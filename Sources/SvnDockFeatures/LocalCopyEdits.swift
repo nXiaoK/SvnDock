@@ -45,7 +45,11 @@ protocol LocalCopyEditing: Sendable {
     func undo(_ token: UndoToken) async throws
 }
 
-extension EngineReader: LocalCopyEditing {
+protocol UpgradingWorkingCopy: Sendable {
+    func upgrade() async throws
+}
+
+extension EngineReader: LocalCopyEditing, UpgradingWorkingCopy {
     func apply(_ request: LocalEditRequest) async throws {
         let engine = try await workingCopyEngine()
         switch request {
@@ -63,6 +67,8 @@ extension EngineReader: LocalCopyEditing {
     }
 
     func undo(_ token: UndoToken) async throws { try await workingCopyEngine().undo(token) }
+
+    func upgrade() async throws { try await workingCopyEngine().upgrade() }
 }
 
 extension WorkingCopyModel {
@@ -141,10 +147,10 @@ extension WorkingCopyModel {
     @discardableResult
     public func revertHunk(_ index: Int, from displayID: UUID) -> Task<Void, Never>? {
         guard canRevertHunk, let localEditor, let prepare = changes.compare.prepareHunk(index, from: displayID) else { return nil }
-        return runLocal(.revertHunk, path: changes.compare.row?.path) {
+        return runLocal(.revertHunk, path: changes.compare.row?.path) { [weak self] in
             let edit = try await prepare()
             let token = try await localEditor.revertHunk(edit)
-            self.hunkUndo = token
+            self?.hunkUndo = token
         }
     }
 
@@ -176,11 +182,25 @@ extension WorkingCopyModel {
                     return (.succeeded, nil)
                 } catch {
                     await self.changes.refresh().value
-                    self.operationFinished(action, path: path, result: .failure(error))
+                    if let issue = self.operationFinished(action, path: path, result: .failure(error)),
+                       issue.reason == .workingCopyLocked, action != .cleanup {
+                        self.failedLocalEdit = (issue.id, perform)
+                    }
                     let cancelled = error is CancellationError || (error as? SvnError)?.kind == .cancelled
                     return (cancelled ? .cancelled : .failed, nil)
                 }
             }
+        }
+    }
+
+    var canUpgrade: Bool { isManaged && upgrader != nil && operation == nil }
+
+    func upgradeAndRetry(_ issue: CopyIssue) -> Task<Void, Never>? {
+        guard canUpgrade, let upgrader, let upgrade = runLocal(.upgrade, perform: upgrader.upgrade) else { return nil }
+        return Task {
+            await upgrade.value
+            guard !self.issues.contains(where: { $0.action == .upgrade }) else { return }
+            await self.resumeIssue(issue)?.value
         }
     }
 }

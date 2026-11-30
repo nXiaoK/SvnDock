@@ -48,6 +48,7 @@ public final class WorkingCopyModel: Identifiable {
     private let committer: (any Committing)?
     private let updater: (any Updating)?
     let localEditor: (any LocalCopyEditing)?
+    let upgrader: (any UpgradingWorkingCopy)?
     private let localCommitAuthor: String?
     private let store: WorkingCopyStateStore
     let activity: CopyActivity
@@ -64,6 +65,8 @@ public final class WorkingCopyModel: Identifiable {
     @ObservationIgnored private var didRecoverJournal = false
     private var failedCommit: (issue: UUID, intent: CommitIntent)?
     private var failedUpdate: (issue: UUID, revision: Int?)?
+    @ObservationIgnored var failedLocalEdit: (issue: UUID, perform: @MainActor () async throws -> Void)?
+    @ObservationIgnored var onIssue: ((CopyIssue) -> Void)?
     private var unconfirmed: CommitIntent?
 
     private struct CommitIntent: Sendable {
@@ -90,6 +93,7 @@ public final class WorkingCopyModel: Identifiable {
         committer = reader as? any Committing
         updater = reader as? any Updating
         localEditor = reader as? any LocalCopyEditing
+        upgrader = reader as? any UpgradingWorkingCopy
         self.localCommitAuthor = localCommitAuthor
         self.store = store
         self.activity = activity
@@ -154,7 +158,10 @@ public final class WorkingCopyModel: Identifiable {
         requestRefresh()
     }
 
-    public func dismissIssue(_ issue: CopyIssue) { issues.removeAll { $0.id == issue.id } }
+    public func dismissIssue(_ issue: CopyIssue) {
+        issues.removeAll { $0.id == issue.id }
+        if failedLocalEdit?.issue == issue.id { failedLocalEdit = nil }
+    }
 
     public func dismissCommitSummary() { shownCommitSummary = nil }
 
@@ -207,20 +214,63 @@ public final class WorkingCopyModel: Identifiable {
     }
 
     public func canRecover(_ issue: CopyIssue) -> Bool {
+        guard issues.contains(where: { $0.id == issue.id }) else { return false }
         switch issue.recovery {
-        case .retry where issue.action == .commit:
-            operation == nil && failedCommit?.issue == issue.id
-        case .retry where issue.action == .update:
-            canUpdate && failedUpdate?.issue == issue.id
-        case .retry: true
-        case .updateAndRetry: operation == nil && updater != nil && failedCommit?.issue == issue.id
-        default: false
+        case .retry: return canResumeIssue(issue)
+        case .updateAndRetry: return canResumeIssue(issue) && updater != nil && issue.action == .commit
+        case .cleanupAndRetry: return canCleanup && canResumeIssue(issue)
+        case .resolveConflicts: return isManaged
+        case .editAndRetry: return isManaged && issue.action == .commit && changes.acceptsDraftEdits
+        default: return false
         }
     }
 
     @discardableResult
     public func retry(_ issue: CopyIssue, receivePatch: (@MainActor (String) -> Void)? = nil) -> Task<Void, Never>? {
-        guard canRecover(issue), issues.contains(where: { $0.id == issue.id }) else { return nil }
+        guard canRecover(issue) else { return nil }
+        switch issue.recovery {
+        case .resolveConflicts:
+            return showConflicts()
+        case .editAndRetry:
+            setMode(.changes)
+            changes.requestCommitFocus()
+            return nil
+        case .cleanupAndRetry:
+            guard let cleanup = performLocal(.cleanup) else { return nil }
+            return Task {
+                await cleanup.value
+                guard !self.issues.contains(where: { $0.action == .cleanup }) else { return }
+                if issue.action != .cleanup { await self.resumeIssue(issue, receivePatch: receivePatch)?.value }
+            }
+        case .updateAndRetry:
+            guard let intent = failedCommit?.intent, let committer, let updater else { return nil }
+            dismissIssue(issue)
+            return startWrite(.update) {
+                if await self.performUpdate(to: nil, updater: updater), self.canRetry(intent) {
+                    self.write.prepare(.commit, total: intent.paths.count)
+                    await self.performCommit(intent, committer: committer)
+                }
+            }
+        default:
+            return resumeIssue(issue, receivePatch: receivePatch)
+        }
+    }
+
+    func canResumeIssue(_ issue: CopyIssue) -> Bool {
+        guard isManaged, issues.contains(where: { $0.id == issue.id }) else { return false }
+        switch issue.action {
+        case .commit: return operation == nil && failedCommit?.issue == issue.id
+        case .update: return canUpdate && failedUpdate?.issue == issue.id
+        case .compare, .copyPatch: return issue.path != nil
+        case .registerCopy, .checkout, .stopManaging: return false
+        default: return true
+        }
+    }
+
+    func resumeIssue(_ issue: CopyIssue, receivePatch: (@MainActor (String) -> Void)? = nil) -> Task<Void, Never>? {
+        guard canResumeIssue(issue) else { return nil }
+        let localEdit = failedLocalEdit?.issue == issue.id ? failedLocalEdit?.perform : nil
+        if localEdit != nil, operation != nil { return nil }
         dismissIssue(issue)
         switch issue.action {
         case .refresh: return changes.refresh()
@@ -228,14 +278,6 @@ public final class WorkingCopyModel: Identifiable {
         case .commit:
             guard let failedCommit, let committer else { return nil }
             let intent = failedCommit.intent
-            if issue.recovery == .updateAndRetry, let updater {
-                return startWrite(.update) {
-                    if await self.performUpdate(to: nil, updater: updater), self.canRetry(intent) {
-                        self.write.prepare(.commit, total: intent.paths.count)
-                        await self.performCommit(intent, committer: committer)
-                    }
-                }
-            }
             return startWrite(.commit, total: intent.paths.count) { await self.performCommit(intent, committer: committer) }
         case .update:
             return update(to: failedUpdate?.revision)
@@ -248,11 +290,29 @@ public final class WorkingCopyModel: Identifiable {
             if let receivePatch { changes.compare.copyPatch(receivePatch) }
             return nil
         case .add, .revert, .markDeleted, .restoreMissing, .clearMissingAddition, .ignore, .restoreLineEndings,
-             .cleanup, .revertHunk, .undoHunk:
+             .cleanup, .revertHunk, .undoHunk, .upgrade:
+            if let localEdit { return runLocal(issue.action, path: issue.path, perform: localEdit) }
             return changes.refresh()
         case .registerCopy, .checkout, .stopManaging:
             return nil
         }
+    }
+
+    private func showConflicts() -> Task<Void, Never>? {
+        setMode(.changes)
+        dismissOperationDetail()
+        if selectFirstConflict() { return nil }
+        return Task {
+            await self.changes.refresh().value
+            _ = self.selectFirstConflict()
+        }
+    }
+
+    private func selectFirstConflict() -> Bool {
+        guard let path = changes.firstConflict else { return false }
+        changes.revealSection(.conflicts)
+        changes.setSelection([path])
+        return true
     }
 
     @discardableResult
@@ -287,8 +347,7 @@ public final class WorkingCopyModel: Identifiable {
             case .failed(let error):
                 lastCommitResult = .notCommitted(verified: false)
                 if error is CancellationError || (error as? SvnError)?.kind == .cancelled { return (.cancelled, nil) }
-                operationFinished(.commit, result: .failure(error))
-                if let issue = issues.first { failedCommit = (issue.id, intent) }
+                if let issue = operationFinished(.commit, result: .failure(error)) { failedCommit = (issue.id, intent) }
                 return (.failed, nil)
             case .uncertain(let error):
                 unconfirmed = intent
@@ -354,7 +413,7 @@ public final class WorkingCopyModel: Identifiable {
             }
             let stopped = operation?.stage == .stopping
             write.setStage(.refreshingAfterWrite, activity: activity)
-            operationFinished(.update, result: result.map { _ in () })
+            let issue = operationFinished(.update, result: result.map { _ in () })
             await changes.refresh().value
             switch result {
             case .success(let result):
@@ -369,7 +428,7 @@ public final class WorkingCopyModel: Identifiable {
             case .failure(let error):
                 await store.discardUpdateArchive(id)
                 if error is CancellationError || (error as? SvnError)?.kind == .cancelled { return (.cancelled, nil) }
-                if let issue = issues.first(where: { $0.action == .update }) { failedUpdate = (issue.id, revision) }
+                if let issue { failedUpdate = (issue.id, revision) }
                 return (.failed, nil)
             }
         }
@@ -454,17 +513,24 @@ public final class WorkingCopyModel: Identifiable {
         }
     }
 
-    func operationFinished(_ action: ActivityAction, path: ChangePath? = nil, result: Result<Void, any Error>) {
+    @discardableResult
+    func operationFinished(_ action: ActivityAction, path: ChangePath? = nil, result: Result<Void, any Error>) -> CopyIssue? {
+        guard isManaged else { return nil }
         switch result {
         case .success:
-            if issues.contains(where: { $0.action == action && $0.path == path && $0.reason != .lineEndingRecovery }) {
-                issues.removeAll { $0.action == action && $0.path == path && $0.reason != .lineEndingRecovery }
+            for previous in issues where previous.action == action && previous.path == path && previous.reason != .lineEndingRecovery {
+                dismissIssue(previous)
             }
+            return nil
         case .failure(let error):
             guard let issue = CopyIssue(error: error, action: action, path: path,
-                                        conflictCount: counts?.conflicts ?? 0) else { return }
-            issues.removeAll { $0.action == action && $0.path == path && $0.reason == issue.reason }
+                                        conflictCount: counts?.conflicts ?? 0) else { return nil }
+            for previous in issues where previous.action == action && previous.path == path && previous.reason != .lineEndingRecovery {
+                dismissIssue(previous)
+            }
             issues.insert(issue, at: 0)
+            onIssue?(issue)
+            return issue
         }
     }
 

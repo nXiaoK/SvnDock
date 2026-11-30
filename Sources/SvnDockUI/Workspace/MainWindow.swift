@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 struct MainWindow: View {
     let model: AppModel
     var restoresColumns = false
+    var openTerminal: @MainActor (String) -> Bool = TerminalCertificateGuide.open
     @State private var visibility = NavigationSplitViewVisibility.all
     @State private var outlineFocusedCopyID: UUID?
     @State private var revisionCopy: WorkingCopyModel?
@@ -43,6 +44,8 @@ struct MainWindow: View {
         }
         .sheet(item: $revisionCopy) { UpdateRevisionSheet(copy: $0) }
         .sheet(item: managementSheet) { management($0) }
+        .sheet(item: signInPrompt) { SignInSheet(prompt: $0, credentials: model.credentials) }
+        .sheet(item: recoverySheet) { recovery($0) }
         .sheet(item: localConfirmation) { request in
             if let copy = model.selected {
                 CopyConfirmationSheet(title: "\(LocalEditCopy.verb(request.action)) \(DesignFormat.count(request.itemCount)) 个项目？",
@@ -127,15 +130,39 @@ struct MainWindow: View {
     }
 
     private var workspaceIssues: some View {
-        CopyIssueBanner(issues: model.workspaceIssues, canRecover: { $0.recovery == .copyDetails },
-                        recover: { WorkspaceCopy.copyToPasteboard($0.detail) }, dismiss: model.dismissWorkspaceIssue)
+        CopyIssueBanner(issues: model.workspaceIssues, canRecover: { model.canRecover($0) },
+                        recover: { model.recover($0, receiveText: WorkspaceCopy.copyToPasteboard) },
+                        dismiss: model.dismissWorkspaceIssue)
+    }
+
+    private var signInPrompt: Binding<SignInPrompt?> {
+        Binding(get: { model.credentials.prompt }, set: { if $0 == nil, model.credentials.prompt != nil { model.credentials.dismiss() } })
+    }
+
+    private var recoverySheet: Binding<WorkspaceRecoverySheet?> {
+        Binding(get: { model.recoverySheet }, set: { if $0 == nil { model.dismissRecoverySheet() } })
+    }
+
+    @ViewBuilder
+    private func recovery(_ sheet: WorkspaceRecoverySheet) -> some View {
+        switch sheet {
+        case .certificate(let help):
+            CertificateHelpSheet(model: model, help: help, openTerminal: openTerminal)
+        case .svnSettings(let issue):
+            SvnSettingsSheet(model: model, issue: issue)
+        case .upgrade(let prompt):
+            CopyConfirmationSheet(title: "升级 1 个工作副本？",
+                                  explanation: "“\(prompt.copyName)”的工作副本格式将升级。此更改无法撤销，旧版 SVN 可能无法再读取它。",
+                                  actionTitle: "升级工作副本", confirm: { model.upgrade(prompt) },
+                                  dismiss: model.dismissRecoverySheet)
+        }
     }
 
     @ViewBuilder
     private var content: some View {
         if let copy = model.selected {
             if copy.mode == .changes {
-                ChangesPane(copy: copy) { focused in
+                ChangesPane(copy: copy, app: model) { focused in
                     if focused { outlineFocusedCopyID = copy.id }
                     else if outlineFocusedCopyID == copy.id { outlineFocusedCopyID = nil }
                 }
@@ -143,7 +170,7 @@ struct MainWindow: View {
             } else {
                 VStack(spacing: 0) {
                     PaneHeader(WorkspaceCopy.history) { EmptyView() }
-                    CopyIssueBanner(copy: copy)
+                    CopyIssueBanner(copy: copy, app: model)
                     EmptyState("历史暂不可用", symbol: "clock")
                 }
             }

@@ -169,7 +169,7 @@ public enum CommitVerification: Sendable { case committed(revision: Int), notCom
 
 - 默认不传任何凭据，使用 svn 自己的缓存（钥匙串）。
 - 登录：`svn info <仓库根> --username <u> --password-from-stdin --non-interactive`。
-  选择“记住”时不加 `--no-auth-cache`，由 svn 写入钥匙串；不记住时加 `--no-auth-cache`，
+  选择“记住”时指定钥匙串后端，并禁止 svn 回退到明文密码文件；不记住时加 `--no-auth-cache`，
   并把凭据放进内存中的 `SessionCredentialStore`，此后对该仓库的网络命令都带 `--username` 与 `--password-from-stdin`。
 - 因为标准输入要留给密码，提交说明改为写入权限 0600 的私有临时文件并用 `--file` 传入，命令结束即删除。
 - 密码不出现在参数、环境变量、日志和任何持久化文件里。

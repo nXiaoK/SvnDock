@@ -140,6 +140,12 @@ public struct SvnClient: Sendable {
         return try result.parse(SVNXMLParser.parseInfo)
     }
 
+    public func interactiveRepositoryInfo(at repository: URL) throws(SvnError) -> [String] {
+        let target = try Self.repositoryArgument(repository, at: .head)
+        let configuration = configDirectory.map { ["--config-dir", $0.path] } ?? []
+        return [executableURL.path, "info"] + configuration + ["--", target]
+    }
+
     func run(_ operation: SVNOperationKind, in copy: WorkingCopy, paths: [RelativePath] = [],
              network: Bool = false, credentials: SvnCredentials? = nil, username: String? = nil,
              onOutput: (@Sendable (ProcessOutputChunk) -> Void)? = nil) async throws(SvnError) -> SvnInvocationResult {
@@ -253,7 +259,14 @@ public struct SvnClient: Sendable {
                 throw SvnError(kind: .other, detail: "invalid SVN credential input")
             }
             flags.append("--password-from-stdin")
-            if !remember && !disablePasswordStores { flags.append("--no-auth-cache") }
+            if !disablePasswordStores {
+                if remember {
+                    flags += ["--config-option", "config:auth:password-stores=keychain",
+                              "--config-option", "servers:global:store-plaintext-passwords=no"]
+                } else {
+                    flags.append("--no-auth-cache")
+                }
+            }
             input = Data((credentials.password + "\n").utf8)
         }
         var arguments = invocation.arguments

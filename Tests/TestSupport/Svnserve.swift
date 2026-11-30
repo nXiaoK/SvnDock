@@ -4,6 +4,7 @@ import SvnKit
 
 extension Fixture {
     public func withSvnserve<Value: Sendable>(
+        isolation: isolated (any Actor)? = #isolation,
         _ body: (URL) async throws -> Value
     ) async throws -> Value {
         let svn = try SVNExecutableLocator().locate()

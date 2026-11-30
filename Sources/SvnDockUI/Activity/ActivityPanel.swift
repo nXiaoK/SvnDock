@@ -185,6 +185,7 @@ enum ActivityCopy {
         case .registerCopy: "添加工作副本"
         case .checkout: "检出"
         case .stopManaging: "停止管理"
+        case .upgrade: "升级工作副本"
         }
     }
 

@@ -27,6 +27,34 @@ public actor WorkingCopyEngine {
         try await lane.withRead { try await self.validateRoot() }
     }
 
+    public func upgrade() async throws {
+        try await lane.withWrite { try await self.upgradeIfNeeded() }
+    }
+
+    private func upgradeIfNeeded() async throws {
+        let physical = Self.physicalPath(copy.localPath)
+        var root = stat()
+        guard lstat(physical, &root) == 0, root.st_mode & S_IFMT == S_IFDIR else {
+            throw SvnError(kind: .notAWorkingCopy)
+        }
+        do {
+            _ = try await validateRoot()
+            return
+        } catch let failure as SvnError where failure.kind == .workingCopyFormatUnsupported {
+            var current = stat()
+            var admin = stat()
+            guard physical == Self.physicalPath(copy.localPath),
+                  lstat(physical, &current) == 0, current.st_dev == root.st_dev, current.st_ino == root.st_ino,
+                  lstat(physical + "/.svn", &admin) == 0, admin.st_mode & S_IFMT == S_IFDIR,
+                  identity.map({ $0.device == current.st_dev && $0.inode == current.st_ino }) != false else {
+                throw SvnError(kind: .changedOnDisk)
+            }
+            _ = try await client.run(.upgrade, in: copy)
+            _ = try await validateRoot()
+            observedStatus = nil
+        }
+    }
+
     public func status(includeIgnored: Bool = false) async throws -> StatusSnapshot {
         try await statusWithInfo(includeIgnored: includeIgnored).snapshot
     }

@@ -16,6 +16,23 @@ public struct SvnError: Error, Sendable {
     // A signal can interrupt a transaction even without a diagnostic code.
     let interrupted: Bool
 
+    public var authenticationRealm: String? {
+        guard [.authenticationRequired, .authenticationFailed, .forbidden].contains(kind) else { return nil }
+        return extraction(Self.realmPattern)
+    }
+
+    public var lockOwner: String? {
+        guard kind == .lockedByOther else { return nil }
+        return extraction(Self.lockOwnerPattern)
+    }
+
+    public var hookOutput: String? {
+        guard kind == .hookRejected else { return nil }
+        let lines = detail.split(whereSeparator: \.isNewline)
+        let output = lines.drop(while: { $0.hasPrefix("svn:") }).joined(separator: "\n")
+        return output.isEmpty ? nil : output
+    }
+
     init(kind: Kind, codes: [Int] = [], paths: [RelativePath] = [], detail: String = "",
          invocationID: UUID = UUID(), interrupted: Bool = false) {
         self.kind = kind
@@ -46,6 +63,16 @@ public struct SvnError: Error, Sendable {
     }
 
     private static let codePattern = try? NSRegularExpression(pattern: #"(?m)^(?:svn: )?E([0-9]{6}):"#)
+    private static let realmPattern = try? NSRegularExpression(pattern: #"(?im)\b(?:authentication realm|realm):[ \t]*([^\r\n]+)"#)
+    private static let lockOwnerPattern = try? NSRegularExpression(pattern: #"(?i)\b(?:lock owned by|locked by user|locked by)\s+'([^']+)'"#)
+
+    private func extraction(_ pattern: NSRegularExpression?) -> String? {
+        let range = NSRange(detail.startIndex..., in: detail)
+        guard let match = pattern?.firstMatch(in: detail, range: range),
+              let value = Range(match.range(at: 1), in: detail) else { return nil }
+        let trimmed = detail[value].trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
 
     static func errorCodes(in text: String) -> [Int] {
         let range = NSRange(text.startIndex..., in: text)

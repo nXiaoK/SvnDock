@@ -49,6 +49,21 @@ struct WorkingCopyEngineWriteTests {
         try await engine.cleanup()
     }
 
+    @Test func upgradesOnlyWhenSVNReportsAnUnsupportedFormatAndRechecksTheRoot() async throws {
+        let fixture = try await Sandbox().fixture(.unicode)
+        let runner = UpgradeFixtureRunner()
+        let log = DefaultSvnLog(directory: fixture.sandbox.paths.logs)
+        let client = try makeClient(fixture.sandbox, log: log, runner: runner)
+        let engine = WorkingCopyEngine(root: fixture.workingCopy, id: UUID(), client: client)
+        let localEdit = fixture.workingCopy.appendingPathComponent("at@sign.txt")
+        let bytes = try Data(contentsOf: localEdit)
+        try await engine.upgrade()
+        try await engine.upgrade()
+        #expect(try await engine.info().revision == 1)
+        #expect(await log.entries().map(\.command) == ["info", "upgrade", "info", "info", "info"])
+        #expect(try Data(contentsOf: localEdit) == bytes)
+    }
+
     @Test func ignoreAndShallowDirectoryRevertPreserveUnrelatedChildren() async throws {
         let fixture = try await Sandbox().fixture(.incoming)
         let engine = try makeWriteEngine(fixture)
@@ -238,6 +253,20 @@ struct WorkingCopyEngineWriteTests {
         #expect(command.arguments.contains("--password-from-stdin"))
         #expect(command.arguments.contains("<private file>"))
         #expect(!command.arguments.contains("fixture-password"))
+    }
+}
+
+private actor UpgradeFixtureRunner: ProcessRunning {
+    private var needsUpgrade = true
+
+    func run(_ invocation: ProcessInvocation) async throws -> ProcessResult {
+        if invocation.arguments.first == "info", needsUpgrade {
+            return .init(terminationStatus: 1, terminationReason: .exit, standardOutput: Data(),
+                         standardError: Data("svn: E155036: Fixture format requires upgrade\n".utf8))
+        }
+        let result = try await ProcessRunner().run(invocation)
+        if invocation.arguments.first == "upgrade", result.succeeded { needsUpgrade = false }
+        return result
     }
 }
 

@@ -233,6 +233,11 @@ public struct SVNCommandBuilder: Sendable {
             appendCommonOptions(to: &arguments)
             arguments.append(contentsOf: ["--", "."])
 
+        case .upgrade:
+            arguments = ["upgrade"]
+            appendCommonOptions(to: &arguments)
+            arguments.append(contentsOf: ["--", "."])
+
         case let .diff(paths, depth):
             // Side-by-side presentation relies on Subversion's unified diff
             // grammar, regardless of any external diff command in user config.
