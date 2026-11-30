@@ -7,10 +7,17 @@ let strict: [SwiftSetting] = [.unsafeFlags(["-strict-concurrency=complete", "-wa
 let package = Package(
     name: "SvnDock",
     platforms: [.macOS(.v14)],
-    products: [.library(name: "SvnKit", targets: ["SvnKit"])],
+    products: [
+        .library(name: "SvnKit", targets: ["SvnKit"]),
+        .library(name: "SvnDockShared", targets: ["SvnDockShared"])
+    ],
     targets: [
         .target(name: "SvnKit", swiftSettings: strict),
-        .testTarget(name: "SvnKitTests", dependencies: ["SvnKit"], swiftSettings: strict)
+        .target(name: "SvnDockShared", swiftSettings: strict),
+        .target(name: "TestSupport", dependencies: ["SvnKit", "SvnDockShared"],
+                path: "Tests/TestSupport", swiftSettings: strict),
+        .testTarget(name: "SvnKitTests", dependencies: ["SvnKit", "SvnDockShared", "TestSupport"],
+                    swiftSettings: strict)
     ],
     swiftLanguageModes: [.v6]
 )

@@ -25,7 +25,8 @@ class Sandbox:
         self.url = "file://" + self.repo
 
     def svn(self, *args, cwd=None, check=True):
-        cmd = [SVN, "--non-interactive", "--config-dir", self.config, *args]
+        cmd = [SVN, "--non-interactive", "--config-dir", self.config, "--username", "fixture",
+               "--config-option", "config:auth:password-stores=", "--no-auth-cache", *args]
         return subprocess.run(cmd, cwd=cwd, check=check, capture_output=True, text=True)
 
     def checkout(self, name, subpath=""):

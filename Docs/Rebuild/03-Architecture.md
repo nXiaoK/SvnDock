@@ -236,7 +236,8 @@ WorkingCopyModel                             每个工作副本一个，存活�
 | 偏好 | `UserDefaults` | 仅小的标量 |
 | 日志 | `~/Library/Logs/SvnDock/` | 文本 |
 
-所有路径来自注入的 `AppPaths`。测试必须注入临时目录；在测试进程里使用默认路径会触发断言失败。
+所有路径来自注入的 `AppPaths`。A3 在 `SvnDockShared` 中建立路径值类型，供测试沙盒注入；
+引擎只接收自己需要的目录。测试必须注入临时目录；在测试进程里使用默认路径会触发断言失败。
 
 迁移：首次启动读取旧的 `registered-roots.json`（7 个工作副本的 id、路径、显示名）写入新登记表；
 旧草稿和旧缓存不迁移。旧共享文件的清理见 05。
@@ -301,7 +302,8 @@ BASE 的行尾符全部是同一种 X；工作文件的行尾符全部是另一�
 
 - 测试框架：新测试可用 Swift Testing 或 XCTest，旧 Core 测试保持 XCTest；一个 `swift test` 全部运行。
 - 隔离：`TestSupport.Sandbox` 提供临时根目录、`AppPaths`、私有 `svn --config-dir`；测试不依赖执行顺序，
-  不依赖真实时间之外的等待（需要等待时等待事件，不轮询）。
+  不依赖真实时间之外的等待（需要等待时等待事件，不轮询）。`Scripts/test.sh` 用 macOS 沙盒拒绝测试及
+  其子进程访问真实应用数据、偏好、svn 配置和钥匙串，并用临时探针自检读写拦截，避免检查真实文件本身。
 - 夹具：`Scripts/fixtures/make-fixtures.py` 的五个场景是验收基准；`TestSupport` 提供同名的 Swift 入口
   （可直接调用脚本或用 Swift 重写，但必须产生相同的 `expected.json` 语义）。
 - **界面快照**：`TestSupport.WindowSnapshot` 在测试进程里创建离屏 `NSWindow`（内容为真实视图加真实模型，
