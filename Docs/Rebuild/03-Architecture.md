@@ -16,7 +16,7 @@ Tests/
 App/
   SvnDock/                    应用目标：@main、Scene、菜单命令、Info.plist、Assets
   FinderExtension/            Finder Sync 扩展目标（M5）
-project.yml                   XcodeGen：应用与扩展两个目标，链接根包的产品
+project.yml                   XcodeGen：M0 仅应用壳，M5 加入扩展；业务目标链接根包产品
 Scripts/                      build.sh、test.sh、package.sh、fixtures/
 Legacy/                       旧实现，只读参考（M6 删除）
 Docs/
@@ -288,11 +288,13 @@ BASE 的行尾符全部是同一种 X；工作文件的行尾符全部是另一�
 - `Scripts/build.sh`：`xcodegen generate` 后 `xcodebuild`（Release，`CODE_SIGN_STYLE=Manual`、`CODE_SIGN_IDENTITY=-`、
   Hardened Runtime）。应用不带 App Group 权利；扩展使用沙盒加
   `com.apple.security.temporary-exception.files.home-relative-path.read-write = /Library/Application Support/SvnDock/`。
-  Release 构建不得带 `get-task-allow`。
+  Release 构建不得带 `get-task-allow`。构建在隔离环境中运行，禁止 Launch Services 登记与执行策略例外。
+  若 Xcode 把唯一受到阻止的登记步骤报告为错误，脚本在核验产物签名和内嵌修订后仍输出构建路径。
 - `Scripts/package.sh`：只从干净的已提交源码构建，输出 `dist/SvnDock-<version>-<rev>-<arch>/`
   （`SvnDock.app`、`ditto` 生成的 ZIP、`SHA256SUMS`、`package.json`），并校验架构、签名、内嵌修订号、解压后的签名。
   不安装、不覆盖已有包。
 - `Scripts/test.sh`：设置 `DEVELOPER_DIR`（Xcode 27.2）后运行 `swift test`；这是本机和 CI 唯一的测试入口。
+- M0 应用壳的 `--self-check` 打印 App 版本、构建号与检测到的 svn 可执行路径，不启动 svn、窗口或共享存储。
 - Bundle ID 保持 `com.svndock.app` 与 `com.svndock.app.finder`，URL scheme 保持 `svndock`。
 - 删除：`build-local-signed-app.sh`、`build-release-app.sh`、`package-dist.sh`、`test-app-regressions.sh`、
   `test-finder-regressions.sh`、`check-test-registration.py` 及其辅助脚本；同步更新 `AGENTS.md` 中的脚本名。

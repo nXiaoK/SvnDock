@@ -17,8 +17,8 @@
   `rebuild/v1` (never `main`) with a normal push when the milestone is done,
   and package only from milestone M1 onward. Milestone M0 produces no package.
 - `Legacy/` is read-only reference material. No target may compile or import it.
-- When a build or test script is replaced, update the script names in this
-  file in the same commit.
+- Run tests through `Scripts/test.sh` and build through `Scripts/build.sh`.
+  When replacing a build or test script, update these names in the same commit.
 
 ## Automatic Git commits
 
@@ -50,14 +50,13 @@
   Then package the committed source and push the completed work without asking
   for confirmation. For multiple related changes in one task, package the final
   revision and perform one push after all relevant checks succeed.
-- Use `Scripts/package-dist.sh` for the current Mac architecture. It builds
-  committed source through `build-release-app.sh`, creates
+- Use `Scripts/package.sh` for the current Mac architecture. It builds
+  committed source through `Scripts/build.sh`, creates
   `dist/SvnDock-<version>-<revision>-<arch>/` with the App, a `ditto` ZIP,
-  `SHA256SUMS` and source metadata, and verifies the package. Use an isolated
+  `SHA256SUMS` and `package.json`, and verifies the package. Use an isolated
   clean checkout when unrelated changes are present. Preserve existing packages
-  and never commit build artifacts. Package cleanup is opt-in: use `--keep N`
-  only when the user asks to remove older packages.
-- Check the package's architecture, App and Finder extension signatures, and
+  and never commit build artifacts.
+- Check the package's architecture, App and any embedded Finder extension signatures, and
   embedded source revision. Verify the ZIP can be extracted with its App
   signature intact. Package the intended committed code only; preserve unrelated
   uncommitted changes and use an isolated checkout when needed. Rebuild if the
