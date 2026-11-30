@@ -6,10 +6,15 @@ public actor WorkingCopyEngine {
     let client: SvnClient
     let lane = WorkingCopyLane()
     private var identity: Identity?
+    let stateFile: URL?
+    var classificationState: ClassificationState
+    var observedStatus: StatusSnapshot?
 
-    public init(root: URL, id: WorkingCopyID, client: SvnClient) {
+    public init(root: URL, id: WorkingCopyID, client: SvnClient, stateFile: URL? = nil) {
         copy = WorkingCopy(id: id, localPath: root)
         self.client = client
+        self.stateFile = stateFile
+        classificationState = ClassificationState.load(from: stateFile)
     }
 
     public func info() async throws -> WorkingCopyInfo {
@@ -18,8 +23,7 @@ public actor WorkingCopyEngine {
 
     public func status(includeIgnored: Bool = false) async throws -> StatusSnapshot {
         try await lane.withRead {
-            _ = try await self.validateRoot()
-            return try await self.client.status(in: self.copy, options: .init(includeIgnored: includeIgnored, ignoreExternals: true))
+            try await self.scanStatus(includeIgnored: includeIgnored)
         }
     }
 

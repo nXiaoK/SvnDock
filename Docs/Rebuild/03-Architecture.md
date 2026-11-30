@@ -122,7 +122,8 @@ public enum ChangeNature: Sendable, Codable, Equatable {
   输出里出现（且带文本块）的文件是 `content` 候选；没有出现的是 `lineEndingsOnly`。
   对候选再按批执行一次带 `-w` 的 diff 区分 `whitespaceOnly`。永远传显式文件列表。
 - 缓存：键为（相对路径、文件大小、修改时间、inode、BASE 修订），值为 `ChangeNature`，随工作副本状态一起落盘。
-  刷新时只对键变化的文件重新分类。
+  刷新时只对键变化的文件重新分类。分类以一次已观测的状态为准，先读状态再分类；重启后先刷新状态以校验 BASE，
+  命中已有分类的文件无需再执行 diff。属性改动始终保留为实际变更，无法判定的结果不会写入缓存。
 - 预算：夹具 `eol-noise`（1,974 个已修改文件）冷启动分类 ≤ 3 s；命中缓存时不启动任何进程。
 
 ### 3.5 错误

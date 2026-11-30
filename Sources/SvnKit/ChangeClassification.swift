@@ -1,0 +1,216 @@
+import Darwin
+import Foundation
+
+public enum ChangeNature: String, Sendable, Codable {
+    case content, whitespaceOnly, lineEndingsOnly, propertiesOnly, unknown
+}
+
+struct ClassificationState: Codable, Sendable {
+    struct Entry: Codable, Sendable {
+        let fingerprint: Fingerprint
+        let nature: ChangeNature
+    }
+
+    struct Fingerprint: Equatable, Codable, Sendable {
+        let size: Int64
+        let modifiedSeconds: Int
+        let modifiedNanoseconds: Int
+        let inode: UInt64
+        let baseRevision: Int
+
+        init?(root: String, path: RelativePath, baseRevision: Int) {
+            var file = stat()
+            guard lstat(root + "/" + path.value, &file) == 0, file.st_mode & S_IFMT == S_IFREG else { return nil }
+            size = file.st_size
+            modifiedSeconds = file.st_mtimespec.tv_sec
+            modifiedNanoseconds = file.st_mtimespec.tv_nsec
+            inode = file.st_ino
+            self.baseRevision = baseRevision
+        }
+    }
+
+    var schemaVersion = 1
+    var status: StatusSnapshot?
+    var entries: [RelativePath: Entry] = [:]
+
+    static func load(from url: URL?) -> Self {
+        guard let url, let data = try? Data(contentsOf: url),
+              let state = try? JSONDecoder().decode(Self.self, from: data), state.schemaVersion == 1 else {
+            return .init()
+        }
+        return state
+    }
+
+    func save(to url: URL?) throws {
+        guard let url else { return }
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        try JSONEncoder().encode(self).write(to: url, options: .atomic)
+    }
+}
+
+extension WorkingCopyEngine {
+    public func cachedStatus() -> StatusSnapshot? { classificationState.status }
+
+    public func classify(_ paths: [RelativePath]) async throws -> [RelativePath: ChangeNature] {
+        guard !paths.isEmpty else { return [:] }
+        return try await lane.withRead { try await self.classifyWithinLease(paths) }
+    }
+
+    func scanStatus(includeIgnored: Bool = false) async throws -> StatusSnapshot {
+        _ = try await validateRoot()
+        let snapshot = try await client.status(in: copy, options: .init(includeIgnored: includeIgnored, ignoreExternals: true))
+        observedStatus = snapshot
+        return snapshot
+    }
+
+    private func classifyWithinLease(_ paths: [RelativePath]) async throws -> [RelativePath: ChangeNature] {
+        let snapshot: StatusSnapshot
+        if let observedStatus { snapshot = observedStatus } else { snapshot = try await scanStatus() }
+
+        let statuses = Dictionary(snapshot.entries.compactMap { entry in
+            entry.relativePath.map { ($0, entry) }
+        }, uniquingKeysWith: { first, _ in first })
+        let root = copy.canonicalPath
+        let physicalRoot = Self.physicalPath(copy.localPath)
+        var safeDirectories: [RelativePath: Bool] = [:]
+        var fingerprints: [RelativePath: ClassificationState.Fingerprint] = [:]
+        var result: [RelativePath: ChangeNature] = [:]
+        var uncached: [RelativePath] = []
+
+        for path in Set(paths) {
+            try Task.checkCancellation()
+            guard let entry = statuses[path], !entry.isTreeConflicted,
+                  entry.propertyStatus != .conflicted, entry.isFileExternal != true else { continue }
+            if (entry.status == .normal || entry.status == .none) && entry.propertyStatus == .modified {
+                result[path] = .propertiesOnly
+                continue
+            }
+            guard entry.status == .modified, entry.kind == .file, let parent = path.parent,
+                  let revision = entry.revision else { continue }
+            let safe = safeDirectories[parent] ?? SVNPath.contains(
+                Self.physicalPath(copy.localPath.appendingPathComponent(parent.value)), under: physicalRoot
+            )
+            safeDirectories[parent] = safe
+            guard safe, let fingerprint = ClassificationState.Fingerprint(root: root, path: path, baseRevision: revision) else {
+                result[path] = .unknown
+                continue
+            }
+            if let stored = classificationState.entries[path], stored.fingerprint == fingerprint {
+                result[path] = Self.includingProperties(stored.nature, entry: entry)
+            } else {
+                fingerprints[path] = fingerprint
+                uncached.append(path)
+            }
+        }
+
+        var cacheChanged = classificationState.status?.scannedAt != snapshot.scannedAt
+        let evaluated = try await classifyUncached(uncached.sorted { $0.value < $1.value })
+        for path in uncached {
+            guard let fingerprint = fingerprints[path], let entry = statuses[path],
+                  fingerprint == ClassificationState.Fingerprint(root: root, path: path, baseRevision: fingerprint.baseRevision)
+            else {
+                result[path] = .unknown
+                continue
+            }
+            let nature = evaluated[path, default: .unknown]
+            result[path] = Self.includingProperties(nature, entry: entry)
+            if nature != .unknown {
+                classificationState.entries[path] = .init(fingerprint: fingerprint, nature: nature)
+                cacheChanged = true
+            }
+        }
+        if cacheChanged {
+            classificationState.entries = classificationState.entries.filter { statuses[$0.key]?.status == .modified }
+            classificationState.status = snapshot
+            try classificationState.save(to: stateFile)
+        }
+        return result
+    }
+
+    private func classifyUncached(_ paths: [RelativePath]) async throws -> [RelativePath: ChangeNature] {
+        let first = try await diffKinds(paths, ignoringWhitespace: false)
+        let candidates = paths.filter { first[$0] == .text }
+        let second = try await diffKinds(candidates, ignoringWhitespace: true)
+        return Dictionary(uniqueKeysWithValues: paths.map { path in
+            let nature: ChangeNature
+            switch first[path] {
+            case .text:
+                switch second[path] {
+                case .text: nature = .content
+                case .binary, .unavailable: nature = .unknown
+                case nil: nature = .whitespaceOnly
+                }
+            case .binary, .unavailable: nature = .unknown
+            case nil: nature = .lineEndingsOnly
+            }
+            return (path, nature)
+        })
+    }
+
+    private enum PatchKind { case text, binary, unavailable }
+
+    private func diffKinds(_ paths: [RelativePath], ignoringWhitespace: Bool) async throws -> [RelativePath: PatchKind] {
+        var result: [RelativePath: PatchKind] = [:]
+        for batch in Self.diffBatches(paths) {
+            do {
+                let found = try await classificationDiff(batch, ignoringWhitespace: ignoringWhitespace)
+                result.merge(found, uniquingKeysWith: { _, new in new })
+            } catch let error as SvnError where error.kind != .cancelled {
+                // An incomplete diff is never evidence that the working bytes match.
+                for path in batch { result[path] = .unavailable }
+            }
+        }
+        return result
+    }
+
+    private func classificationDiff(_ paths: [RelativePath],
+                                    ignoringWhitespace: Bool) async throws -> [RelativePath: PatchKind] {
+        let response = try await client.run(
+            .classifiedDiff(paths: paths.map(\.value), ignoringWhitespace: ignoringWhitespace), in: copy, paths: paths
+        )
+        let expected = Set(paths)
+        var current: RelativePath?
+        var kinds: [RelativePath: PatchKind] = [:]
+        for line in response.process.standardOutput.split(separator: 0x0a) {
+            if line.starts(with: "Index: ".utf8) {
+                let token = String(decoding: line.dropFirst(7), as: UTF8.self)
+                let relative = try? RelativePath(token.hasPrefix("./") ? String(token.dropFirst(2)) : token)
+                guard let relative, expected.contains(relative) else {
+                    throw SvnError(kind: .other, paths: paths, invocationID: response.id)
+                }
+                current = relative
+            } else if let current, line.starts(with: "@@ -".utf8) {
+                kinds[current] = .text
+            } else if let current, line.starts(with: "Cannot display:".utf8) {
+                kinds[current] = .binary
+            }
+        }
+        if current == nil && !response.process.standardOutput.isEmpty {
+            throw SvnError(kind: .other, paths: paths, invocationID: response.id)
+        }
+        return kinds
+    }
+
+    private static func includingProperties(_ nature: ChangeNature, entry: StatusEntry) -> ChangeNature {
+        nature == .lineEndingsOnly && entry.propertyStatus == .modified ? .propertiesOnly : nature
+    }
+
+    static func diffBatches(_ paths: [RelativePath]) -> [[RelativePath]] {
+        var batches: [[RelativePath]] = []
+        var current: [RelativePath] = []
+        var bytes = 0
+        for path in paths {
+            let size = path.value.utf8.count + 1
+            if current.count == 400 || (!current.isEmpty && bytes + size > 64_000) {
+                batches.append(current)
+                current = []
+                bytes = 0
+            }
+            current.append(path)
+            bytes += size
+        }
+        if !current.isEmpty { batches.append(current) }
+        return batches
+    }
+}
