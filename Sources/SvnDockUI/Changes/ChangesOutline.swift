@@ -1,0 +1,398 @@
+import AppKit
+import SwiftUI
+import SvnDockFeatures
+
+struct ChangesOutline: NSViewRepresentable {
+    let model: ChangesModel
+    let projection: ChangesProjection
+    let phase: ChangesModel.Phase
+    let selection: Set<ChangePath>
+    let expansion: [ChangeNodeID: Bool]
+    let workingCopyURL: URL
+
+    func makeCoordinator() -> Coordinator { Coordinator(model: model, workingCopyURL: workingCopyURL) }
+
+    func makeNSView(context: Context) -> NSScrollView { context.coordinator.makeScrollView() }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.update(projection, phase: phase, selection: selection, expansion: expansion,
+                                   tree: model.style == .tree)
+    }
+
+    static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
+        coordinator.detach()
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
+        private final class Item: NSObject {
+            let id: ChangeNodeID
+            var content: ChangeOutlineNode.Content
+            weak var parent: Item?
+            var children: [Item] = []
+
+            init(_ node: ChangeOutlineNode, parent: Item?) {
+                id = node.id
+                content = node.content
+                self.parent = parent
+            }
+
+            var isSection: Bool {
+                if case .section = content { return true }
+                return false
+            }
+
+            func hasAncestor(in ids: Set<ChangeNodeID>) -> Bool {
+                var ancestor = parent
+                while let item = ancestor {
+                    if ids.contains(item.id) { return true }
+                    ancestor = item.parent
+                }
+                return false
+            }
+        }
+
+        private let model: ChangesModel
+        private let workingCopyURL: URL
+        private weak var scroll: NSScrollView?
+        private weak var outline: ChangesOutlineTable?
+        private var roots: [Item] = []
+        private var items: [ChangeNodeID: Item] = [:]
+        private var projectionID: UUID?
+        private var currentFilter = ""
+        private var phase: ChangesModel.Phase = .idle
+        private var updating = false
+        private var collapsing = false
+
+        init(model: ChangesModel, workingCopyURL: URL) {
+            self.model = model
+            self.workingCopyURL = workingCopyURL
+        }
+
+        func makeScrollView() -> NSScrollView {
+            let table = ChangesOutlineTable()
+            table.autoresizingMask = [.width]
+            table.style = .plain
+            table.headerView = nil
+            table.allowsMultipleSelection = true
+            table.allowsEmptySelection = true
+            table.allowsColumnReordering = false
+            table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+            table.floatsGroupRows = false
+            table.intercellSpacing = .zero
+            table.rowHeight = DesignMetrics.fileRowHeight
+            table.backgroundColor = .textBackgroundColor
+            table.setAccessibilityLabel("变更列表")
+            table.setAccessibilityIdentifier("changes-outline")
+            let column = NSTableColumn(identifier: .init("changes"))
+            column.resizingMask = .autoresizingMask
+            table.addTableColumn(column)
+            table.outlineTableColumn = column
+            table.autoresizesOutlineColumn = false
+            table.dataSource = self
+            table.delegate = self
+            table.rowMenu = { [weak self] row in self?.makeMenu(for: row) }
+
+            let scroll = NSScrollView()
+            scroll.borderType = .noBorder
+            scroll.hasVerticalScroller = true
+            scroll.autohidesScrollers = true
+            scroll.automaticallyAdjustsContentInsets = false
+            scroll.backgroundColor = .textBackgroundColor
+            scroll.documentView = table
+            scroll.contentView.postsBoundsChangedNotifications = true
+            let center = NotificationCenter.default
+            center.addObserver(self, selector: #selector(didScroll), name: NSView.boundsDidChangeNotification,
+                               object: scroll.contentView)
+            center.addObserver(self, selector: #selector(didEndScrolling), name: NSScrollView.didEndLiveScrollNotification,
+                               object: scroll)
+            self.scroll = scroll
+            outline = table
+            return scroll
+        }
+
+        func detach() {
+            NotificationCenter.default.removeObserver(self)
+            // The stored anchor may already belong to a newer filter or pane.
+            if currentFilter == model.outline.filter { model.rememberScroll(anchor, persist: true) }
+        }
+
+        func update(_ projection: ChangesProjection, phase: ChangesModel.Phase,
+                    selection: Set<ChangePath>, expansion: [ChangeNodeID: Bool], tree: Bool) {
+            guard let outline else { return }
+            updating = true
+            defer { updating = false }
+            let targetAnchor = model.scrollAnchor
+            let filterChanged = currentFilter != projection.filter
+            currentFilter = projection.filter
+            let indentation = tree ? DesignMetrics.medium : 0
+            let indentationChanged = outline.indentationPerLevel != indentation
+            if indentationChanged { outline.indentationPerLevel = indentation }
+
+            let phaseChanged = self.phase != phase
+            self.phase = phase
+            let projectionChanged = projectionID != projection.id
+            if projectionChanged {
+                apply(projection.roots, to: outline)
+                projectionID = projection.id
+            }
+            if phaseChanged, let changes = items[.section(.changes)], outline.row(forItem: changes) >= 0 {
+                outline.reloadItem(changes)
+            }
+
+            let movedExpansion = syncExpansion(outline, selection: selection, expansion: expansion)
+            if indentationChanged {
+                let rows = outline.rows(in: outline.visibleRect)
+                if rows.length > 0 {
+                    outline.reloadData(forRowIndexes: IndexSet(integersIn: rows.location..<(rows.location + rows.length)),
+                                       columnIndexes: IndexSet(integer: 0))
+                }
+            }
+            let indexes = IndexSet(selection.compactMap { path in
+                guard let item = items[.path(path)] else { return nil }
+                let row = outline.row(forItem: item)
+                return row >= 0 ? row : nil
+            })
+            if indexes != outline.selectedRowIndexes { outline.selectRowIndexes(indexes, byExtendingSelection: false) }
+            if filterChanged || projectionChanged || movedExpansion { restoreScroll(targetAnchor) }
+        }
+
+        /// Keep AppKit item identities when paths survive. Replace only the
+        /// affected child lists, then restore any visible selection and anchor.
+        private func apply(_ nodes: [ChangeOutlineNode], to outline: NSOutlineView) {
+            let oldRoots = roots.map(\.id)
+            var changedLists: [Item] = []
+            var changedRows: [Item] = []
+            var nextItems: [ChangeNodeID: Item] = [:]
+            func merge(_ node: ChangeOutlineNode, parent: Item?) -> Item {
+                // AppKit can still reference the old branch during a reload.
+                // Give a moved path a new item while keeping its model identity.
+                let reused = items[node.id].flatMap { $0.parent?.id == parent?.id ? $0 : nil }
+                let item = reused ?? Item(node, parent: parent)
+                item.parent = parent
+                if item.content != node.content {
+                    item.content = node.content
+                    changedRows.append(item)
+                }
+                if reused != nil, !item.children.map(\.id).elementsEqual(node.children.lazy.map(\.id)) {
+                    changedLists.append(item)
+                }
+                item.children = node.children.map { merge($0, parent: item) }
+                nextItems[node.id] = item
+                return item
+            }
+            roots = nodes.map { merge($0, parent: nil) }
+            items = nextItems
+
+            if oldRoots != roots.map(\.id) {
+                outline.reloadData()
+            } else {
+                let replaced = Set(changedLists.map(\.id))
+                for item in changedLists where outline.row(forItem: item) >= 0 && !item.hasAncestor(in: replaced) {
+                    outline.reloadItem(item, reloadChildren: true)
+                }
+                for item in changedRows where outline.row(forItem: item) >= 0
+                    && !replaced.contains(item.id) && !item.hasAncestor(in: replaced) {
+                    outline.reloadItem(item)
+                }
+            }
+        }
+
+        private func syncExpansion(_ outline: NSOutlineView, selection: Set<ChangePath>,
+                                   expansion: [ChangeNodeID: Bool]) -> Bool {
+            var visibleAncestors: Set<ChangeNodeID> = []
+            let selected = selection.map(ChangeNodeID.path)
+            let expanded = expansion.compactMap { $0.value ? $0.key : nil }
+            for id in selected + expanded {
+                var parent = items[id]?.parent
+                while let item = parent {
+                    visibleAncestors.insert(item.id)
+                    parent = item.parent
+                }
+            }
+            var changed = false
+            func visit(_ items: [Item]) {
+                for item in items where !item.children.isEmpty {
+                    let open: Bool
+                    if let explicit = expansion[item.id] {
+                        open = explicit
+                    } else if !currentFilter.isEmpty {
+                        open = true
+                    } else if case let .section(section, count, _) = item.content {
+                        open = section.opensByDefault(count: count)
+                    } else {
+                        open = visibleAncestors.contains(item.id)
+                    }
+                    if outline.isItemExpanded(item) != open {
+                        changed = true
+                        if open { outline.expandItem(item) }
+                        else { outline.collapseItem(item) }
+                    }
+                    if open { visit(item.children) }
+                }
+            }
+            visit(roots)
+            return changed
+        }
+
+        func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
+            ((item as? Item)?.children ?? roots).count
+        }
+
+        func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
+            ((item as? Item)?.children ?? roots)[index]
+        }
+
+        func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
+            (item as? Item)?.children.isEmpty == false
+        }
+
+        func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
+            (item as? Item)?.isSection == true ? DesignMetrics.sectionHeight : DesignMetrics.fileRowHeight
+        }
+
+        func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {
+            guard let item = item as? Item, case .path = item.id else { return false }
+            return true
+        }
+
+        func outlineView(_ outlineView: NSOutlineView, typeSelectStringFor tableColumn: NSTableColumn?,
+                         item: Any) -> String? {
+            guard let item = item as? Item, case .path = item.id,
+                  case .row(let row) = item.content else { return nil }
+            return row.name
+        }
+
+        func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
+            let row = OutlineRowView()
+            if (item as? Item)?.isSection == true { row.backgroundColor = .windowBackgroundColor }
+            return row
+        }
+
+        func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
+            guard let item = item as? Item else { return nil }
+            let id = NSUserInterfaceItemIdentifier(item.isSection ? "change-section" : "change-file")
+            let rowIndex = outlineView.row(forItem: item)
+            let content = OutlineCellContent(content: item.content, phase: phase,
+                                             selected: rowIndex >= 0 && outlineView.isRowSelected(rowIndex),
+                                             flat: outlineView.indentationPerLevel == 0)
+            if let cell = outlineView.makeView(withIdentifier: id, owner: self) as? OutlineCellView {
+                cell.render(content)
+                return cell
+            }
+            let cell = OutlineCellView(content)
+            cell.identifier = id
+            return cell
+        }
+
+        func outlineViewSelectionDidChange(_ notification: Notification) {
+            guard !updating, !collapsing, let outline else { return }
+            var selected = Set(outline.selectedRowIndexes.compactMap { index -> ChangePath? in
+                guard let item = outline.item(atRow: index) as? Item, case let .path(path) = item.id else { return nil }
+                return path
+            })
+            // AppKit may deselect hidden rows after the collapse notification.
+            // Keep their paths until the user selects a different visible row.
+            let previous = model.selection
+            if selected.isSubset(of: previous) {
+                selected.formUnion(previous.filter { path in
+                    guard let item = items[.path(path)] else { return true }
+                    return outline.row(forItem: item) < 0
+                })
+            }
+            model.setSelection(selected)
+        }
+
+        func outlineViewItemDidExpand(_ notification: Notification) { rememberExpansion(notification, opened: true) }
+
+        func outlineViewItemWillCollapse(_ notification: Notification) { collapsing = !updating }
+
+        func outlineViewItemDidCollapse(_ notification: Notification) {
+            collapsing = false
+            rememberExpansion(notification, opened: false)
+        }
+
+        private func rememberExpansion(_ notification: Notification, opened: Bool) {
+            guard !updating, let item = notification.userInfo?["NSObject"] as? Item else { return }
+            model.setExpanded(item.id, to: opened)
+            model.rememberScroll(anchor)
+        }
+
+        @objc private func didScroll() {
+            if !updating, !collapsing { model.rememberScroll(anchor) }
+        }
+
+        @objc private func didEndScrolling() {
+            if !updating { model.rememberScroll(anchor, persist: true) }
+        }
+
+        private var anchor: ChangeScrollAnchor? {
+            guard let outline, let scroll else { return nil }
+            let top = scroll.documentVisibleRect.minY
+            let row = outline.row(at: NSPoint(x: 0, y: max(0, top)))
+            guard row >= 0, let item = outline.item(atRow: row) as? Item else { return nil }
+            return .init(node: item.id, offset: top - outline.rect(ofRow: row).minY)
+        }
+
+        private func restoreScroll(_ anchor: ChangeScrollAnchor?) {
+            guard let scroll, let outline else { return }
+            var target = scroll.contentView.bounds
+            if let anchor {
+                guard let item = items[anchor.node] else { return }
+                let row = outline.row(forItem: item)
+                guard row >= 0 else { return }
+                target.origin.y = outline.rect(ofRow: row).minY + anchor.offset
+            } else {
+                target.origin.y = 0
+            }
+            scroll.contentView.scroll(to: scroll.contentView.constrainBoundsRect(target).origin)
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
+
+        private func makeMenu(for row: Int) -> NSMenu? {
+            guard let outline, let item = outline.item(atRow: row) as? Item, case let .path(path) = item.id else { return nil }
+            let indexes = outline.selectedRowIndexes.contains(row) ? outline.selectedRowIndexes : IndexSet(integer: row)
+            let paths = indexes.compactMap { index -> ChangePath? in
+                guard let item = outline.item(atRow: index) as? Item, case let .path(path) = item.id else { return nil }
+                return path
+            }
+            let menu = NSMenu()
+            menu.addItem(menuItem("复制相对路径", action: #selector(copyPaths(_:)),
+                                  value: paths.map(\.value).joined(separator: "\n")))
+            if paths.count == 1 {
+                let file = workingCopyURL.appendingPathComponent(path.value)
+                menu.addItem(menuItem("在 Finder 中显示", action: #selector(reveal(_:)), value: file))
+                menu.addItem(menuItem("用默认应用打开", action: #selector(open(_:)), value: file))
+            }
+            return menu
+        }
+
+        private func menuItem(_ title: String, action: Selector, value: Any) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.representedObject = value
+            return item
+        }
+
+        @objc private func copyPaths(_ item: NSMenuItem) {
+            if let paths = item.representedObject as? String { WorkspaceCopy.copyToPasteboard(paths) }
+        }
+
+        @objc private func reveal(_ item: NSMenuItem) {
+            if let file = item.representedObject as? URL { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+        }
+
+        @objc private func open(_ item: NSMenuItem) {
+            if let file = item.representedObject as? URL { NSWorkspace.shared.open(file) }
+        }
+    }
+}
+
+final class ChangesOutlineTable: NSOutlineView {
+    var rowMenu: ((Int) -> NSMenu?)?
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let row = row(at: convert(event.locationInWindow, from: nil))
+        return row >= 0 ? rowMenu?(row) : nil
+    }
+}

@@ -90,10 +90,10 @@ public final class WindowSnapshot {
         let height = Int(window.frame.height * scale)
         if image.width == width, image.height == height { return image }
 
-        // On macOS 26 WindowServer trims part of the outer frame when excluding
-        // the shadow. Restore that transparent area without resampling content.
-        guard width - image.width >= 0, width - image.width <= Int(32 * scale),
-              height - image.height >= 0, height - image.height <= Int(32 * scale),
+        // The macOS 26 shadowless capture can differ from the logical frame
+        // by a small transparent border. Fit that margin without resampling.
+        guard abs(width - image.width) <= Int(32 * scale),
+              abs(height - image.height) <= Int(32 * scale),
               let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                                       bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {

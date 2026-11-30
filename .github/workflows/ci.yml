@@ -40,10 +40,13 @@ jobs:
         run: Scripts/check-source.py
 
       - name: Run tests
-        run: Scripts/test.sh -c release --skip fullFixtureMeetsBudgetAndInvalidatesOnlyTheEditedFile
+        run: Scripts/test.sh -c release --skip 'fullFixtureMeetsBudgetAndInvalidatesOnlyTheEditedFile|fullFixturePreservesChangesAndMeetsRefreshBudget'
 
       - name: Measure classification without other fixture workloads
         run: Scripts/test.sh -c release --skip-build --filter fullFixtureMeetsBudgetAndInvalidatesOnlyTheEditedFile
+
+      - name: Measure model start and refresh without other fixture workloads
+        run: Scripts/test.sh -c release --skip-build --filter fullFixturePreservesChangesAndMeetsRefreshBudget
 
       - name: Build the ad-hoc application
         id: application

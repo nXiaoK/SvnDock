@@ -17,6 +17,11 @@ enum WorkspaceCopy {
     static let filter = "筛选文件"
     static let searchHistory = "搜索历史"
 
+    @MainActor static func copyToPasteboard(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
     static func mode(_ mode: WorkingCopyModel.Mode) -> String {
         mode == .changes ? changes : history
     }
@@ -54,16 +59,12 @@ struct CopyLocationActions: View {
             }
         }
         if includeLocalPath {
-            Button("复制本地路径") { copyToPasteboard(copy.localPath) }
+            Button("复制本地路径") { WorkspaceCopy.copyToPasteboard(copy.localPath) }
         }
         Button("复制仓库地址") {
-            if let url = copy.info?.repositoryURL { copyToPasteboard(url.absoluteString) }
+            if let url = copy.info?.repositoryURL { WorkspaceCopy.copyToPasteboard(url.absoluteString) }
         }
         .disabled(copy.info?.repositoryURL == nil)
     }
 
-    private func copyToPasteboard(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-    }
 }

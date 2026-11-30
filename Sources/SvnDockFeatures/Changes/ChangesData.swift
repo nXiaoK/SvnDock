@@ -1,0 +1,317 @@
+import Foundation
+import SvnKit
+
+/// Used for view state and identity. Preserve the spelling of paths reported by SVN.
+public struct ChangePath: Hashable, Codable, Sendable {
+    public let value: String
+
+    public init(_ value: String) { self.value = value }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.value.utf8.elementsEqual(rhs.value.utf8) }
+
+    public func hash(into hasher: inout Hasher) {
+        for byte in value.utf8 { hasher.combine(byte) }
+    }
+
+    var name: String { components.last ?? value }
+
+    var parent: Self? {
+        guard value != "." else { return nil }
+        guard let slash = value.utf8.lastIndex(of: 0x2F) else { return .init(".") }
+        return .init(String(decoding: value.utf8[..<slash], as: UTF8.self))
+    }
+
+    var directory: String {
+        guard let parent, parent.value != "." else { return "" }
+        return parent.value
+    }
+
+    var components: [String] {
+        value == "." ? [] : value.utf8.split(separator: 0x2F).map { String(decoding: $0, as: UTF8.self) }
+    }
+}
+
+public enum ChangeSectionKind: String, CaseIterable, Codable, Hashable, Sendable {
+    case conflicts, changes, lineEndings, unversioned, missing, ignored
+
+    public func opensByDefault(count: Int) -> Bool {
+        switch self {
+        case .conflicts, .changes: true
+        case .unversioned: count <= 20
+        case .lineEndings, .missing, .ignored: false
+        }
+    }
+
+    func mark(provisional: Bool) -> ChangeMark {
+        switch self {
+        case .changes: provisional ? .unchecked : .checked
+        case .lineEndings: .unchecked
+        case .conflicts, .unversioned, .missing, .ignored: .unavailable
+        }
+    }
+}
+
+public enum ChangeMark: Sendable, Equatable { case unavailable, unchecked, checked }
+public enum ChangeViewStyle: String, Codable, Sendable { case flat, tree }
+public enum ChangeSortOrder: String, Codable, Sendable { case path, name }
+
+public struct ChangeRow: Equatable, Sendable {
+    public enum Status: Sendable, Equatable {
+        case modified, added, deleted, replaced, conflict, unversioned, missing, ignored
+    }
+
+    public let path: ChangePath
+    public let status: Status
+    public let isDirectory: Bool
+    public let whitespaceOnly: Bool
+}
+
+public struct ChangeSection: Equatable, Sendable {
+    public let kind: ChangeSectionKind
+    public let rows: [ChangeRow]
+    public var count: Int { rows.count }
+}
+
+public enum ChangeNodeID: Codable, Hashable, Sendable {
+    case section(ChangeSectionKind)
+    case folder(ChangeSectionKind, ChangePath)
+    case path(ChangePath)
+}
+
+public struct ChangeScrollAnchor: Codable, Equatable, Sendable {
+    public let node: ChangeNodeID
+    public let offset: Double
+
+    public init(node: ChangeNodeID, offset: Double) {
+        self.node = node
+        self.offset = offset
+    }
+}
+
+public struct ChangeOutlineNode: Equatable, Sendable {
+    public struct Row: Equatable, Sendable {
+        public let name: String
+        public let directory: String
+        public let isDirectory: Bool
+        public let change: ChangeRow?
+        public let mark: ChangeMark
+    }
+
+    public enum Content: Equatable, Sendable {
+        case section(ChangeSectionKind, count: Int, mark: ChangeMark)
+        case row(Row)
+    }
+
+    public let id: ChangeNodeID
+    public let content: Content
+    public let children: [ChangeOutlineNode]
+}
+
+public struct ChangesProjection: Sendable {
+    public let id = UUID()
+    public let sections: [ChangeSection]
+    public let roots: [ChangeOutlineNode]
+    public let counts: CopyCounts?
+    public let filter: String
+    public let provisional: Bool
+
+    static let empty = Self(sections: [], roots: [], counts: nil, filter: "", provisional: false)
+
+    func keepingIdentityIfEqual(to previous: Self) -> Self {
+        if filter == previous.filter, counts == previous.counts, provisional == previous.provisional,
+           roots == previous.roots {
+            return previous
+        }
+        return self
+    }
+}
+
+struct ChangesOptions: Codable, Equatable, Sendable {
+    var style: ChangeViewStyle = .flat
+    var sort: ChangeSortOrder = .path
+    var showIgnored = false
+    var filter = ""
+    var selection: Set<ChangePath> = []
+    var expansion: [ChangeNodeID: Bool] = [:]
+    var scrollAnchor: ChangeScrollAnchor?
+}
+
+struct ChangesData: Sendable {
+    let sections: [ChangeSection]
+    let paths: Set<ChangePath>
+    let counts: CopyCounts?
+    let provisional: Bool
+
+    init(_ scan: CopyScan, natures: [RelativePath: ChangeNature], provisional: Bool) {
+        self.provisional = provisional
+        var bySection: [ChangeSectionKind: [ChangeRow]] = [:]
+        var seen: Set<ChangePath> = []
+        for entry in scan.status.entries where entry.isFileExternal != true && entry.status != .external {
+            guard let relative = entry.relativePath,
+                  let row = Self.row(entry, relative, nature: natures[relative]) else { continue }
+            if seen.insert(row.change.path).inserted { bySection[row.section, default: []].append(row.change) }
+        }
+        bySection[.missing] = bySection[.missing].map { Self.topmost($0) }
+        bySection[.unversioned] = bySection[.unversioned].map { Self.topmost($0) }
+        let sections = ChangeSectionKind.allCases.compactMap { kind -> ChangeSection? in
+            guard let rows = bySection[kind], !rows.isEmpty else { return nil }
+            return ChangeSection(kind: kind, rows: rows)
+        }
+        self.sections = sections
+        paths = Set(sections.flatMap { $0.rows.map(\.path) })
+        counts = provisional ? nil : CopyCounts(changes: bySection[.changes]?.count ?? 0,
+                                                conflicts: bySection[.conflicts]?.count ?? 0,
+                                                lineEndings: bySection[.lineEndings]?.count ?? 0,
+                                                unversioned: bySection[.unversioned]?.count ?? 0)
+    }
+
+    func project(options: ChangesOptions, filter: String) -> ChangesProjection {
+        let visible = sections.compactMap { section -> ChangeSection? in
+            guard section.kind != .ignored || options.showIgnored else { return nil }
+            let rows = filter.isEmpty ? section.rows : section.rows.filter { $0.path.value.localizedStandardContains(filter) }
+            guard !rows.isEmpty else { return nil }
+            return ChangeSection(kind: section.kind, rows: rows.sorted { lhs, rhs in
+                Self.precedes(lhs.path, rhs.path, order: options.sort)
+            })
+        }
+        let roots = visible.map { section in
+            let mark = section.kind.mark(provisional: provisional)
+            let children: [ChangeOutlineNode]
+            switch options.style {
+            case .flat:
+                children = section.rows.map { Self.fileNode($0, directory: $0.path.directory, mark: mark) }
+            case .tree:
+                children = ChangeTree(section: section, mark: mark, order: options.sort).nodes()
+            }
+            return ChangeOutlineNode(id: .section(section.kind),
+                                     content: .section(section.kind, count: section.count, mark: mark), children: children)
+        }
+        return ChangesProjection(sections: visible, roots: roots, counts: counts, filter: filter, provisional: provisional)
+    }
+
+    private static func row(_ entry: StatusEntry, _ relative: RelativePath,
+                            nature: ChangeNature?) -> (section: ChangeSectionKind, change: ChangeRow)? {
+        let section: ChangeSectionKind
+        let status: ChangeRow.Status
+        if entry.hasConflict {
+            section = .conflicts
+            status = .conflict
+        } else {
+            switch entry.status {
+            case .unversioned: (section, status) = (.unversioned, .unversioned)
+            case .missing: (section, status) = (.missing, .missing)
+            case .ignored: (section, status) = (.ignored, .ignored)
+            case .added: (section, status) = (.changes, .added)
+            case .deleted: (section, status) = (.changes, .deleted)
+            case .replaced: (section, status) = (.changes, .replaced)
+            default:
+                guard entry.isActualChange else { return nil }
+                section = nature == .lineEndingsOnly ? .lineEndings : .changes
+                status = .modified
+            }
+        }
+        return (section, ChangeRow(path: .init(relative.value), status: status, isDirectory: entry.isDirectory,
+                                   whitespaceOnly: nature == .whitespaceOnly && entry.propertyStatus != .modified))
+    }
+
+    private static func topmost(_ rows: [ChangeRow]) -> [ChangeRow] {
+        let indexed = Set(rows.map(\.path))
+        var ancestors: Set<ChangePath> = []
+        for row in rows {
+            var path = row.path.parent
+            while let parent = path {
+                if indexed.contains(parent) { ancestors.insert(parent) }
+                path = parent.parent
+            }
+        }
+        return rows.compactMap { row in
+            var path = row.path.parent
+            while let parent = path {
+                if indexed.contains(parent) { return nil }
+                path = parent.parent
+            }
+            if ancestors.contains(row.path), !row.isDirectory {
+                return ChangeRow(path: row.path, status: row.status, isDirectory: true, whitespaceOnly: row.whitespaceOnly)
+            }
+            return row
+        }
+    }
+
+    fileprivate static func precedes(_ lhs: ChangePath, _ rhs: ChangePath, order: ChangeSortOrder) -> Bool {
+        if order == .name {
+            let comparison = lhs.name.localizedStandardCompare(rhs.name)
+            if comparison != .orderedSame { return comparison == .orderedAscending }
+        }
+        return lhs.value.utf8.lexicographicallyPrecedes(rhs.value.utf8)
+    }
+
+    fileprivate static func fileNode(_ row: ChangeRow, directory: String, mark: ChangeMark,
+                                     children: [ChangeOutlineNode] = []) -> ChangeOutlineNode {
+        .init(id: .path(row.path), content: .row(.init(name: row.path.name, directory: directory,
+                                                     isDirectory: row.isDirectory, change: row, mark: mark)),
+              children: children)
+    }
+}
+
+private struct ChangeTree {
+    private final class Branch {
+        let path: ChangePath
+        var change: ChangeRow?
+        var children: [ChangePath: Branch] = [:]
+
+        init(path: ChangePath) { self.path = path }
+
+        func insert(_ row: ChangeRow) {
+            var branch = self
+            var path = ""
+            for component in row.path.components {
+                if !path.isEmpty { path += "/" }
+                path += component
+                let key = ChangePath(path)
+                if let child = branch.children[key] {
+                    branch = child
+                } else {
+                    let child = Branch(path: key)
+                    branch.children[key] = child
+                    branch = child
+                }
+            }
+            branch.change = row
+        }
+    }
+
+    let section: ChangeSection
+    let mark: ChangeMark
+    let order: ChangeSortOrder
+
+    func nodes() -> [ChangeOutlineNode] {
+        let root = Branch(path: .init("."))
+        for row in section.rows { root.insert(row) }
+        let children = nodes(of: root)
+        if let rootChange = root.change {
+            return [ChangesData.fileNode(rootChange, directory: "", mark: mark)] + children
+        }
+        return children
+    }
+
+    private func nodes(of parent: Branch) -> [ChangeOutlineNode] {
+        parent.children.values.sorted { ChangesData.precedes($0.path, $1.path, order: order) }
+            .map { node(for: $0) }
+    }
+
+    private func node(for original: Branch) -> ChangeOutlineNode {
+        var branch = original
+        var name = original.path.name
+        while branch.change == nil, branch.children.count == 1, let child = branch.children.values.first,
+              child.change == nil {
+            branch = child
+            name += "/" + child.path.name
+        }
+        let children = nodes(of: branch)
+        if let change = branch.change {
+            return ChangesData.fileNode(change, directory: "", mark: mark, children: children)
+        }
+        let row = ChangeOutlineNode.Row(name: name, directory: "", isDirectory: true, change: nil, mark: mark)
+        return ChangeOutlineNode(id: .folder(section.kind, branch.path), content: .row(row), children: children)
+    }
+}

@@ -22,6 +22,13 @@ public struct IncomingStatus: Codable, Equatable, Sendable {
 struct CopyScan: Codable, Sendable {
     let info: CopyInfo
     let status: StatusSnapshot
+    let includesIgnored: Bool?
+
+    init(info: CopyInfo, status: StatusSnapshot, includesIgnored: Bool = false) {
+        self.info = info
+        self.status = status
+        self.includesIgnored = includesIgnored
+    }
 }
 
 struct CopyClassification: Codable, Sendable {
@@ -32,24 +39,6 @@ struct CopyClassification: Codable, Sendable {
 struct ClassifiedScan: Codable, Sendable {
     let scan: CopyScan
     let classification: CopyClassification
-
-    func counts() -> CopyCounts {
-        var counts = CopyCounts()
-        for item in scan.status.entries where item.isFileExternal != true && item.status != .external {
-            if item.hasConflict {
-                counts.conflicts += 1
-            } else if item.status == .unversioned {
-                counts.unversioned += 1
-            } else if item.isActualChange {
-                if let path = item.relativePath, classification.natures[path] == .lineEndingsOnly {
-                    counts.lineEndings += 1
-                } else {
-                    counts.changes += 1
-                }
-            }
-        }
-        return counts
-    }
 }
 
 extension StatusEntry {
@@ -106,7 +95,8 @@ actor EngineReader: CopyReader {
             return components?.url
         }
         let branch = url.flatMap { url in info.repositoryRootURL.map { Self.branch(url, below: $0) } }
-        return .init(info: .init(branch: branch, revision: info.revision, repositoryURL: url), status: result.snapshot)
+        return .init(info: .init(branch: branch, revision: info.revision, repositoryURL: url), status: result.snapshot,
+                     includesIgnored: includeIgnored)
     }
 
     func classify(_ scan: CopyScan) async throws -> CopyClassification {

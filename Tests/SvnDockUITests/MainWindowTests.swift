@@ -1,4 +1,6 @@
 import AppKit
+import Foundation
+import Observation
 import SvnDockFeatures
 import SvnDockShared
 @testable import SvnDockUI
@@ -33,7 +35,12 @@ struct MainWindowTests {
         await incoming.checkServer().value
         #expect(incoming.incoming?.count == 3)
         #expect(app.selected?.mode == .changes)
+        let copy = try #require(app.selected)
         for appearance in WindowSnapshot.Appearance.allCases {
+            await copy.changes.setStyle(.flat)?.value
+            copy.changes.setExpanded(.section(.lineEndings), to: false)
+            copy.changes.setSelection([])
+            copy.changes.rememberScroll(nil)
             let snapshot = WindowSnapshot(MainWindow(model: app), appearance: appearance)
             defer { snapshot.close() }
             try await snapshot.save("main-sidebar")
@@ -42,10 +49,127 @@ struct MainWindowTests {
             #expect(toolbar.items.count >= 5)
             #expect(snapshot.window.title == "eol-noise")
             #expect(snapshot.window.subtitle.contains("r1"))
-            snapshot.window.setFrame(NSRect(origin: snapshot.window.frame.origin, size: DesignMetrics.windowMinimum), display: true)
+            try await assertAndCaptureChanges(copy, in: snapshot, appearance: appearance)
+            if appearance == .dark { try await assertReclassifiedSelection(copy, sandbox: sandbox, in: snapshot) }
+            snapshot.window.setFrame(NSRect(origin: snapshot.window.frame.origin, size: DesignMetrics.windowMinimum),
+                                     display: true)
             await snapshot.layout()
             try assertColumns(snapshot)
         }
+    }
+
+    private func assertAndCaptureChanges(_ copy: WorkingCopyModel, in snapshot: WindowSnapshot,
+                                         appearance: WindowSnapshot.Appearance) async throws {
+        let content = try #require(snapshot.window.contentView)
+        let outline = try #require(content.descendants(of: ChangesOutlineTable.self).first)
+        #expect(outline.numberOfRows == 9)
+        #expect(outline.allowsMultipleSelection)
+        let viewport = try #require(outline.enclosingScrollView)
+        #expect(viewport.frame.height + DesignMetrics.composerMinimumHeight <= content.bounds.height)
+        #expect(outline.rect(ofRow: 0).height == DesignMetrics.sectionHeight)
+        #expect(outline.rect(ofRow: 1).height == DesignMetrics.fileRowHeight)
+        let actualSection = try #require(outline.item(atRow: 0))
+        let endingsSection = try #require(outline.item(atRow: 6))
+        #expect(outline.isItemExpanded(actualSection))
+        #expect(!outline.isItemExpanded(endingsSection))
+
+        let firstModified = try #require(copy.changes.sections.first?.rows.first { $0.status == .modified })
+        outline.selectRowIndexes(IndexSet(integer: 2), byExtendingSelection: false)
+        #expect(copy.changes.selection == [firstModified.path])
+        try await snapshot.save("changes-eol-noise")
+
+        outline.expandItem(endingsSection)
+        await snapshot.layout()
+        #expect(copy.changes.expansion[.section(.lineEndings)] == true)
+        #expect(outline.numberOfRows == 1_979)
+        #expect(content.descendants(of: OutlineCellView.self).count < 100)
+        try await snapshot.save("changes-eol-expanded")
+
+        if appearance == .light {
+            let scroll = try #require(outline.enclosingScrollView)
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: outline.rect(ofRow: 150).minY + 7))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            let anchor = try #require(copy.changes.scrollAnchor)
+            let origin = scroll.documentVisibleRect.origin
+            let unchangedItem = try #require(outline.item(atRow: 150) as AnyObject?)
+            let heartbeat = MainActorHeartbeat()
+            await copy.refresh()
+            await snapshot.layout()
+            let maxGap = await heartbeat.stop()
+            #expect(maxGap <= .milliseconds(50))
+            print("M1 native outline during refresh: longest main-actor gap \(maxGap)")
+            #expect(copy.changes.scrollAnchor == anchor)
+            #expect(scroll.documentVisibleRect.origin == origin)
+            #expect(outline.item(atRow: 150) as AnyObject? === unchangedItem)
+            #expect(outline.selectedRow == 2)
+
+            scroll.contentView.scroll(to: .zero)
+            scroll.reflectScrolledClipView(scroll.contentView)
+            try await filter(copy.changes, to: "NewFeature", in: snapshot)
+            #expect(outline.numberOfRows == 2)
+            #expect(copy.changes.selection == [firstModified.path])
+            #expect(outline.selectedRow == -1)
+            try await filter(copy.changes, to: "", in: snapshot)
+            #expect(outline.numberOfRows == 1_979)
+            #expect(outline.selectedRow == 2)
+
+            let noise = try #require(copy.changes.sections.first { $0.kind == .lineEndings }?.rows.first)
+            let noiseGroup = try #require(outline.item(atRow: 6))
+            outline.selectRowIndexes(IndexSet(integer: 7), byExtendingSelection: false)
+            outline.collapseItem(noiseGroup)
+            await snapshot.layout()
+            #expect(copy.changes.selection == [noise.path])
+            #expect(outline.selectedRow == -1)
+            outline.expandItem(noiseGroup)
+            await snapshot.layout()
+            #expect(outline.selectedRow == 7)
+            outline.selectRowIndexes(IndexSet(integer: 2), byExtendingSelection: false)
+        }
+
+        let visibleEndingsSection = try #require(outline.item(atRow: 6))
+        outline.collapseItem(visibleEndingsSection)
+        await copy.changes.setStyle(.tree)?.value
+        await snapshot.layout()
+        #expect(copy.changes.expansion[.section(.lineEndings)] == false)
+        #expect(outline.indentationPerLevel == DesignMetrics.medium)
+        let scroll = try #require(outline.enclosingScrollView)
+        #expect(outline.tableColumns[0].width <= scroll.contentSize.width)
+        #expect(outline.numberOfRows < 20)
+        #expect(outline.selectedRow >= 0)
+        #expect(copy.changes.selection == [firstModified.path])
+        try await snapshot.save("changes-tree")
+    }
+
+    private func assertReclassifiedSelection(_ copy: WorkingCopyModel, sandbox: Sandbox,
+                                             in snapshot: WindowSnapshot) async throws {
+        let content = try #require(snapshot.window.contentView)
+        let outline = try #require(content.descendants(of: ChangesOutlineTable.self).first)
+        let noise = try #require(copy.changes.sections.first { $0.kind == .lineEndings }?.rows.first)
+        await copy.changes.setStyle(.flat)?.value
+        copy.changes.setExpanded(.section(.lineEndings), to: true)
+        copy.changes.setSelection([noise.path])
+        await snapshot.layout()
+        #expect(outline.selectedRow == 7)
+
+        let file = copy.localURL.appendingPathComponent(noise.path.value).resolvingSymlinksInPath()
+        try #require(file.pathComponents.starts(with: sandbox.root.pathComponents))
+        var bytes = try Data(contentsOf: file)
+        bytes.append(Data("// fixture content change\n".utf8))
+        try bytes.write(to: file, options: .atomic)
+        await copy.refresh()
+        await snapshot.layout()
+        #expect(copy.counts?.changes == 6)
+        #expect(copy.counts?.lineEndings == 1_969)
+        #expect(copy.changes.selection == [noise.path])
+        #expect(outline.selectedRow == 2)
+    }
+
+    private func filter(_ model: ChangesModel, to query: String, in snapshot: WindowSnapshot) async throws {
+        let (events, notify) = AsyncStream<Bool>.makeStream()
+        withObservationTracking { _ = model.outline.id } onChange: { notify.yield(true) }
+        model.setFilter(query)
+        _ = try await firstEvent(in: events)
+        await snapshot.layout()
     }
 
     private func assertColumns(_ snapshot: WindowSnapshot) throws {

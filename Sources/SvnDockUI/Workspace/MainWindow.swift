@@ -7,6 +7,7 @@ struct MainWindow: View {
     let model: AppModel
     var restoresColumns = false
     @State private var visibility = NavigationSplitViewVisibility.all
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
         NavigationSplitView(columnVisibility: $visibility) {
@@ -31,23 +32,18 @@ struct MainWindow: View {
         .navigationTitle(model.selected?.name ?? "SvnDock")
         .navigationSubtitle(model.selected.map(WorkspaceCopy.subtitle) ?? "")
         .toolbar { toolbar }
+        .focusedSceneValue(\.svndockSearch, focusSearchAction)
     }
 
     @ViewBuilder
     private var content: some View {
         if let copy = model.selected {
-            VStack(spacing: 0) {
-                PaneHeader(WorkspaceCopy.mode(copy.mode)) { EmptyView() }
-                if copy.mode == .history {
+            if copy.mode == .changes {
+                ChangesPane(copy: copy).id(copy.id)
+            } else {
+                VStack(spacing: 0) {
+                    PaneHeader(WorkspaceCopy.history) { EmptyView() }
                     EmptyState("历史暂不可用", symbol: "clock")
-                } else if copy.phase == .failed && copy.counts == nil {
-                    EmptyState("无法读取变更", symbol: "exclamationmark.triangle",
-                               actionTitle: WorkspaceCopy.refresh, action: copy.requestRefresh)
-                } else if copy.counts == nil {
-                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .accessibilityLabel("正在读取变更")
-                } else {
-                    EmptyState(copy.counts?.changes == 0 ? "没有本地更改" : "变更列表暂不可用", symbol: "list.bullet")
                 }
             }
         } else {
@@ -58,8 +54,12 @@ struct MainWindow: View {
     @ViewBuilder
     private var detail: some View {
         if let copy = model.selected {
-            EmptyState(copy.mode == .changes ? "选择文件以查看详情" : "选择修订以查看详情",
-                       symbol: copy.mode == .changes ? "doc.text.magnifyingglass" : "clock")
+            if copy.mode == .changes {
+                EmptyState(copy.changes.selection.isEmpty ? "选择文件以查看详情" : "文件详情暂不可用",
+                           symbol: "doc.text.magnifyingglass")
+            } else {
+                EmptyState("选择修订以查看详情", symbol: "clock")
+            }
         } else {
             switch model.loadState {
             case .loading:
@@ -141,15 +141,37 @@ struct MainWindow: View {
         ToolbarItem(placement: .automatic) {
             HStack(spacing: DesignMetrics.tight) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-                TextField(searchPrompt, text: .constant(""))
+                TextField(searchPrompt, text: filter)
                     .textFieldStyle(.plain)
+                    .focused($searchFocused)
+                if let changes, !changes.filter.isEmpty {
+                    Button { changes.setFilter("") } label: {
+                        DesignIcon("xmark.circle.fill", label: "清除筛选")
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                }
             }
             .font(DesignType.toolbar)
             .padding(.horizontal, DesignMetrics.small)
             .padding(.vertical, DesignMetrics.tight)
             .frame(width: DesignMetrics.searchWidth)
-            .disabled(true)
+            .disabled(changes == nil)
         }
+    }
+
+    private var changes: ChangesModel? {
+        guard let selected = model.selected, selected.mode == .changes else { return nil }
+        return selected.changes
+    }
+
+    private var focusSearchAction: (@MainActor () -> Void)? {
+        guard changes != nil else { return nil }
+        return { searchFocused = true }
+    }
+
+    private var filter: Binding<String> {
+        Binding(get: { changes?.filter ?? "" }, set: { changes?.setFilter($0) })
     }
 
     private var searchPrompt: String {

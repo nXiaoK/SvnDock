@@ -99,7 +99,7 @@ private struct WorkingCopyRow: View {
             HStack(spacing: DesignMetrics.tight) {
                 if let incoming = copy.incoming, incoming.count > 0 { CountPill(.incoming(incoming.count)) }
                 if let count = copy.counts?.conflicts, count > 0 { CountPill(.conflict(count)) }
-                CountPill(changePill)
+                changesPill
             }
         }
         .frame(height: DesignMetrics.sidebarRowHeight)
@@ -109,10 +109,13 @@ private struct WorkingCopyRow: View {
         .help(tooltip)
     }
 
-    private var changePill: CountPill.Kind {
-        if copy.isRefreshing || copy.isCheckingServer { return .working }
-        if let count = copy.counts?.changes { return .count(count) }
-        return .unread
+    private var changesPill: some View {
+        let busy = copy.isRefreshing || copy.isCheckingServer
+        let count = copy.counts.map { CountPill.Kind.count($0.changes) } ?? .unread
+        return ZStack(alignment: .trailing) {
+            CountPill(count).opacity(busy ? 0 : 1).accessibilityHidden(busy)
+            if busy { CountPill(.working) }
+        }
     }
 
     private var tooltip: String {

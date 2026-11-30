@@ -1,0 +1,189 @@
+import Foundation
+import Observation
+
+@MainActor
+@Observable
+public final class ChangesModel {
+    public enum Phase: Sendable { case idle, refreshing, classifying, failed }
+
+    public private(set) var phase: Phase = .idle
+    public private(set) var info: CopyInfo?
+    public private(set) var lastRefreshed: Date?
+    public private(set) var outline: ChangesProjection
+    public var sections: [ChangeSection] { outline.sections }
+    public var counts: CopyCounts? { outline.counts }
+    public var filter: String { options.filter }
+    public var style: ChangeViewStyle { options.style }
+    public var sort: ChangeSortOrder { options.sort }
+    public var showIgnored: Bool { options.showIgnored }
+    public var selection: Set<ChangePath> { options.selection }
+    public var expansion: [ChangeNodeID: Bool] { outline.filter.isEmpty ? options.expansion : filteredExpansion }
+    public var scrollAnchor: ChangeScrollAnchor? { outline.filter.isEmpty ? savedAnchor : filteredAnchor }
+
+    @ObservationIgnored var onStateChanged: (() -> Void)?
+    @ObservationIgnored private(set) var cached: ClassifiedScan?
+    @ObservationIgnored private var savedAnchor: ChangeScrollAnchor?
+    @ObservationIgnored private var filteredAnchor: ChangeScrollAnchor?
+    private var options: ChangesOptions
+    private var filteredExpansion: [ChangeNodeID: Bool] = [:]
+    private var appliedFilter: String
+    private var data: ChangesData?
+    private let reader: any StatusReading & ChangeClassifying
+    private let slots: RefreshSlots
+    private let refreshTask = LatestTask()
+    private let projectionTask = LatestTask()
+    private let filterTask = LatestTask()
+
+    init(restored: RestoredCopy, reader: any StatusReading & ChangeClassifying, slots: RefreshSlots) {
+        let options = restored.state.changes ?? ChangesOptions()
+        self.options = options
+        savedAnchor = options.scrollAnchor
+        appliedFilter = Self.trimmed(options.filter)
+        cached = restored.state.snapshot
+        info = cached?.scan.info
+        lastRefreshed = cached?.scan.status.scannedAt
+        data = restored.changes
+        outline = restored.projection
+        self.reader = reader
+        self.slots = slots
+    }
+
+    var savedOptions: ChangesOptions {
+        var options = options
+        options.scrollAnchor = savedAnchor
+        return options
+    }
+
+    @discardableResult
+    public func refresh() -> Task<Void, Never> {
+        phase = .refreshing
+        return refreshTask.start { [weak self, slots] in
+            await slots.run { [weak self] in await self?.readChanges() }
+        }
+    }
+
+    public func setFilter(_ filter: String) {
+        guard filter != options.filter else { return }
+        options.filter = filter
+        filterTask.start { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(150)) }
+            catch { return }
+            guard let self, !Task.isCancelled else { return }
+            onStateChanged?()
+            let filter = Self.trimmed(filter)
+            guard filter != appliedFilter else { return }
+            filteredExpansion.removeAll()
+            filteredAnchor = nil
+            appliedFilter = filter
+            rebuildProjection()
+        }
+    }
+
+    @discardableResult
+    public func setStyle(_ style: ChangeViewStyle) -> Task<Void, Never>? {
+        guard style != options.style else { return nil }
+        options.style = style
+        onStateChanged?()
+        return rebuildProjection()
+    }
+
+    @discardableResult
+    public func setSort(_ sort: ChangeSortOrder) -> Task<Void, Never>? {
+        guard sort != options.sort else { return nil }
+        options.sort = sort
+        onStateChanged?()
+        return rebuildProjection()
+    }
+
+    public func setShowIgnored(_ shows: Bool) {
+        guard shows != options.showIgnored else { return }
+        options.showIgnored = shows
+        onStateChanged?()
+        if shows, cached?.scan.includesIgnored != true {
+            refresh()
+        } else {
+            rebuildProjection()
+        }
+    }
+
+    public func setSelection(_ paths: Set<ChangePath>) {
+        let selection = paths.intersection(data?.paths ?? [])
+        guard selection != options.selection else { return }
+        options.selection = selection
+        onStateChanged?()
+    }
+
+    public func setExpanded(_ node: ChangeNodeID, to expanded: Bool) {
+        if outline.filter.isEmpty {
+            guard options.expansion[node] != expanded else { return }
+            options.expansion[node] = expanded
+            onStateChanged?()
+        } else {
+            filteredExpansion[node] = expanded
+        }
+    }
+
+    public func rememberScroll(_ anchor: ChangeScrollAnchor?, persist: Bool = false) {
+        if !outline.filter.isEmpty {
+            filteredAnchor = anchor
+        } else {
+            savedAnchor = anchor
+            if persist { onStateChanged?() }
+        }
+    }
+
+    private func readChanges() async {
+        do {
+            let scan = try await reader.readStatus(includeIgnored: showIgnored)
+            try Task.checkCancellation()
+            info = scan.info
+            phase = .classifying
+            if cached == nil {
+                let provisional = await Self.makeData(scan: scan, classification: nil)
+                try Task.checkCancellation()
+                data = provisional
+                await rebuildProjection().value
+                try Task.checkCancellation()
+            }
+            let classification = try await reader.classify(scan)
+            let settled = await Self.makeData(scan: scan, classification: classification)
+            try Task.checkCancellation()
+            cached = ClassifiedScan(scan: scan, classification: classification)
+            data = settled
+            options.selection.formIntersection(settled.paths)
+            lastRefreshed = scan.status.scannedAt
+            await rebuildProjection().value
+            await projectionTask.wait()
+            try Task.checkCancellation()
+            phase = .idle
+            onStateChanged?()
+        } catch {
+            if !Task.isCancelled { phase = .failed }
+        }
+    }
+
+    @discardableResult
+    private func rebuildProjection() -> Task<Void, Never> {
+        projectionTask.start { [weak self, data, options, appliedFilter, outline] in
+            let projection = await Self.project(data, options: options, filter: appliedFilter, previous: outline)
+            guard let self, !Task.isCancelled, projection.id != self.outline.id else { return }
+            self.outline = projection
+        }
+    }
+
+    nonisolated static func trimmed(_ filter: String) -> String {
+        filter.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    @concurrent
+    private static func makeData(scan: CopyScan, classification: CopyClassification?) async -> ChangesData {
+        ChangesData(scan, natures: classification?.natures ?? [:], provisional: classification == nil)
+    }
+
+    @concurrent
+    private static func project(_ data: ChangesData?, options: ChangesOptions, filter: String,
+                                previous: ChangesProjection) async -> ChangesProjection {
+        let projection = data?.project(options: options, filter: filter) ?? .empty
+        return projection.keepingIdentityIfEqual(to: previous)
+    }
+}

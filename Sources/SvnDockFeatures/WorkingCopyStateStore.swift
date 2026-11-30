@@ -7,6 +7,7 @@ struct WorkingCopyState: Codable, Sendable {
     var snapshot: ClassifiedScan?
     var mode: WorkingCopyModel.Mode = .changes
     var incoming: IncomingStatus?
+    var changes: ChangesOptions?
 }
 
 actor WorkingCopyStateStore {
@@ -24,7 +25,12 @@ actor WorkingCopyStateStore {
     func load(_ registrations: [RegisteredWorkingCopy]) -> [RestoredCopy] {
         registrations.map { registration in
             let state = load(id: registration.id, path: registration.path) ?? .init(path: registration.path)
-            return RestoredCopy(registration: registration, state: state, counts: state.snapshot?.counts())
+            let options = state.changes ?? ChangesOptions()
+            let changes = state.snapshot.map {
+                ChangesData($0.scan, natures: $0.classification.natures, provisional: false)
+            }
+            let projection = changes?.project(options: options, filter: ChangesModel.trimmed(options.filter)) ?? .empty
+            return RestoredCopy(registration: registration, state: state, changes: changes, projection: projection)
         }
     }
 
@@ -39,5 +45,6 @@ actor WorkingCopyStateStore {
 struct RestoredCopy: Sendable {
     let registration: RegisteredWorkingCopy
     let state: WorkingCopyState
-    let counts: CopyCounts?
+    let changes: ChangesData?
+    let projection: ChangesProjection
 }

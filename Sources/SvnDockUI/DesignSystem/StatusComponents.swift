@@ -226,6 +226,7 @@ struct SectionHeader: View {
             }
             Text(title).font(DesignType.secondaryHeading)
                 .foregroundStyle(conflict ? conflictTitle : .secondary)
+                .accessibilityAddTraits(.isHeader)
             Text(DesignFormat.count(count))
                 .font(DesignType.secondary.monospacedDigit())
                 .foregroundStyle(.secondary)
