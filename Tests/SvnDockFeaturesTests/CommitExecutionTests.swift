@@ -189,12 +189,67 @@ struct CommitExecutionTests {
         }
     }
 
+    @Test func opensLatestHistoryWhenCommitVerificationIsUnavailable() async throws {
+        let fixture = try await Sandbox().fixture(.unicode)
+        let sandbox = fixture.sandbox
+        try await WorkingCopyRegistry(location: .init(paths: sandbox.paths)).save([
+            .init(id: UUID(), path: fixture.workingCopy.path, name: "history fixture", order: 0)
+        ])
+        let client = try SvnClient(executableURL: SVNExecutableLocator().locate(), configDirectory: sandbox.configDirectory,
+                                   log: DefaultSvnLog(directory: sandbox.paths.logs), runner: VerificationLogFailure())
+        let app = AppModel(paths: sandbox.paths, client: client, localCommitAuthor: "fixture")
+        await app.start()
+        let copy = try #require(app.selected)
+        let path = ChangePath("at@sign.txt")
+        await copy.showFileHistory(path)?.value
+        await copy.history.detail.waitForDetail()
+        #expect(copy.history.scope?.path == path)
+        copy.setMode(.changes)
+
+        let gate = try CommitHookGate(fixture, phase: .afterCommit)
+        let ready = gate.observe()
+        defer { ready.task.cancel() }
+        await copy.changes.onlyCommitPaths([path])?.value
+        let message = "待核对的提交说明"
+        copy.changes.setCommitMessage(message)
+        let commit = try #require(copy.commit())
+        defer { copy.stopWrite() }
+        _ = try await firstEvent(in: ready.events)
+        copy.stopWrite()
+        await commit.value
+        #expect(copy.lastCommitResult == .uncertain)
+        #expect(copy.changes.commitMessage == message)
+        #expect(copy.hasUnconfirmedDraft)
+
+        await copy.showHistory()?.value
+        #expect(copy.mode == .history)
+        #expect(copy.history.scope == nil)
+        #expect(copy.history.revisions.map(\.number) == [2, 1])
+        #expect(copy.changes.commitMessage == message)
+        #expect(copy.lastCommitResult == .uncertain)
+    }
+
     private func changedPaths(_ fixture: Fixture, revision: Int) async throws -> Set<String> {
         let output = try await fixture.svn(["log", "--xml", "--verbose", "-r", String(revision),
                                             "--", fixture.repository.absoluteString]).standardOutput
         let history = try SVNXMLParser.parseLog(output)
         let entry = try #require(history.first)
         return Set(entry.changedPaths.map { String($0.path.dropFirst()) })
+    }
+}
+
+private struct VerificationLogFailure: ProcessRunning {
+    func run(_ invocation: ProcessInvocation) async throws -> ProcessResult {
+        if invocation.arguments.first == "log", invocation.arguments.contains("--verbose"), invocation.arguments.contains("2:2") {
+            return .init(terminationStatus: 1, terminationReason: .exit, standardOutput: Data(),
+                         standardError: Data("svn: E170013: Verification fixture unavailable\n".utf8))
+        }
+        return try await ProcessRunner().run(invocation)
+    }
+
+    func run(_ invocation: ProcessInvocation, onOutput: @escaping @Sendable (ProcessOutputChunk) -> Void) async throws
+        -> ProcessResult {
+        try await ProcessRunner().run(invocation, onOutput: onOutput)
     }
 }
 

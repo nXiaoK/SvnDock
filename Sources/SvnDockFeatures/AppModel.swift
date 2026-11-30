@@ -54,8 +54,9 @@ public final class AppModel {
         })
     }
 
-    convenience init(paths: AppPaths, client: SvnClient) {
-        self.init(paths: paths, log: ActivityInvocationLog(), localCommitAuthor: nil, session: SvnSession { client })
+    convenience init(paths: AppPaths, client: SvnClient, localCommitAuthor: String? = nil) {
+        self.init(paths: paths, log: ActivityInvocationLog(), localCommitAuthor: localCommitAuthor,
+                  session: SvnSession { client })
     }
 
     private convenience init(paths: AppPaths, log: ActivityInvocationLog, localCommitAuthor: String?, session: SvnSession) {
