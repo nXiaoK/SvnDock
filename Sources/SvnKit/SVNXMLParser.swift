@@ -27,12 +27,21 @@ public enum SVNXMLParser {
         workingCopyURL: URL? = nil,
         resolveNodeKinds: Bool = true
     ) throws -> [StatusEntry] {
-        let delegate = StatusXMLDelegate(
-            workingCopyURL: workingCopyURL,
-            resolveNodeKinds: resolveNodeKinds
-        )
+        try parseStatusWithRevision(data, workingCopyURL: workingCopyURL, resolveNodeKinds: resolveNodeKinds).entries
+    }
+
+    static func parseStatusWithRevision(
+        _ data: Data, workingCopyURL: URL?, resolveNodeKinds: Bool = true
+    ) throws -> (entries: [StatusEntry], repositoryRevision: Int?) {
+        let delegate = StatusXMLDelegate(workingCopyURL: workingCopyURL, resolveNodeKinds: resolveNodeKinds)
         try parse(data, delegate: delegate)
-        return delegate.entries
+        return (delegate.entries, delegate.repositoryRevision)
+    }
+
+    static func parseBlame(_ data: Data) throws -> [BlameLine] {
+        let delegate = BlameXMLDelegate()
+        try parse(data, delegate: delegate)
+        return delegate.lines
     }
 
     public static func parseInfo(_ data: Data) throws -> SVNInfo {
@@ -306,6 +315,7 @@ private final class StatusXMLDelegate: NSObject, XMLParserDelegate {
     let workingCopyURL: URL?
     let resolveNodeKinds: Bool
     private(set) var entries: [StatusEntry] = []
+    private(set) var repositoryRevision: Int?
     private var currentChangelist: String?
     private var currentEntry: PendingEntry?
     private var text = ""
@@ -342,6 +352,9 @@ private final class StatusXMLDelegate: NSObject, XMLParserDelegate {
             currentEntry?.isSwitched = Self.boolean(attributeDict["switched"])
             currentEntry?.isFileExternal = attributeDict["file-external"].map { Self.boolean($0) }
             currentEntry?.isTreeConflicted = Self.boolean(attributeDict["tree-conflicted"])
+
+        case "against":
+            repositoryRevision = attributeDict["revision"].flatMap(Int.init)
 
         case "repos-status":
             guard currentEntry != nil else { return }
@@ -449,6 +462,15 @@ private final class StatusXMLDelegate: NSObject, XMLParserDelegate {
 }
 
 private final class InfoXMLDelegate: NSObject, XMLParserDelegate {
+    private struct PendingConflict {
+        let kind: SVNConflictSource.Kind
+        let operation: String?
+        let action: String?
+        let reason: String?
+        var base: SVNConflictVersion?
+        var incoming: SVNConflictVersion?
+    }
+
     private struct PendingInfo {
         let path: String
         let kind: SVNNodeKind
@@ -462,6 +484,8 @@ private final class InfoXMLDelegate: NSObject, XMLParserDelegate {
         var conflictBasePath: String?
         var conflictMinePath: String?
         var conflictTheirsPath: String?
+        var propertyConflictPath: String?
+        var conflictSources: [SVNConflictSource] = []
         var commitRevision: Int?
         var commitAuthor: String?
         var commitDate: Date?
@@ -469,6 +493,7 @@ private final class InfoXMLDelegate: NSObject, XMLParserDelegate {
 
     private(set) var infos: [SVNInfo] = []
     private var currentInfo: PendingInfo?
+    private var currentConflict: PendingConflict?
     private var text = ""
     private let dates = SVNDateParser()
 
@@ -489,6 +514,24 @@ private final class InfoXMLDelegate: NSObject, XMLParserDelegate {
                 kind: SVNNodeKind(svnValue: attributeDict["kind"]),
                 revision: attributeDict["revision"].flatMap(Int.init)
             )
+
+        case "conflict", "tree-conflict":
+            let kind = elementName == "tree-conflict" ? SVNConflictSource.Kind.tree
+                : attributeDict["type"].flatMap(SVNConflictSource.Kind.init(rawValue:))
+            if let kind {
+                currentConflict = PendingConflict(kind: kind, operation: attributeDict["operation"],
+                                                  action: attributeDict["action"], reason: attributeDict["reason"])
+            }
+        case "version":
+            guard currentConflict != nil else { break }
+            let version = SVNConflictVersion(revision: attributeDict["revision"].flatMap(Int.init),
+                                             repositoryPath: attributeDict["path-in-repos"],
+                                             kind: SVNNodeKind(svnValue: attributeDict["kind"]))
+            switch attributeDict["side"] {
+            case "source-left": currentConflict?.base = version
+            case "source-right": currentConflict?.incoming = version
+            default: break
+            }
 
         case "commit":
             currentInfo?.commitRevision = attributeDict["revision"].flatMap(Int.init)
@@ -529,6 +572,15 @@ private final class InfoXMLDelegate: NSObject, XMLParserDelegate {
             currentInfo?.conflictMinePath = text.isEmpty ? nil : text
         case "cur-base-file":
             currentInfo?.conflictTheirsPath = text.isEmpty ? nil : text
+        case "prop-file":
+            currentInfo?.propertyConflictPath = text.nilIfEmpty
+        case "conflict", "tree-conflict":
+            if let conflict = currentConflict {
+                currentInfo?.conflictSources.append(.init(kind: conflict.kind, operation: conflict.operation,
+                                                          action: conflict.action, reason: conflict.reason,
+                                                          base: conflict.base, incoming: conflict.incoming))
+            }
+            currentConflict = nil
         case "schedule":
             currentInfo?.schedule = value.nilIfEmpty
         case "depth":
@@ -568,7 +620,11 @@ private final class InfoXMLDelegate: NSObject, XMLParserDelegate {
                     schedule: pending.schedule,
                     depth: pending.depth,
                     lastCommit: commit,
-                    textConflictFiles: conflictFiles
+                    textConflictFiles: conflictFiles,
+                    conflictSources: pending.conflictSources.isEmpty ? nil : pending.conflictSources,
+                    propertyConflictPath: pending.propertyConflictPath,
+                    conflictBasePath: pending.conflictBasePath,
+                    conflictTheirsPath: pending.conflictTheirsPath
                 ))
             }
             currentInfo = nil
@@ -576,6 +632,42 @@ private final class InfoXMLDelegate: NSObject, XMLParserDelegate {
             break
         }
 
+        text = ""
+    }
+}
+
+private final class BlameXMLDelegate: NSObject, XMLParserDelegate {
+    private(set) var lines: [BlameLine] = []
+    private var number: Int?
+    private var revision: Int?
+    private var author: String?
+    private var date: Date?
+    private var text = ""
+    private let dates = SVNDateParser()
+
+    func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
+                qualifiedName qName: String?, attributes attributesByName: [String: String]) {
+        text = ""
+        if elementName == "entry" {
+            number = attributesByName["line-number"].flatMap(Int.init)
+            revision = nil
+            author = nil
+            date = nil
+        } else if elementName == "commit" {
+            revision = attributesByName["revision"].flatMap(Int.init)
+        }
+    }
+
+    func parser(_ parser: XMLParser, foundCharacters string: String) { text += string }
+
+    func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
+        switch elementName {
+        case "author": author = text.nilIfEmpty
+        case "date": date = dates.date(from: text.trimmingCharacters(in: .whitespacesAndNewlines))
+        case "entry":
+            if let number { lines.append(.init(number: number, revision: revision, author: author, date: date)) }
+        default: break
+        }
         text = ""
     }
 }

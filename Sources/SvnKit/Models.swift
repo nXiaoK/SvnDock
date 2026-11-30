@@ -282,6 +282,10 @@ public struct SVNInfo: Codable, Hashable, Sendable {
     public let depth: String?
     public let lastCommit: SVNCommitInfo?
     public let textConflictFiles: SVNTextConflictFiles?
+    public let conflictSources: [SVNConflictSource]?
+    public let propertyConflictPath: String?
+    public let conflictBasePath: String?
+    public let conflictTheirsPath: String?
 
     public init(
         path: String,
@@ -294,7 +298,11 @@ public struct SVNInfo: Codable, Hashable, Sendable {
         schedule: String?,
         depth: String?,
         lastCommit: SVNCommitInfo?,
-        textConflictFiles: SVNTextConflictFiles? = nil
+        textConflictFiles: SVNTextConflictFiles? = nil,
+        conflictSources: [SVNConflictSource]? = nil,
+        propertyConflictPath: String? = nil,
+        conflictBasePath: String? = nil,
+        conflictTheirsPath: String? = nil
     ) {
         self.path = path
         self.kind = kind
@@ -307,6 +315,10 @@ public struct SVNInfo: Codable, Hashable, Sendable {
         self.depth = depth
         self.lastCommit = lastCommit
         self.textConflictFiles = textConflictFiles
+        self.conflictSources = conflictSources
+        self.propertyConflictPath = propertyConflictPath
+        self.conflictBasePath = conflictBasePath
+        self.conflictTheirsPath = conflictTheirsPath
     }
 }
 
@@ -421,7 +433,7 @@ public enum SVNOperationKind: Codable, Hashable, Sendable {
     case cleanup
     case diff(paths: [String], depth: SVNDepth? = nil)
     case localDifference(relativePath: String, ignoringWhitespace: Bool)
-    case log(paths: [String], limit: Int, beforeRevision: Int? = nil, startAtBase: Bool? = nil)
+    case log(paths: [String], limit: Int, beforeRevision: Int? = nil, startAtBase: Bool? = nil, search: String? = nil)
     case revisionLog(repositoryRoot: URL, revision: Int)
     case revisionSummary(repositoryRoot: URL, revision: Int)
     case revisionCopyDeletionSummary(repositoryRoot: URL, revision: Int, change: SVNChangedPath)

@@ -352,7 +352,7 @@ public struct SVNCommandBuilder: Sendable {
                 arguments.append(contentsOf: ["--", path])
             }
 
-        case let .log(paths, limit, beforeRevision, startAtBase):
+        case let .log(paths, limit, beforeRevision, startAtBase, search):
             guard (1...10_000).contains(limit) else {
                 throw SVNCommandBuilderError.invalidLogLimit(limit)
             }
@@ -378,6 +378,10 @@ public struct SVNCommandBuilder: Sendable {
                 "log", "--xml", "--revision", revisionRange,
                 "--limit", String(limit)
             ]
+            if let search, !search.isEmpty {
+                try validate(argument: search)
+                arguments.append(contentsOf: ["--search", search])
+            }
             appendCommonOptions(to: &arguments)
             arguments.append("--")
             arguments.append(contentsOf: try safePaths(

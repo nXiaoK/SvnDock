@@ -1,0 +1,178 @@
+import Darwin
+import Foundation
+
+public actor WorkingCopyEngine {
+    let copy: WorkingCopy
+    let client: SvnClient
+    let lane = WorkingCopyLane()
+    private var identity: Identity?
+
+    public init(root: URL, id: WorkingCopyID, client: SvnClient) {
+        copy = WorkingCopy(id: id, localPath: root)
+        self.client = client
+    }
+
+    public func info() async throws -> WorkingCopyInfo {
+        try await lane.withRead { try await self.validateRoot() }
+    }
+
+    public func status(includeIgnored: Bool = false) async throws -> StatusSnapshot {
+        try await lane.withRead {
+            _ = try await self.validateRoot()
+            return try await self.client.status(in: self.copy, options: .init(includeIgnored: includeIgnored, ignoreExternals: true))
+        }
+    }
+
+    public func baseContent(of path: RelativePath) async throws -> Data {
+        try await lane.withRead {
+            _ = try await self.validateRoot()
+            return try await self.client.baseContent(of: path, in: self.copy)
+        }
+    }
+
+    public func content(of target: RepositoryTarget) async throws -> Data {
+        try await lane.withRead {
+            _ = try await self.validateRoot()
+            return try await self.client.content(of: target, in: self.copy)
+        }
+    }
+
+    public func rawDiff(of path: RelativePath) async throws -> Data {
+        try await lane.withRead {
+            _ = try await self.validateRoot()
+            return try await self.client.rawDiff(of: path, in: self.copy)
+        }
+    }
+
+    public func incoming() async throws -> IncomingSummary {
+        try await lane.withRead {
+            _ = try await self.validateRoot()
+            let status = try await self.client.scanStatus(in: self.copy, options: .init(showRemoteUpdates: true, ignoreExternals: true))
+            let entries = status.entries.filter { entry in
+                if entry.repositoryPropertyStatus?.isLocalChange == true { return true }
+                guard let remote = entry.repositoryStatus, remote.isLocalChange else { return false }
+                return remote != .modified || !entry.isDirectory
+            }
+            return .init(repositoryRevision: status.repositoryRevision, entries: entries)
+        }
+    }
+
+    public func log(_ query: LogQuery) async throws -> LogPage {
+        try await lane.withRead {
+            _ = try await self.validateRoot()
+            guard query.limit > 0, query.limit <= 10_000, (query.beforeRevision ?? 0) >= 0 else {
+                throw SvnError(kind: .other, paths: [query.path], detail: "invalid log limit or cursor")
+            }
+            if let cursor = query.beforeRevision, cursor <= 1 {
+                return .init(entries: [], nextBeforeRevision: nil, startsAtBase: false)
+            }
+            let entries: [SVNLogEntry]
+            let startsAtBase: Bool
+            do {
+                entries = try await self.client.log(query, in: self.copy)
+                startsAtBase = false
+            } catch let error as SvnError where error.kind == .pathNotFound && query.beforeRevision == nil && query.path != .root {
+                entries = try await self.client.log(query, in: self.copy, startAtBase: true)
+                startsAtBase = true
+            }
+            let candidate = entries.last?.revision
+            let next = entries.count == query.limit && (candidate ?? 0) > 1 ? candidate : nil
+            return .init(entries: entries, nextBeforeRevision: next, startsAtBase: startsAtBase)
+        }
+    }
+
+    public func revision(_ number: Int) async throws -> RevisionDetail {
+        try await lane.withRead {
+            let info = try await self.validateRoot()
+            guard let root = info.repositoryRootURL else { throw SvnError(kind: .notAWorkingCopy) }
+            let entry = try await self.client.revisionLog(number, repositoryRoot: root, in: self.copy)
+            let summary = try await self.client.revisionSummary(number, repositoryRoot: root, in: self.copy)
+            var details = try SVNRevisionDetails.combining(repositoryRootURL: root, entry: entry, summary: summary)
+            for directory in details.deletedCopyDirectoriesToExpand {
+                try Task.checkCancellation()
+                let descendants = try await self.client.deletedCopySummary(directory, revision: number, repositoryRoot: root, in: self.copy)
+                details = try details.addingDeletedCopyDescendants(descendants, of: directory)
+            }
+            return details
+        }
+    }
+
+    public func blame(of path: RelativePath, at revision: RevisionSpec) async throws -> [BlameLine] {
+        try await lane.withRead {
+            _ = try await self.validateRoot()
+            return try await self.client.blame(of: path, at: revision, in: self.copy)
+        }
+    }
+
+    public func conflict(at path: RelativePath) async throws -> ConflictDescription {
+        try await lane.withRead {
+            _ = try await self.validateRoot()
+            let infos = try await self.client.info(at: [path], in: self.copy)
+            guard let info = infos.first, let sources = info.conflictSources,
+                  info.workingCopyRootURL.map(Self.physicalPath) == Self.physicalPath(self.copy.localPath) else {
+                throw SvnError(kind: .changedOnDisk, paths: [path])
+            }
+            let kinds = Set(sources.map { source -> ConflictDescription.Kind in
+                switch source.kind {
+                case .text: info.textConflictFiles == nil ? .binary : .text
+                case .property: .property
+                case .tree: .tree
+                }
+            })
+            let root = self.copy.localPath
+            let files: ConflictDescription.Artifacts?
+            if let base = info.conflictBasePath, let theirs = info.conflictTheirsPath {
+                let mine = info.textConflictFiles?.minePath ?? path.value
+                files = try .init(base: Self.conflictFile(base, beside: path, root: root),
+                                  mine: Self.conflictFile(mine, beside: path, root: root),
+                                  theirs: Self.conflictFile(theirs, beside: path, root: root))
+            } else {
+                files = nil
+            }
+            let property = try info.propertyConflictPath.map { try Self.conflictFile($0, beside: path, root: root) }
+            return .init(path: path, kinds: kinds, sources: sources, fileArtifacts: files, propertyArtifact: property)
+        }
+    }
+
+    func validateRoot() async throws -> SVNInfo {
+        let root = copy.localPath
+        guard root.isFileURL, root.path.hasPrefix("/") else { throw SvnError(kind: .notAWorkingCopy) }
+        let info = try await client.info(in: copy)
+        let physical = Self.physicalPath(root)
+        var metadata = stat()
+        guard info.kind == .directory, info.workingCopyRootURL.map(Self.physicalPath) == physical,
+              let repositoryUUID = info.repositoryUUID, let url = info.url,
+              lstat(physical, &metadata) == 0, metadata.st_mode & S_IFMT == S_IFDIR else {
+            throw SvnError(kind: .notAWorkingCopy)
+        }
+        let current = Identity(device: metadata.st_dev, inode: metadata.st_ino, repositoryUUID: repositoryUUID, url: url)
+        if let identity, identity != current { throw SvnError(kind: .changedOnDisk) }
+        identity = current
+        return info
+    }
+
+    static func physicalPath(_ url: URL) -> String {
+        url.resolvingSymlinksInPath().standardizedFileURL.path
+    }
+
+    private static func conflictFile(_ raw: String, beside path: RelativePath, root: URL) throws -> URL {
+        let relative = try RelativePath(SVNLocalPathResolver(rootURL: root).relativePath(raw))
+        guard relative.parent == path.parent else { throw SvnError(kind: .changedOnDisk, paths: [path]) }
+        let physicalRoot = physicalPath(root)
+        let file = root.appendingPathComponent(relative.value)
+        let parent = file.deletingLastPathComponent()
+        var metadata = stat()
+        guard SVNPath.contains(physicalPath(parent), under: physicalRoot),
+              lstat(file.path, &metadata) == 0, metadata.st_mode & S_IFMT == S_IFREG else {
+            throw SvnError(kind: .changedOnDisk, paths: [path])
+        }
+        return file
+    }
+
+    private struct Identity: Equatable, Sendable {
+        let device: Int32
+        let inode: UInt64
+        let repositoryUUID: String
+        let url: URL
+    }
+}
