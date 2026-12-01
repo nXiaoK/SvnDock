@@ -8,6 +8,10 @@ struct MergeWindowContent: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if let progress = model.conflictProgress {
+                Banner(.info, "第 \(progress.current) / \(progress.total) 类冲突 · 最后一步统一保存")
+                    .accessibilityIdentifier("mixed-conflict-progress")
+            }
             if model.otherConflict == nil {
                 toolbar
                 Divider()
@@ -275,6 +279,7 @@ enum MergeCopy {
 
     @MainActor static func saveTitle(_ model: MergeModel) -> String {
         if model.hasWrittenResult { return retryMark }
+        if model.hasMoreConflictCategories { return "继续处理下一类" }
         return model.otherConflict == nil ? save : "应用并标记为已解决"
     }
 

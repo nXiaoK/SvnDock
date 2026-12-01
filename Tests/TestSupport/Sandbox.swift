@@ -5,6 +5,7 @@ import SvnKit
 public enum FixtureScenario: String, Sendable {
     case eolNoise = "eol-noise"
     case conflicts, missing, unicode, incoming, history
+    case conflictsMixed = "conflicts-mixed"
     case mergeLayout = "merge-layout"
     case mergeEncoding = "merge-encoding"
 }

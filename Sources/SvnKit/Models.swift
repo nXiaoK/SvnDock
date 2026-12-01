@@ -443,12 +443,14 @@ public enum SVNOperationKind: Codable, Hashable, Sendable {
     case revisionCopyDeletionSummary(repositoryRoot: URL, revision: Int, change: SVNChangedPath)
     case revisionDiff(repositoryRoot: URL, revision: Int, change: SVNChangedPath)
     case resolve(paths: [String], accept: SVNConflictChoice)
+    case markResolvedWorking(path: String)
     case properties(paths: [String])
     case setIgnore(path: String, patterns: [String])
 
     public var mutatesWorkingCopy: Bool {
         switch self {
-        case .update, .commit, .add, .delete, .revert, .restoreFile, .cleanup, .upgrade, .resolve, .setIgnore:
+        case .update, .commit, .add, .delete, .revert, .restoreFile, .cleanup, .upgrade, .resolve,
+             .markResolvedWorking, .setIgnore:
             return true
         case .status, .info, .infoTargets, .historicalInfo, .diff, .classifiedDiff, .log, .revisionLog,
              .revisionSummary, .revisionRangeSummary, .revisionCopyDeletionSummary, .revisionDiff, .properties:

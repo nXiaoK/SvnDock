@@ -398,6 +398,13 @@ public struct SVNCommandBuilder: Sendable {
                 paths, root: root, command: "resolve", escapePegRevision: true
             ), to: &arguments, files: &argumentFiles)
 
+        case let .markResolvedWorking(path):
+            arguments = ["resolved", "--depth", "empty"]
+            appendCommonOptions(to: &arguments)
+            arguments.append("--")
+            arguments.append(contentsOf: try requiredSafePaths(
+                [path], root: root, command: "resolved", escapePegRevision: true))
+
         case let .properties(paths):
             arguments = ["proplist", "--xml", "--verbose"]
             appendCommonOptions(to: &arguments)

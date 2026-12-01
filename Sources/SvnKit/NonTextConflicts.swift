@@ -6,7 +6,7 @@ public enum ConflictSnapshot: Sendable {
     case binary(FileConflictSnapshot)
     case properties(PropertyConflictSnapshot)
     case tree(TreeConflictSnapshot)
-    case combined(ConflictDescription)
+    case combined(ConflictDescription, [ConflictSnapshot])
 }
 
 public struct PropertyConflictSnapshot: Sendable {
@@ -45,20 +45,26 @@ extension WorkingCopyEngine {
     private func readConflictForResolution(at path: RelativePath) async throws -> ConflictSnapshot {
         let root = try await validateRoot()
         let description = try await readConflictDescription(path)
-        switch description.kinds {
-        case [.text]: return .text(try observeFileConflict(description, byteLimit: .max))
-        case [.binary]: return .binary(try observeFileConflict(description, byteLimit: Self.conflictPreviewByteLimit))
-        case [.property]: return .properties(try await observePropertyConflict(description, in: root))
-        case [.tree]:
-            let entry = try await targetStatus([path])[path]
-            return .tree(try observeTreeConflict(description, entry: entry))
-        default: return .combined(description)
+        var snapshots: [ConflictSnapshot] = []
+        if description.kinds.contains(.text) {
+            snapshots.append(.text(try observeFileConflict(description, byteLimit: .max)))
+        } else if description.kinds.contains(.binary) {
+            snapshots.append(.binary(try observeFileConflict(description, byteLimit: Self.conflictPreviewByteLimit)))
         }
+        if description.kinds.contains(.property) {
+            snapshots.append(.properties(try await observePropertyConflict(description, in: root)))
+        }
+        if description.kinds.contains(.tree) {
+            let entry = try await targetStatus([path])[path]
+            snapshots.append(.tree(try observeTreeConflict(description, entry: entry)))
+        }
+        guard let first = snapshots.first else { throw SvnError(kind: .changedOnDisk, paths: [path]) }
+        return snapshots.count == 1 ? first : .combined(description, snapshots)
     }
 
     func observePropertyConflict(_ description: ConflictDescription, in root: SVNInfo) async throws -> PropertyConflictSnapshot {
         let path = description.path
-        guard let source = description.sources.first, let artifact = description.propertyArtifact,
+        guard let source = description.sources.first(where: { $0.kind == .property }), let artifact = description.propertyArtifact,
               let repository = root.repositoryRootURL else { throw SvnError(kind: .changedOnDisk, paths: [path]) }
         let report = try observeConflictArtifact(artifact, limit: Self.conflictPreviewByteLimit)
         let mine = try await propertyIndex(at: path, base: false)
@@ -103,8 +109,8 @@ extension WorkingCopyEngine {
         var metadata = stat()
         let present = lstat(file.path, &metadata) == 0
         let removable: ConflictFileObservation?
-        let source = description.sources.first
-        if present, metadata.st_mode & S_IFMT == S_IFREG, metadata.st_nlink == 1,
+        let source = description.sources.first { $0.kind == .tree }
+        if description.kinds == [.tree], present, metadata.st_mode & S_IFMT == S_IFREG, metadata.st_nlink == 1,
            entry.status == .added, entry.isCopied, source?.reason == "edit",
            source?.action == "delete", source?.incoming?.kind == .unknown {
             removable = try SafeFileWriter.observe(path, in: copy.localPath, limit: Self.conflictPreviewByteLimit)

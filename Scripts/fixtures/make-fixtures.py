@@ -148,6 +148,25 @@ def conflicts(out, interrupted=False):
     })
 
 
+def mixed_conflict(out):
+    """One victim with conflicts in both the file contents and an SVN property."""
+    box = Sandbox(out)
+    name = "notes.txt"
+    seed = box.checkout("seed")
+    write(os.path.join(seed, name), "Heading\nbase content\nFooter\n")
+    box.svn("add", "-q", name, cwd=seed)
+    box.svn("propset", "-q", "owner", "team-base", name, cwd=seed)
+    box.commit(seed, "base")
+    theirs, mine = box.checkout("theirs"), box.checkout("wc")
+    write(os.path.join(theirs, name), "Heading\nremote content\nFooter\n")
+    box.svn("propset", "-q", "owner", "team-remote", name, cwd=theirs)
+    box.commit(theirs, "update both contents and owner")
+    write(os.path.join(mine, name), "Heading\nlocal content\nFooter\n")
+    box.svn("propset", "-q", "owner", "team-local", name, cwd=mine)
+    box.svn("update", "--accept", "postpone", cwd=mine)
+    box.write_expected({"workingCopy": "wc", "path": name, "property": "owner"})
+
+
 def missing(out):
     """Versioned items deleted from disk, a missing scheduled addition and an interrupted-looking tree."""
     box = Sandbox(out)
@@ -395,7 +414,7 @@ def history(out, head=1000):
     })
 
 
-SCENARIOS = {"eol-noise": eol_noise, "conflicts": conflicts, "missing": missing,
+SCENARIOS = {"eol-noise": eol_noise, "conflicts": conflicts, "conflicts-mixed": mixed_conflict, "missing": missing,
              "unicode": unicode_and_encodings, "incoming": incoming, "history": history, "merge-layout": merge_layout,
              "merge-encoding": merge_encoding}
 

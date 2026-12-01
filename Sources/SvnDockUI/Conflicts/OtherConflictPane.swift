@@ -18,12 +18,6 @@ struct OtherConflictPane: View {
                 case .tree(let tree):
                     heading(.tree, symbol: "folder.badge.questionmark")
                     treeOptions(tree)
-                case .combined:
-                    Text("同一路径有多类冲突").font(DesignType.windowTitle).accessibilityAddTraits(.isHeader)
-                    ForEach(model.details?.sources ?? []) { source in
-                        Text(ConflictCopy.kind(source.kind) + " · " + ConflictCopy.explanation(source))
-                    }
-                    Text("当前窗口无法安全地一并处理这些冲突。").foregroundStyle(.secondary)
                 }
             }
             .font(DesignType.body)
@@ -39,7 +33,7 @@ struct OtherConflictPane: View {
         VStack(alignment: .leading, spacing: DesignMetrics.small) {
             Label(ConflictCopy.kind(kind), systemImage: symbol)
                 .font(DesignType.windowTitle).accessibilityAddTraits(.isHeader)
-            if let source = model.details?.sources.first {
+            if let source = model.details?.sources.first(where: { $0.kind == kind }) {
                 Text(ConflictCopy.explanation(source))
                     .foregroundStyle(.secondary)
             }

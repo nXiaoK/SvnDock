@@ -157,6 +157,7 @@ public struct ConflictResolution: Sendable {
         case binary(FileConflictSnapshot, BinarySide)
         case propertyConflict(PropertyConflictSnapshot, edits: [Property])
         case tree(TreeConflictSnapshot, TreeStrategy)
+        indirect case combined([Choice])
     }
 
     public enum BinarySide: Sendable { case mine, theirs }

@@ -34,7 +34,7 @@ struct TextMergeInput: Sendable {
     let theirs: TextDocument
 
     init(_ snapshot: FileConflictSnapshot) throws {
-        guard snapshot.description.kinds == [.text],
+        guard snapshot.description.kinds.contains(.text),
               let mine = snapshot.mine.bytes, let base = snapshot.base.bytes, let theirs = snapshot.theirs.bytes else {
             throw MergeLoadError.unavailable
         }
@@ -102,6 +102,11 @@ public final class MergeModel {
     public var canChooseBlocks: Bool { isEditable && mode == .blocks && blockEdit == nil && display != nil }
     public var isEditable: Bool { !isSaving && receipt == nil }
     public var hasWrittenResult: Bool { receipt != nil }
+    public var conflictProgress: (current: Int, total: Int)? {
+        guard !additionalCategories.isEmpty || !stagedChoices.isEmpty else { return nil }
+        return (stagedChoices.count + 1, stagedChoices.count + 1 + additionalCategories.count)
+    }
+    public var hasMoreConflictCategories: Bool { !additionalCategories.isEmpty }
     public var outputFormat: MergeOutputFormat? {
         input.map { .init(encoding: $0.mine.encoding, lineEnding: $0.base.lineEndings.uniform ?? $0.mine.lineEndings.uniform,
                           usesRepositoryLineEnding: $0.base.lineEndings.uniform != nil) }
@@ -112,7 +117,7 @@ public final class MergeModel {
     public var hasUnsavedDecisions: Bool {
         document?.blocks.contains { $0.resolution != nil } == true
             || blockEdit.map { !$0.text.utf8.elementsEqual($0.original.utf8) } == true
-            || hasFreeEdits || binaryChoice != nil || !propertyChoices.isEmpty || treeChoice != nil
+            || hasFreeEdits || binaryChoice != nil || !propertyChoices.isEmpty || treeChoice != nil || !stagedChoices.isEmpty
     }
     public var undoManager: UndoManager { mode == .free ? freeUndo : blockUndo }
 
@@ -131,6 +136,8 @@ public final class MergeModel {
     private var queuedPaths: ArraySlice<ChangePath> = []
     private var receipt: MergeWriteReceipt?
     private var otherSnapshot: ConflictSnapshot?
+    private var additionalCategories: ArraySlice<ConflictSnapshot> = []
+    private var stagedChoices: [ConflictResolution.Choice] = []
 
     init(reader: (any MergeReading)?, activity: CopyActivity) {
         self.reader = reader
@@ -165,8 +172,16 @@ public final class MergeModel {
             do {
                 let stop = loadTask.stopper { [weak self] in self?.issue = .init(
                     action: .readConflict, reason: .fileUnavailable, path: path) }
-                let snapshot = try await activity.perform(.readConflict, stage: .readingFile, detail: path.value, stop: stop) {
+                let result = try await activity.perform(.readConflict, stage: .readingFile, detail: path.value, stop: stop) {
                     try await reader.readMerge(path)
+                }
+                try Task.checkCancellation()
+                let snapshot: ConflictSnapshot
+                if case .combined(_, let categories) = result, let first = categories.first {
+                    additionalCategories = categories.dropFirst()
+                    snapshot = first
+                } else {
+                    snapshot = result
                 }
                 if case .text(let file) = snapshot {
                     do {
@@ -206,7 +221,13 @@ public final class MergeModel {
         otherConflict = OtherConflictContent(snapshot)
     }
 
-    func clearContent() {
+    private func clearContent() {
+        additionalCategories = []
+        stagedChoices = []
+        clearCategory()
+    }
+
+    private func clearCategory() {
         renderTask.cancel()
         editorTask.cancel()
         blockUndo.removeAllActions()
@@ -436,7 +457,6 @@ public final class MergeModel {
             case .binary: return binaryChoice != nil
             case .properties(let items): return propertyChoices.count == items.count
             case .tree: return treeChoice != nil
-            case .combined: return false
             }
         }
         guard display != nil else { return false }
@@ -454,13 +474,29 @@ public final class MergeModel {
         guard let path else { throw MergeLoadError.unavailable }
         let relative = try RelativePath(path.value)
         if let receipt { return .init(path: relative, choice: .finishMerge(receipt)) }
-        if let otherSnapshot { return try otherResolution(otherSnapshot, at: relative) }
-        guard let input, let document else { throw MergeLoadError.unavailable }
-        let result = try await Self.encodeResult(document, input: input, free: freeEdit)
-        return .init(path: relative, choice: .merged(input.snapshot, result: result))
+        let choice: ConflictResolution.Choice
+        if let otherSnapshot {
+            choice = try otherResolution(otherSnapshot)
+        } else {
+            guard let input, let document else { throw MergeLoadError.unavailable }
+            let result = try await Self.encodeResult(document, input: input, free: freeEdit)
+            choice = .merged(input.snapshot, result: result)
+        }
+        if !hasMoreConflictCategories, !stagedChoices.isEmpty {
+            return .init(path: relative, choice: .combined(stagedChoices + [choice]))
+        }
+        return .init(path: relative, choice: choice)
     }
 
-    private func otherResolution(_ snapshot: ConflictSnapshot, at path: RelativePath) throws -> ConflictResolution {
+    func stageConflictChoice(_ choice: ConflictResolution.Choice) -> Bool {
+        guard let next = additionalCategories.popFirst() else { return false }
+        stagedChoices.append(choice)
+        clearCategory()
+        installOther(next)
+        return true
+    }
+
+    private func otherResolution(_ snapshot: ConflictSnapshot) throws -> ConflictResolution.Choice {
         let choice: ConflictResolution.Choice
         switch snapshot {
         case .binary(let file), .text(let file):
@@ -484,7 +520,7 @@ public final class MergeModel {
         case .combined:
             throw MergeLoadError.unavailable
         }
-        return .init(path: path, choice: choice)
+        return choice
     }
 
     func didFailToSave(_ error: any Error, path: ChangePath) {

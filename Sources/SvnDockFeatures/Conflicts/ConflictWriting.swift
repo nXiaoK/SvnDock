@@ -62,6 +62,7 @@ extension WorkingCopyModel {
         await activity.recordWrite(progress, stop: stopWrite) {
             do {
                 let request = try await merge.makeResolution()
+                if merge.stageConflictChoice(request.choice) { return (.succeeded, nil) }
                 try await writer.resolveConflict(request)
                 write.setStage(.refreshingAfterWrite, activity: activity)
                 await changes.refresh().value

@@ -51,6 +51,7 @@ svndock_isolated /bin/bash -euo pipefail -c '
     capturesReverseMergeConfirmation
     capturesConflictDescription
     capturesChangesWithoutConflictCopies
+    capturesAndResolvesMixedConflict
     capturesAlignedMergeDecisions
     capturesInlineMergeEditor
     capturesFreeMergeEditor

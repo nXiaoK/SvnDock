@@ -27,9 +27,7 @@ public enum OtherConflictContent: Sendable {
     case binary(Versions)
     case properties([Property])
     case tree(Tree)
-    case combined
-
-    init(_ source: ConflictSnapshot) {
+    init?(_ source: ConflictSnapshot) {
         switch source {
         case .text(let snapshot), .binary(let snapshot):
             self = .binary(.init(mine: Self.version(snapshot.mine), theirs: Self.version(snapshot.theirs)))
@@ -38,8 +36,7 @@ public enum OtherConflictContent: Sendable {
         case .tree(let snapshot):
             self = .tree(.init(isPresent: snapshot.isPresent, isScheduledAddition: snapshot.isScheduledAddition,
                               allowsIncomingDeletion: snapshot.allowsIncomingDeletion))
-        case .combined:
-            self = .combined
+        case .combined: return nil
         }
     }
 
@@ -58,7 +55,7 @@ extension ConflictSnapshot {
         case .text(let snapshot), .binary(let snapshot): snapshot.description
         case .properties(let snapshot): snapshot.description
         case .tree(let snapshot): snapshot.description
-        case .combined(let description): description
+        case .combined(let description, _): description
         }
     }
 }
