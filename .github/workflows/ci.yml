@@ -52,7 +52,7 @@ jobs:
           Scripts/build.sh | tee "$RUNNER_TEMP/svndock-build.txt"
           printf 'path=%s\n' "$(tail -1 "$RUNNER_TEMP/svndock-build.txt")" >> "$GITHUB_OUTPUT"
 
-      - name: Verify the preview app and embedded Finder extension
+      - name: Verify the production app and embedded Finder extension
         shell: bash
         env:
           SVNDOCK_APP: ${{ steps.application.outputs.path }}

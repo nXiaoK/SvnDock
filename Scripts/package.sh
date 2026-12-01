@@ -24,6 +24,10 @@ trap cleanup EXIT
 Scripts/build.sh | tee "$build_log"
 app="$(tail -1 "$build_log")"
 info="$app/Contents/Info.plist"
+if [[ "$(/usr/libexec/PlistBuddy -c 'Print SvnDockIdentityPhase' "$info")" != production ]]; then
+  echo 'Only the production identity can be packaged.' >&2
+  exit 1
+fi
 version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$info")"
 minimum="$(/usr/libexec/PlistBuddy -c 'Print LSMinimumSystemVersion' "$info")"
 test "$(/usr/libexec/PlistBuddy -c 'Print SvnDockSourceRevision' "$info")" = "$revision"

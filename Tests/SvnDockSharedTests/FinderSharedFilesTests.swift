@@ -67,17 +67,37 @@ struct FinderSharedFilesTests {
         #expect(!FileManager.default.fileExists(atPath: file.path))
     }
 
-    @Test func commandURLsRecognizeOnlyTheConfiguredSchemeAndExactRoutes() throws {
-        let identity = SvnDockIdentity(appIdentifier: "org.example.fixture", urlScheme: "fixture-preview", phase: .preview)
+    @Test func productionBundleRoutesOnlyItsOwnSchemeAndExactRoutes() throws {
+        let sandbox = try Sandbox()
+        let directory = sandbox.root.appendingPathComponent("Routing.bundle", isDirectory: true)
+        let contents = directory.appendingPathComponent("Contents", isDirectory: true)
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        let scheme = "svndock"
+        let appIdentifier = "com.svndock.app"
+        let info = [
+            "CFBundleIdentifier": appIdentifier,
+            "SvnDockAppIdentifier": appIdentifier,
+            "SvnDockURLScheme": scheme,
+            "SvnDockIdentityPhase": "production"
+        ]
+        try PropertyListEncoder().encode(info).write(to: contents.appendingPathComponent("Info.plist"))
+        let bundle = try #require(Bundle(url: directory))
+        let identity = try #require(SvnDockIdentity(bundle: bundle))
         let id = UUID()
-        #expect(identity.sharedChangeNotification == "org.example.fixture.shared.changed")
+        #expect(identity.phase == .production)
+        #expect(identity.finderIdentifier == "com.svndock.app.finder")
+        #expect(identity.sharedChangeNotification == "com.svndock.app.shared.changed")
         for route in [FinderRoute.command(id), .open(id), .open(nil)] {
             let url = try #require(route.url(using: identity))
+            #expect(url.scheme == scheme)
             #expect(FinderRoute(url: url, identity: identity) == route)
         }
+        let previewScheme = scheme + "-preview"
+        let previewURL = try #require(URL(string: "\(previewScheme)://command/\(id)"))
+        #expect(FinderRoute(url: previewURL, identity: identity) == nil)
         for suffix in ["command/\(id)/extra", "command/\(id)?x=1", "open?root=no", "open?root=\(id)&root=\(id)",
                        "open#fragment", "user@open", "open:99", "other"] {
-            let url = try #require(URL(string: "fixture-preview://\(suffix)"))
+            let url = try #require(URL(string: "\(scheme)://\(suffix)"))
             #expect(FinderRoute(url: url, identity: identity) == nil)
         }
     }

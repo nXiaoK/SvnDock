@@ -319,9 +319,9 @@ BASE 的行尾符全部是同一种 X；工作文件的行尾符全部是另一�
   也不会抢走 `svndock://`；预览版的扩展由维护者在系统设置里手动启用来试用。
   预览版只读取旧的 `registered-roots.json`，自己的数据只写入 `Shared/` 与 `State/`，不执行 05 §5 的旧文件清理。
   预览版为 svn 提供 `State/svn-config/`（README 决定 7），单独记录到 `State/Logs/`，通过 `State/window.json` 记忆分栏而禁用系统窗口恢复。
-  **M6b 切换**：恢复 `com.svndock.app` 与 `com.svndock.app.finder`、URL scheme `svndock`，执行旧文件清理并接管旧版本。
-  切换由维护者安装正式包触发。在此之前不得构建带正式标识的产物：磁盘上出现同标识、版本更高的扩展，
-  系统就可能在维护者不知情时用它替换正在使用的 0.5.0 扩展。
+  **M6b 切换**：维护者已批准恢复 `com.svndock.app`、`com.svndock.app.finder`、URL scheme `svndock` 和显示名称
+  “SvnDock”，分期为 `production`。校验脚本要求正式标识，并拒绝预览标识。正式产物只在阻止 Launch Services
+  登记的隔离环境中构建和运行 `--self-check`。系统中的切换和旧文件接管由维护者安装并启动正式包触发。
 - 删除：`build-local-signed-app.sh`、`build-release-app.sh`、`package-dist.sh`、`test-app-regressions.sh`、
   `test-finder-regressions.sh`、`check-test-registration.py` 及其辅助脚本；同步更新 `AGENTS.md` 中的脚本名。
 - CI（`.github/workflows/ci.yml`）：使用带 Xcode 27.2 的 runner；触发于 `main`、`rebuild/**` 的 push 和 PR；

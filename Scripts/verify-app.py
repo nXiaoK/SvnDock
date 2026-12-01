@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the signed preview app and the one embedded Finder Sync extension."""
+"""Verify the signed production app and the one embedded Finder Sync extension."""
 import argparse
 from pathlib import Path
 import plistlib
@@ -35,13 +35,13 @@ def verify_component(bundle, identifier, revision, arch, entitlements):
     return info
 
 
-def contains_production_identity(value, search):
+def contains_preview_identity(value, search):
     if isinstance(value, str):
         return search(value) is not None
     if isinstance(value, dict):
-        return any(contains_production_identity(item, search) for item in (*value.keys(), *value.values()))
+        return any(contains_preview_identity(item, search) for item in (*value.keys(), *value.values()))
     if isinstance(value, list):
-        return any(contains_production_identity(item, search) for item in value)
+        return any(contains_preview_identity(item, search) for item in value)
     return False
 
 
@@ -53,18 +53,17 @@ def main():
     args = parser.parse_args()
     scripts = Path(__file__).resolve().parent
     guard = runpy.run_path(str(scripts / "check-source.py"))
-    config = guard["preview_configuration"](scripts.parent)
+    config = guard["production_configuration"](scripts.parent)
     identifier = config["SVNDOCK_APP_IDENTIFIER"]
     scheme = config["SVNDOCK_URL_SCHEME"]
     phase = config["SVNDOCK_IDENTITY_PHASE"]
     subprocess.run(("/usr/bin/codesign", "--verify", "--deep", "--strict", args.app), check=True)
     app = verify_component(args.app, identifier, args.revision, args.arch, {})
-    require(app.get("CFBundleDisplayName") == config["SVNDOCK_DISPLAY_NAME"], "Incorrect preview display name.")
     require(app.get("CFBundleURLTypes") == [{
         "CFBundleTypeRole": "Viewer",
         "CFBundleURLName": identifier,
         "CFBundleURLSchemes": [scheme],
-    }], "The app must register only the preview URL scheme.")
+    }], "The app must register only the production URL scheme.")
 
     plugins = args.app / "Contents/PlugIns"
     extension = plugins / "SvnDockFinder.appex"
@@ -84,11 +83,12 @@ def main():
     for key in ("CFBundleVersion", "CFBundleShortVersionString", "LSMinimumSystemVersion"):
         require(app.get(key) == finder.get(key), f"Finder extension and app disagree on {key}.")
     for bundle in (app, finder):
+        require(bundle.get("CFBundleDisplayName") == config["SVNDOCK_DISPLAY_NAME"], "Incorrect production display name.")
         require(bundle.get("SvnDockAppIdentifier") == identifier and bundle.get("SvnDockURLScheme") == scheme
-                and bundle.get("SvnDockIdentityPhase") == phase, "Bundle routing metadata differs from the preview configuration.")
-        require(not contains_production_identity(bundle, guard["OFFICIAL_IDENTITY"].search),
-                "A built Info.plist references the production identity.")
-    print(f"Verified ad-hoc preview app and Finder extension ({args.arch}, {scheme}).")
+                and bundle.get("SvnDockIdentityPhase") == phase, "Bundle routing metadata differs from the production configuration.")
+        require(not contains_preview_identity(bundle, guard["PREVIEW_IDENTITY"].search),
+                "A built Info.plist references the preview identity.")
+    print(f"Verified ad-hoc production app and Finder extension ({args.arch}, {scheme}).")
 
 
 if __name__ == "__main__":

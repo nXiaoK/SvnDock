@@ -1,4 +1,4 @@
-SVNDOCK_APP_IDENTIFIER = com.svndock.app.preview
-SVNDOCK_URL_SCHEME = svndock-preview
-SVNDOCK_IDENTITY_PHASE = preview
-SVNDOCK_DISPLAY_NAME = SvnDock Preview
+SVNDOCK_APP_IDENTIFIER = com.svndock.app
+SVNDOCK_URL_SCHEME = svndock
+SVNDOCK_IDENTITY_PHASE = production
+SVNDOCK_DISPLAY_NAME = SvnDock
