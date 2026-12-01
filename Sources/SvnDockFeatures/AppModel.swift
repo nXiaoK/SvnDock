@@ -12,6 +12,7 @@ public final class AppModel {
     public private(set) var selectedID: UUID?
     public private(set) var loadState: LoadState = .loading
     public private(set) var comparisonOptions = ComparisonOptions()
+    public internal(set) var finderBadgeSettings = FinderBadgeSettings()
     public private(set) var columnWidths: WorkspaceColumnWidths?
     public private(set) var isUpdatingAll = false
     public internal(set) var workspaceIssues: [CopyIssue] = []
@@ -25,6 +26,8 @@ public final class AppModel {
 
     let registry: WorkingCopyRegistry
     let store: WorkingCopyStateStore
+    let badgePublisher: BadgeSnapshotPublisher?
+    let fileEventSource: (any FileEventSource)?
     let copyManager: (any WorkingCopyManaging)?
     let checkoutWrite = CopyWriteOperation()
     @ObservationIgnored var registryTask: Task<Void, Never>?
@@ -40,16 +43,17 @@ public final class AppModel {
 
     public static func standard() -> AppModel {
         let sharedChanges = SvnDockIdentity(bundle: .main).map(DistributedSharedChanges.init)
-        return AppModel(paths: .standard(), sharedChanges: sharedChanges)
+        return AppModel(paths: .standard(), sharedChanges: sharedChanges, fileEvents: SystemFileEvents())
     }
 
     public convenience init(paths: AppPaths, svnConfigDirectory: URL? = nil, localCommitAuthor: String? = nil,
-                            sharedChanges: (any SharedChangePosting)? = nil) {
+                            sharedChanges: (any SharedChangePosting)? = nil, fileEvents: (any FileEventSource)? = nil) {
         let subsystem = Bundle.main.bundleIdentifier ?? "SvnDock"
         let log = ActivityInvocationLog(sink: DefaultSvnLog(directory: paths.logs, subsystem: subsystem))
         let config = svnConfigDirectory ?? paths.state.appendingPathComponent("svn-config", isDirectory: true)
         let directory = config.deletingLastPathComponent()
-        self.init(paths: paths, log: log, localCommitAuthor: localCommitAuthor, sharedChanges: sharedChanges, session: SvnSession {
+        self.init(paths: paths, log: log, localCommitAuthor: localCommitAuthor, sharedChanges: sharedChanges,
+                  fileEvents: fileEvents, session: SvnSession {
             if svnConfigDirectory == nil {
                 try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true,
                                                         attributes: [.posixPermissions: 0o700])
@@ -64,9 +68,10 @@ public final class AppModel {
     }
 
     private convenience init(paths: AppPaths, log: ActivityInvocationLog, localCommitAuthor: String?,
-                             sharedChanges: (any SharedChangePosting)? = nil, session: SvnSession) {
+                             sharedChanges: (any SharedChangePosting)? = nil, fileEvents: (any FileEventSource)? = nil,
+                             session: SvnSession) {
         self.init(paths: paths, log: log, localCommitAuthor: localCommitAuthor, copyManager: EngineWorkspace(session: session),
-                  sharedChanges: sharedChanges) {
+                  sharedChanges: sharedChanges, fileEvents: fileEvents) {
             registration, cache in
             EngineReader(root: URL(fileURLWithPath: registration.path, isDirectory: true), id: registration.id,
                          session: session, cache: cache,
@@ -76,9 +81,13 @@ public final class AppModel {
 
     init(paths: AppPaths, log: ActivityInvocationLog = ActivityInvocationLog(), localCommitAuthor: String? = nil,
          copyManager: (any WorkingCopyManaging)? = nil, sharedChanges: (any SharedChangePosting)? = nil,
+         fileEvents: (any FileEventSource)? = nil,
          makeReader: @escaping (RegisteredWorkingCopy, ClassificationCache?)
          -> any CopyReader) {
-        registry = WorkingCopyRegistry(location: .init(paths: paths), notifier: sharedChanges)
+        let location = SharedLocation(paths: paths)
+        registry = WorkingCopyRegistry(location: location, notifier: sharedChanges)
+        badgePublisher = sharedChanges != nil || fileEvents != nil ? BadgeSnapshotPublisher(location: location, notifier: sharedChanges) : nil
+        fileEventSource = fileEvents
         store = WorkingCopyStateStore(paths: paths)
         activity = ActivityCenter(store: store, log: log)
         self.localCommitAuthor = localCommitAuthor
@@ -99,6 +108,7 @@ public final class AppModel {
             let restored = await store.load(registrations)
             try Task.checkCancellation()
             workingCopies = restored.map(makeCopy)
+            configureFinderRoots()
             selectedID = workingCopies.first?.id
             selected?.setSelected(true, comparisonOptions: comparisonOptions)
             loadState = .ready
@@ -118,9 +128,14 @@ public final class AppModel {
         let reader = makeReader(copy.registration, copy.state.snapshot?.classification.cache)
         let model = WorkingCopyModel(restored: copy, reader: reader, store: store, slots: slots,
                                 activity: activity.scope(copyID: copy.registration.id, name: copy.registration.name),
-                                localCommitAuthor: localCommitAuthor)
+                                localCommitAuthor: localCommitAuthor, includesFinderStatus: badgePublisher != nil)
         model.onIssue = { [weak self, weak model] issue in
             if let model { self?.offerAuthentication(issue, for: model) }
+        }
+        if badgePublisher != nil {
+            model.onSnapshot = { [weak self, weak model] in
+                if let model { await self?.publishBadges(for: model)?.value }
+            }
         }
         return model
     }

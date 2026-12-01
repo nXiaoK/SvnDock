@@ -34,6 +34,7 @@ svndock_isolated /bin/bash -euo pipefail -c '
     historyPagesAndDetailsStayWithinMainActorBudget
     opensAndNavigatesLargeMergeWithinMainActorBudget
     comparesFiftyThousandLinesWithinBudget
+    generatesHundredThousandBadgeItemsWithinBudget
   )
   window_snapshots=(
     composerSnapshotsAndNativeCommitRangeControls
@@ -67,8 +68,9 @@ svndock_isolated /bin/bash -euo pipefail -c '
     capturesRecoveryBannersDark
     keepsTheNativeMergePanesWhenAdvancingToAnotherConflict
   )
+  runtime_checks=(actualFSEventsRepublishBadgesWithoutAWindowWithinThreeSeconds)
   # These native windows need fresh Swift Testing hosts on macOS 26.
-  isolated_pattern="$(IFS="|"; echo "${window_snapshots[*]}|${separate_appearances[*]}|CompareWindowTests|sidebarWithFixtureCounts|historyPagesAndDetailsStayWithinMainActorBudget|opensAndNavigatesLargeMergeWithinMainActorBudget")"
+  isolated_pattern="$(IFS="|"; echo "${window_snapshots[*]}|${separate_appearances[*]}|${runtime_checks[*]}|CompareWindowTests|sidebarWithFixtureCounts|historyPagesAndDetailsStayWithinMainActorBudget|opensAndNavigatesLargeMergeWithinMainActorBudget")"
   swift test --disable-sandbox "$@" --skip "$isolated_pattern"
 
   verify_report() {
@@ -92,7 +94,7 @@ svndock_isolated /bin/bash -euo pipefail -c '
     for attempt in 1 2 3; do
       if SVNDOCK_TEST_PERFORMANCE=1 run_isolated_test "$test" "$@"; then return 0; fi
       issues="$(grep -c "recorded an issue" "$output" || true)"
-      budgets="$(grep -Ec "recorded an issue .*Expectation failed: [A-Za-z]+ <= \.(milliseconds|seconds)\([0-9]+\)[[:space:]]*$" "$output" || true)"
+      budgets="$(grep -Ec "recorded an issue .*Expectation failed: [A-Za-z]+ <= \.(microseconds|milliseconds|seconds)\([0-9]+\)[[:space:]]*$" "$output" || true)"
       if [[ "$issues" -eq 0 || "$issues" -ne "$budgets" ]]; then return 1; fi
       echo "Benchmark $test missed a duration budget in attempt $attempt of 3."
     done
@@ -115,7 +117,7 @@ svndock_isolated /bin/bash -euo pipefail -c '
       SVNDOCK_TEST_APPEARANCE="$appearance" run_isolated_test "$test" "$@"
     done
   done
-  for test in "${separate_appearances[@]}"; do
+  for test in "${separate_appearances[@]}" "${runtime_checks[@]}"; do
     run_isolated_test "$test" "$@"
   done
 ' svndock-test "$@"

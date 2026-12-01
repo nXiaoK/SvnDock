@@ -36,16 +36,16 @@ public struct BadgeItem: Codable, Equatable, Sendable {
     public init(from decoder: any Decoder) throws {
         var pair = try decoder.unkeyedContainer()
         path = try pair.decode(String.self)
-        status = try pair.decode(BadgeStatus.self)
-        guard pair.isAtEnd else {
+        guard let status = BadgeStatus(rawValue: try pair.decode(String.self)), pair.isAtEnd else {
             throw DecodingError.dataCorruptedError(in: pair, debugDescription: "Expected a path and status")
         }
+        self.status = status
     }
 
     public func encode(to encoder: any Encoder) throws {
         var pair = encoder.unkeyedContainer()
         try pair.encode(path)
-        try pair.encode(status)
+        try pair.encode(status.rawValue)
     }
 }
 
@@ -64,9 +64,9 @@ public struct BadgeSnapshot: Codable, Equatable, Sendable {
         self.workingCopyID = workingCopyID
         self.root = root
         self.generatedAt = Date(timeIntervalSince1970: generatedAt.timeIntervalSince1970.rounded(.down))
-        self.items = items.sorted { Self.pathPrecedes($0.path, $1.path) }
-        self.opaque = opaque.sorted(by: Self.pathPrecedes)
-        self.directories = directories.sorted(by: Self.pathPrecedes)
+        self.items = items.sorted { SharedPath.bytePrecedes($0.path, $1.path) }
+        self.opaque = opaque.sorted(by: SharedPath.bytePrecedes)
+        self.directories = directories.sorted(by: SharedPath.bytePrecedes)
         self.showsClean = showsClean
     }
 
@@ -92,14 +92,10 @@ public struct BadgeSnapshot: Codable, Equatable, Sendable {
         }
     }
 
-    private static func pathPrecedes(_ lhs: String, _ rhs: String) -> Bool {
-        lhs.utf8.lexicographicallyPrecedes(rhs.utf8)
-    }
-
     private static func validPaths(_ paths: some Sequence<String>) -> Bool {
         var previous: String?
         for path in paths {
-            guard SharedPath.isRelative(path), previous.map({ pathPrecedes($0, path) }) ?? true else { return false }
+            guard SharedPath.isRelative(path), previous.map({ SharedPath.bytePrecedes($0, path) }) ?? true else { return false }
             previous = path
         }
         return true

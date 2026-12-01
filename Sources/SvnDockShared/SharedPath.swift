@@ -1,4 +1,4 @@
-import Foundation
+import Darwin
 
 public enum SharedPath {
     public static func isAbsolute(_ path: String) -> Bool {
@@ -22,8 +22,55 @@ public enum SharedPath {
         return tail.isEmpty ? nil : String(decoding: tail, as: UTF8.self)
     }
 
+    public static func parent(of path: String) -> String? {
+        guard path != "." else { return nil }
+        guard let separator = path.utf8.lastIndex(of: 0x2F) else { return "." }
+        return String(decoding: path.utf8[..<separator], as: UTF8.self)
+    }
+
+    public static func bytePrecedes(_ lhs: String, _ rhs: String) -> Bool {
+        var left = lhs
+        var right = rhs
+        return left.withUTF8 { first in
+            right.withUTF8 { second in
+                let sharedCount = min(first.count, second.count)
+                let order = sharedCount > 0 ? memcmp(first.baseAddress, second.baseAddress, sharedCount) : 0
+                return order == 0 ? first.count < second.count : order < 0
+            }
+        }
+    }
+
     private static func validComponents(_ path: String.UTF8View.SubSequence) -> Bool {
-        !path.isEmpty && !path.contains(0) && path.split(separator: 0x2F, omittingEmptySubsequences: false)
-            .allSatisfy { !$0.isEmpty && !$0.elementsEqual([0x2E]) && !$0.elementsEqual([0x2E, 0x2E]) }
+        var length = 0
+        var onlyDots = true
+        for byte in path {
+            switch byte {
+            case 0: return false
+            case 0x2F:
+                guard length > 2 || (length > 0 && !onlyDots) else { return false }
+                length = 0
+                onlyDots = true
+            default:
+                length += 1
+                if byte != 0x2E { onlyDots = false }
+            }
+        }
+        return length > 2 || (length > 0 && !onlyDots)
+    }
+}
+
+/// Filesystem keys distinguish byte spellings that Swift String equality treats as equivalent.
+public struct SharedPathKey: Hashable, Sendable {
+    public let value: String
+
+    public init(_ value: String) { self.value = value }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.value.utf8.elementsEqual(rhs.value.utf8)
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        var bytes = value
+        bytes.withUTF8 { hasher.combine(bytes: UnsafeRawBufferPointer($0)) }
     }
 }

@@ -171,7 +171,9 @@ extension AppModel {
                 self.select(replacement?.id)
             }
             self.workingCopies.removeAll { $0.id == id }
+            self.configureFinderRoots()
             await copy.finishStoppingManagement()
+            await self.badgePublisher?.remove(id: id)
             do { try await self.store.removeCopyState(id) }
             catch { self.addWorkspaceFailure(error, action: .stopManaging) }
         }
@@ -219,6 +221,7 @@ extension AppModel {
             makeCopy(.init(registration: entry, state: .init(path: entry.path), changes: nil, projection: .empty))
         }
         workingCopies.append(contentsOf: copies)
+        configureFinderRoots()
         if let selected { select(selected, refresh: false) }
         return copies
     }

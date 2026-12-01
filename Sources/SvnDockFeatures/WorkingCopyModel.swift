@@ -78,7 +78,11 @@ public final class WorkingCopyModel: Identifiable {
     private var failedUpdate: (issue: UUID, revision: Int?)?
     @ObservationIgnored var failedLocalEdit: (issue: UUID, perform: @MainActor () async throws -> Void)?
     @ObservationIgnored var onIssue: ((CopyIssue) -> Void)?
+    @ObservationIgnored var onSnapshot: (() async -> Void)?
+    @ObservationIgnored var fileRefresh: CopyFileRefresh?
+    @ObservationIgnored var nestedFinderRoots: [String] = []
     @ObservationIgnored var onCommitMilestone: ((CommitMilestone, ContinuousClock.Instant) -> Void)?
+    let badgePublication = LatestTask()
     private var unconfirmed: CommitIntent?
 
     private struct CommitIntent: Sendable {
@@ -91,14 +95,15 @@ public final class WorkingCopyModel: Identifiable {
     }
 
     init(restored: RestoredCopy, reader: any CopyReader, store: WorkingCopyStateStore, slots: RefreshSlots,
-         activity: CopyActivity, localCommitAuthor: String? = nil) {
+         activity: CopyActivity, localCommitAuthor: String? = nil, includesFinderStatus: Bool = false) {
         id = restored.registration.id
         name = restored.registration.name
         localPath = restored.registration.path
         mode = restored.state.mode
         incoming = restored.state.incoming
         persistedDraft = restored.state.draft ?? .init()
-        changes = ChangesModel(restored: restored, reader: reader, slots: slots, activity: activity)
+        changes = ChangesModel(restored: restored, reader: reader, slots: slots, activity: activity,
+                               includesFinderStatus: includesFinderStatus)
         conflict = ConflictModel(reader: reader as? any ConflictReading, activity: activity)
         merge = MergeModel(reader: reader as? any MergeReading, activity: activity)
         history = HistoryModel(root: URL(fileURLWithPath: localPath, isDirectory: true),
@@ -124,10 +129,12 @@ public final class WorkingCopyModel: Identifiable {
         changes.onSelectionChanged = { [weak self] in self?.dismissOperationDetail() }
         changes.showConflictSelection = { [weak conflict] in conflict?.select($0) }
         changes.canEditDraft = { [weak self] in self?.isManaged == true && self?.operation == nil }
+        changes.onRefreshAvailable = { [weak self] in self?.fileRefresh?.resume() }
         changes.onRefreshFinished = { [weak self] result in
             self?.operationFinished(.refresh, result: result)
             self?.history.setWorkingRevision(self?.info?.revision)
             self?.refreshLineEndingPreview()
+            if case .success = result { await self?.onSnapshot?() }
             await self?.waitForCommitOptions()
         }
         changes.compare.onFinished = { [weak self] action, path, result in
@@ -400,7 +407,10 @@ public final class WorkingCopyModel: Identifiable {
         guard isManaged, operation == nil else { return nil }
         previewTask.cancel()
         previewKey = nil
-        return write.start(action, total: total, run: run, didFinish: { [weak self] in self?.refreshLineEndingPreview() })
+        return write.start(action, total: total, run: run, didFinish: { [weak self] in
+            self?.refreshLineEndingPreview()
+            self?.fileRefresh?.resume()
+        })
     }
 
     private func performCommit(_ intent: CommitIntent, committer: any Committing) async {
@@ -621,7 +631,10 @@ public final class WorkingCopyModel: Identifiable {
 
     func setManaged(_ managed: Bool) {
         isManaged = managed
-        if managed { saveState() }
+        if managed {
+            saveState()
+            fileRefresh?.resume()
+        }
     }
 
     func finishStoppingManagement() async {
@@ -630,10 +643,13 @@ public final class WorkingCopyModel: Identifiable {
         previewTask.cancel()
         saveTask.cancel()
         changes.stopRefreshing()
+        fileRefresh?.stop()
+        badgePublication.cancel()
         history.stop()
         localConfirmation = nil
         historyConfirmation = nil
         hunkUndo = nil
         await saveTask.wait()
+        await badgePublication.wait()
     }
 }

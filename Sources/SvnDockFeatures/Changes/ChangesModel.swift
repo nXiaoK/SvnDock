@@ -5,8 +5,10 @@ import Observation
 @Observable
 public final class ChangesModel {
     public enum Phase: Sendable { case idle, refreshing, classifying, failed }
+    public enum RefreshReason: Sendable { case manual, fileEvents }
 
     public private(set) var phase: Phase = .idle
+    public private(set) var lastRefreshReason: RefreshReason?
     public private(set) var info: CopyInfo?
     public private(set) var lastRefreshed: Date?
     public private(set) var outline: ChangesProjection
@@ -56,6 +58,7 @@ public final class ChangesModel {
     @ObservationIgnored var showConflictSelection: ((ChangePath?) -> Void)?
     @ObservationIgnored var canEditDraft: (() -> Bool)?
     @ObservationIgnored var onRefreshFinished: ((Result<Void, any Error>) async -> Void)?
+    @ObservationIgnored var onRefreshAvailable: (() -> Void)?
     @ObservationIgnored private(set) var cached: ClassifiedScan?
     @ObservationIgnored private var savedAnchor: ChangeScrollAnchor?
     @ObservationIgnored private var filteredAnchor: ChangeScrollAnchor?
@@ -70,13 +73,15 @@ public final class ChangesModel {
     private var comparisonActive = false
     private var comparisonNeedsRescan = false
     private let reader: any StatusReading & ChangeClassifying
+    private let includesFinderStatus: Bool
     private let slots: RefreshSlots
     private let activity: CopyActivity
     private let refreshTask = LatestTask()
     private let projectionTask = LatestTask()
     private let filterTask = LatestTask()
 
-    init(restored: RestoredCopy, reader: any StatusReading & ChangeClassifying, slots: RefreshSlots, activity: CopyActivity) {
+    init(restored: RestoredCopy, reader: any StatusReading & ChangeClassifying, slots: RefreshSlots, activity: CopyActivity,
+         includesFinderStatus: Bool = false) {
         let options = restored.state.changes ?? ChangesOptions()
         self.options = options
         draft = restored.state.draft ?? .init()
@@ -89,6 +94,7 @@ public final class ChangesModel {
         data = restored.changes
         outline = restored.projection
         self.reader = reader
+        self.includesFinderStatus = includesFinderStatus
         self.slots = slots
         self.activity = activity
         compare = CompareModel(root: URL(fileURLWithPath: restored.registration.path, isDirectory: true),
@@ -103,7 +109,8 @@ public final class ChangesModel {
     }
 
     @discardableResult
-    public func refresh() -> Task<Void, Never> {
+    public func refresh(reason: RefreshReason = .manual) -> Task<Void, Never> {
+        lastRefreshReason = reason
         phase = .refreshing
         return refreshTask.start { [weak self, slots] in
             await slots.run { [weak self] in await self?.refreshInSlot() }
@@ -330,7 +337,11 @@ public final class ChangesModel {
     }
 
     private func refreshInSlot() async {
-        let stop = refreshTask.stopper { [weak self] in self?.phase = .idle }
+        let stop = refreshTask.stopper { [weak self] in
+            self?.phase = .idle
+            self?.onRefreshAvailable?()
+        }
+        defer { if !Task.isCancelled { onRefreshAvailable?() } }
         do {
             try await activity.perform(.refresh, stage: .readingStatus, stop: stop) {
                 try await readChanges()
@@ -344,7 +355,7 @@ public final class ChangesModel {
     }
 
     private func readChanges() async throws {
-        let scan = try await reader.readStatus(includeIgnored: showIgnored)
+        let scan = try await reader.readStatus(includeIgnored: showIgnored || includesFinderStatus)
         try Task.checkCancellation()
         if info != scan.info { info = scan.info }
         phase = .classifying
