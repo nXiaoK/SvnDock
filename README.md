@@ -14,7 +14,7 @@ SvnDock is a native macOS Subversion client for developers who manage multiple w
 
 SvnDock requires macOS 14 or later and Subversion 1.10 or later. Choose the ZIP for your Mac's architecture from the repository's Releases page. Packages are ad-hoc signed for personal and team use. macOS may ask you to approve the app when you open it.
 
-1. Quit SvnDock Preview and SvnDock 0.5.0 if either is running. Unzip the 1.0.0 package and replace `/Applications/SvnDock.app`.
+1. Quit SvnDock if it is running, including any preview or 0.5.0 build. Unzip the downloaded package and replace `/Applications/SvnDock.app`.
 2. Open the installed app. On the first production launch, SvnDock merges missing enabled working copies from 0.5.0 into the current list. Open Activity to find the backup folder for the old registry and drafts. Its default location is `~/Library/Application Support/SvnDock/Legacy-0.5-backup/`.
 3. From SvnDock's Finder settings, open macOS extension settings and enable **SvnDock** under Finder extensions. Turn off **SvnDock Preview** if you enabled it before. Confirm that badges appear and a Finder action opens the expected working copy.
 

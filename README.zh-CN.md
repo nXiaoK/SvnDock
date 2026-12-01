@@ -14,7 +14,7 @@ SvnDock 是面向多工作副本开发者的原生 macOS Subversion 客户端，
 
 需要 macOS 14 或更高版本，以及 Subversion 1.10 或更高版本。从仓库的 Releases 页面下载适合你的 Mac 架构的 ZIP。软件包使用 ad-hoc 签名，供个人和团队内部使用。首次打开时，macOS 可能要求手动允许。
 
-1. 退出正在运行的 SvnDock Preview 和 SvnDock 0.5.0。解压 1.0.0 软件包，替换 `/Applications/SvnDock.app`。
+1. 退出正在运行的 SvnDock，包括预览版或 0.5.0。解压下载的软件包，替换 `/Applications/SvnDock.app`。
 2. 首次启动正式版，核对工作副本列表。SvnDock 会合并 0.5.0 中遗漏的已启用工作副本。若有旧数据，活动面板会显示旧登记表和草稿的备份目录，缺省为 `~/Library/Application Support/SvnDock/Legacy-0.5-backup/`。
 3. 在 SvnDock 的 Finder 设置中打开系统的扩展设置，启用 Finder 扩展 **SvnDock**。若之前启用了 **SvnDock Preview**，请关闭它。核对角标与右键命令能否打开对应工作副本。
 

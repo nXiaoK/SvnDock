@@ -7,7 +7,12 @@ development prereleases. The 0.5.0 section collects changes since the documented
 0.3.0 release; development build tags do not establish separate release history.
 The version remains unreleased until its distribution checks are complete.
 
-## [1.0.0] - Unreleased
+## [1.0.1] - 2026-12-01
+
+- Add a new macOS app icon with a branching revision mark and standard and Retina sizes.
+- Verify the compiled icon resources when packaging the production app.
+
+## [1.0.0] - 2026-12-01
 
 - Rebuild the workspace around actual changes, conflicts, and incoming updates across working copies. Separate line-ending-only changes and preserve the repository's line endings when committing.
 - Add aligned diffs, a built-in three-way merge editor, and workflows for binary, property, and tree conflicts.
