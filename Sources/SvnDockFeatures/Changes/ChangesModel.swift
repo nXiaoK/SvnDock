@@ -323,6 +323,12 @@ public final class ChangesModel {
         onStateChanged?()
     }
 
+    func revealFinderSelection() {
+        if let section = data?.sections.first(where: { section in section.rows.contains { selection.contains($0.path) } }) {
+            revealSection(section.kind)
+        }
+    }
+
     public func didRevealSection(_ request: ChangeSectionReveal) {
         if sectionReveal?.id == request.id { revealedSectionID = request.id }
     }

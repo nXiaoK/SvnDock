@@ -18,7 +18,10 @@ enum LocalEditCopy {
     }
 
     static func verb(_ action: LocalCopyAction) -> String {
-        String(title(action).dropLast(title(action).hasSuffix("…") ? 1 : 0))
+        switch action {
+        case .ignoreItem, .ignoreExtension, .ignoreDirectory: "忽略"
+        default: String(title(action).dropLast(title(action).hasSuffix("…") ? 1 : 0))
+        }
     }
 
     static func warning(_ action: LocalCopyAction, includesAdditions: Bool = false) -> String {
@@ -34,6 +37,10 @@ enum LocalEditCopy {
             "将清除这些项目的添加计划。文件已从磁盘消失，之前未提交的内容无法找回。"
         case .restoreLineEndings:
             "将重新确认所选文件只有换行符不同，再恢复仓库换行符。被替换的本地换行符无法撤销。"
+        case .ignoreItem, .ignoreDirectory:
+            "将把所选项目的名称添加到父目录的 SVN 忽略属性。"
+        case .ignoreExtension:
+            "将把所选文件的扩展名规则添加到父目录的 SVN 忽略属性。"
         default: ""
         }
     }

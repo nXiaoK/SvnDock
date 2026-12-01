@@ -338,6 +338,8 @@ private struct WorkspaceDetail: View {
                     UpdateResultPane(copy: copy, app: model, report: report).id(report.id)
                 } else if let summary = copy.shownCommitSummary {
                     CommitResultPane(copy: copy, summary: summary)
+                } else if !copy.finderPreviewPaths.isEmpty {
+                    FinderSelectionPane(paths: copy.finderPreviewPaths)
                 } else {
                     switch copy.changes.selection.count {
                     case 0:
@@ -369,22 +371,43 @@ private struct WorkspaceDetail: View {
     }
 }
 
+private struct FinderSelectionPane: View {
+    let paths: [ChangePath]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: DesignMetrics.normal) {
+                Text("Finder 中所选项目").font(DesignType.paneTitle).accessibilityAddTraits(.isHeader)
+                ForEach(paths, id: \.self) { path in
+                    Label(path.value, systemImage: "doc")
+                        .font(DesignType.body).lineLimit(1).truncationMode(.middle)
+                        .textSelection(.enabled)
+                }
+            }
+            .padding(DesignMetrics.large)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
 @MainActor
 public struct SvnDockScene: Scene {
+    private let lifecycle: SvnDockLifecycle
     private let model: AppModel
+    @Environment(\.openWindow) private var openWindow
     @State private var mergeWindows = MergeWindows()
 
-    public init(lifecycle: SvnDockLifecycle) { model = lifecycle.model }
+    public init(lifecycle: SvnDockLifecycle) {
+        self.lifecycle = lifecycle
+        model = lifecycle.model
+    }
 
     public var body: some Scene {
         Window(WorkspaceCopy.productName, id: "main") {
             MainWindow(model: model, restoresColumns: true)
-                .task { await model.start() }
+                .onAppear { lifecycle.bindMainWindow { openWindow(id: "main") } }
                 .onChange(of: model.workingCopies.filter { $0.merge.isPresented }.map(\.id), initial: true) {
                     mergeWindows.synchronize(model.workingCopies)
-                }
-                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                    model.applicationDidActivate()
                 }
         }
         .defaultSize(width: DesignMetrics.windowIdeal.width, height: DesignMetrics.windowIdeal.height)
@@ -394,18 +417,5 @@ public struct SvnDockScene: Scene {
             SidebarCommands()
             WorkspaceCommands(model: model, mergeWindows: mergeWindows)
         }
-    }
-}
-
-@MainActor
-public final class SvnDockLifecycle: NSObject, NSApplicationDelegate {
-    let model = AppModel.standard()
-
-    public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        Task {
-            await model.flushDrafts()
-            sender.reply(toApplicationShouldTerminate: true)
-        }
-        return .terminateLater
     }
 }

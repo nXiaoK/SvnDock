@@ -7,7 +7,7 @@ public enum ActivityAction: String, Codable, Sendable {
     case revisionDetail, revisionRange, historyComparison, revisionPatch, blame
     case reverseRevision, restoreHistoryFile
     case add, revert, markDeleted, restoreMissing, clearMissingAddition, ignore, restoreLineEndings, cleanup, revertHunk, undoHunk
-    case registerCopy, checkout, stopManaging, upgrade
+    case registerCopy, checkout, stopManaging, upgrade, finderCommand
 }
 public enum ActivityStage: Equatable, Sendable {
     case readingStatus, classifying, checkingServer, readingFile, comparing, readingPatch, readingHistory, readingBlame
@@ -59,6 +59,7 @@ public struct ActivityRecord: Identifiable, Codable, Sendable {
     public let commands: [ActivityCommand]
     public var commit: CommitSummary?
     public var update: CopyUpdateReport?
+    public var finderRejection: FinderCommandRejection?
 }
 
 enum ActivityWriteDetail: Sendable {
@@ -172,6 +173,13 @@ public final class ActivityCenter {
 
     func waitForPersistence() async { await saveTask.wait() }
 
+    func recordFinderRejection(_ reason: FinderCommandRejection, copyID: UUID? = nil, copyName: String = "Finder") async {
+        let record = ActivityRecord(id: UUID(), copyID: copyID ?? UUID(), copyName: copyName, action: .finderCommand,
+                                    detail: nil, finishedAt: .now, duration: 0, result: .failed, commands: [],
+                                    finderRejection: reason)
+        await append(record)
+    }
+
     public func recent(for copyID: UUID) -> [ActivityRecord] {
         Array(records.lazy.filter { $0.copyID == copyID }.prefix(5))
     }
@@ -225,8 +233,12 @@ public final class ActivityCenter {
                                     detail: operation.detail, finishedAt: finishedAt,
                                     duration: max(0, finishedAt.timeIntervalSince(operation.startedAt)),
                                     result: result, commands: commands, commit: detail?.commit, update: detail?.update)
-        records.insert(record, at: records.firstIndex { $0.finishedAt <= finishedAt } ?? records.endIndex)
-        if result == .failed, !isPanelPresented { unread.insert(id) }
+        await append(record)
+    }
+
+    private func append(_ record: ActivityRecord) async {
+        records.insert(record, at: records.firstIndex { $0.finishedAt <= record.finishedAt } ?? records.endIndex)
+        if record.result == .failed, !isPanelPresented { unread.insert(record.id) }
         var expiredUpdate: UUID?
         if records.count > 50 {
             let oldest = records.removeLast()

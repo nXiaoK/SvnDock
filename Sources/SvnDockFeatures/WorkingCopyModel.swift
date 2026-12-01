@@ -41,6 +41,7 @@ public final class WorkingCopyModel: Identifiable {
     public private(set) var latestUpdate: CopyUpdateReport?
     public private(set) var lastCommitResult: CommitResult?
     public private(set) var shownCommitSummary: CommitSummary?
+    public private(set) var finderPreviewPaths: [ChangePath] = []
     public internal(set) var localConfirmation: LocalCopyConfirmation?
     public internal(set) var historyConfirmation: HistoryWriteConfirmation?
     public internal(set) var historyWriteNotice: HistoryWriteNotice?
@@ -126,7 +127,10 @@ public final class WorkingCopyModel: Identifiable {
         changes.onStateChanged = { [weak self] in self?.saveState() }
         changes.onDraftChanged = { [weak self] in self?.saveDraftAfterDebounce() }
         changes.onCommitScopeChanged = { [weak self] in self?.refreshLineEndingPreview() }
-        changes.onSelectionChanged = { [weak self] in self?.dismissOperationDetail() }
+        changes.onSelectionChanged = { [weak self] in
+            self?.dismissOperationDetail()
+            self?.finderPreviewPaths = []
+        }
         changes.showConflictSelection = { [weak conflict] in conflict?.select($0) }
         changes.canEditDraft = { [weak self] in self?.isManaged == true && self?.operation == nil }
         changes.onRefreshAvailable = { [weak self] in self?.fileRefresh?.resume() }
@@ -218,6 +222,30 @@ public final class WorkingCopyModel: Identifiable {
         guard isManaged, history.isAvailable else { return nil }
         setMode(.history)
         return history.openWorkingFile(path, isDirectory: isDirectory, annotate: annotate)
+    }
+
+    func revealFinderPaths(_ paths: Set<ChangePath>) {
+        setMode(.changes)
+        let requested = paths.subtracting([.init(".")])
+        changes.setSelection(requested)
+        changes.revealFinderSelection()
+        if requested != changes.selection {
+            finderPreviewPaths = requested.sorted { SharedPath.bytePrecedes($0.value, $1.value) }
+        }
+    }
+
+    func showFinderHistory(_ path: ChangePath) async -> Bool {
+        let kind: CompareTarget.Kind
+        if let target = changes.localTarget(at: path), target.kind != .unknown, target.hasBase {
+            kind = target.kind
+        } else {
+            guard let reading = reader as? any ContentReading, let actual = try? await reading.readKind(path),
+                  actual != .unknown else { return false }
+            kind = actual
+        }
+        guard let task = showFileHistory(path, isDirectory: kind == .directory) else { return false }
+        await task.value
+        return true
     }
 
     public func dismissUpdateResult() { updateResults.show(nil) }
@@ -321,7 +349,7 @@ public final class WorkingCopyModel: Identifiable {
         case .blame: return history.blame.canRetry
         case .revisionDetail, .revisionRange, .historyComparison, .revisionPatch: return history.detail.canRetry(issue.action)
         case .reverseRevision, .restoreHistoryFile: return operation == nil && failedLocalEdit?.issue == issue.id
-        case .registerCopy, .checkout, .stopManaging, .resolveConflict: return false
+        case .registerCopy, .checkout, .stopManaging, .resolveConflict, .finderCommand: return false
         default: return true
         }
     }
@@ -359,7 +387,7 @@ public final class WorkingCopyModel: Identifiable {
                 return runLocal(issue.action, path: issue.path, retryAuthentication: isHistoryWrite, perform: localEdit)
             }
             return changes.refresh()
-        case .registerCopy, .checkout, .stopManaging, .resolveConflict:
+        case .registerCopy, .checkout, .stopManaging, .resolveConflict, .finderCommand:
             return nil
         }
     }

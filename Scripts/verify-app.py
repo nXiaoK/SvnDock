@@ -53,18 +53,18 @@ def main():
     args = parser.parse_args()
     scripts = Path(__file__).resolve().parent
     guard = runpy.run_path(str(scripts / "check-source.py"))
-    config = dict(re.findall(r"^(SVNDOCK_[A-Z_]+)\s*=\s*(.+)$",
-                             (scripts.parent / "Config/Identity.xcconfig").read_text(), re.MULTILINE))
+    config = guard["preview_configuration"](scripts.parent)
     identifier = config["SVNDOCK_APP_IDENTIFIER"]
     scheme = config["SVNDOCK_URL_SCHEME"]
     phase = config["SVNDOCK_IDENTITY_PHASE"]
-    require(identifier == guard["OFFICIAL_APP_ID"] + ".preview" and scheme == guard["OFFICIAL_SCHEME"] + "-preview"
-            and phase == "preview", "Only the preview identity can be built or packaged.")
-
     subprocess.run(("/usr/bin/codesign", "--verify", "--deep", "--strict", args.app), check=True)
     app = verify_component(args.app, identifier, args.revision, args.arch, {})
     require(app.get("CFBundleDisplayName") == config["SVNDOCK_DISPLAY_NAME"], "Incorrect preview display name.")
-    require("CFBundleURLTypes" not in app, "The app declares a URL scheme before its command handler is available.")
+    require(app.get("CFBundleURLTypes") == [{
+        "CFBundleTypeRole": "Viewer",
+        "CFBundleURLName": identifier,
+        "CFBundleURLSchemes": [scheme],
+    }], "The app must register only the preview URL scheme.")
 
     plugins = args.app / "Contents/PlugIns"
     extension = plugins / "SvnDockFinder.appex"

@@ -148,8 +148,8 @@ struct ActivityRecordLabel: View {
             Image(systemName: ActivityCopy.icon(record.result)).foregroundStyle(.secondary).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: DesignMetrics.groupSpacing) {
                 Text(ActivityCopy.label(record)).font(DesignType.rowTitle)
-                if includeCopy || record.detail != nil {
-                    Text(ActivityCopy.context(includeCopy ? record.copyName : nil, detail: record.detail))
+                if includeCopy || ActivityCopy.note(record) != nil {
+                    Text(ActivityCopy.context(includeCopy ? record.copyName : nil, detail: ActivityCopy.note(record)))
                         .font(DesignType.secondary).foregroundStyle(.secondary).lineLimit(1)
                         .truncationMode(.middle)
                 }
@@ -196,6 +196,7 @@ enum ActivityCopy {
         case .checkout: "检出"
         case .stopManaging: "停止管理"
         case .upgrade: "升级工作副本"
+        case .finderCommand: "已丢弃 Finder 命令"
         }
     }
 
@@ -262,6 +263,18 @@ enum ActivityCopy {
         [name, detail].compactMap { $0 }.joined(separator: " · ")
     }
 
+    static func note(_ record: ActivityRecord) -> String? {
+        switch record.finderRejection {
+        case .expired: "命令已过期"
+        case .outsideRoot: "目标超出所登记的工作副本"
+        case .tooLarge: "命令超过 256 KiB"
+        case .unregisteredRoot: "工作副本未登记"
+        case .invalidDocument: "无法读取命令"
+        case .unavailable: "当前状态无法执行此动作"
+        case nil: record.detail
+        }
+    }
+
     static func command(_ command: ActivityCommand) -> String {
         let invocation = (["svn", command.command] + command.arguments.map {
             $0.contains(where: \.isWhitespace) ? String(reflecting: $0) : $0
@@ -272,7 +285,7 @@ enum ActivityCopy {
     }
 
     static func details(_ record: ActivityRecord) -> String {
-        let heading = [label(record), context(record.copyName, detail: record.detail), result(record.result),
+        let heading = [label(record), context(record.copyName, detail: note(record)), result(record.result),
                        duration(record.duration)].joined(separator: " · ")
         let commands = record.commands.map { item in
             [command(item), item.outputTail].filter { !$0.isEmpty }.joined(separator: "\n")

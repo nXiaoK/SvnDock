@@ -99,7 +99,7 @@ extension WorkingCopyModel {
     }
 
     @discardableResult
-    public func performLocal(_ action: LocalCopyAction, at paths: Set<ChangePath> = []) -> Task<Void, Never>? {
+    public func performLocal(_ action: LocalCopyAction, at paths: Set<ChangePath> = [], confirm: Bool = false) -> Task<Void, Never>? {
         guard isManaged, let localEditor, operation == nil, localConfirmation == nil else { return nil }
         if action == .cleanup { return runLocal(.cleanup) { try await localEditor.apply(.cleanup) } }
         let selected = localTargets(action, at: paths)
@@ -119,7 +119,7 @@ extension WorkingCopyModel {
         case .ignoreExtension: request = .ignore(relative.map { .init(path: $0, scope: .fileExtension) })
         case .cleanup: return nil
         }
-        if action.requiresConfirmation {
+        if action.requiresConfirmation || confirm {
             let includesAdditions = selected.contains { changes.localTarget(at: $0)?.localStatus == .added }
             localConfirmation = .init(action: action, itemCount: changes.affectedLocalCount(selected),
                                       includesAdditions: includesAdditions, request: request)

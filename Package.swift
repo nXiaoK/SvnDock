@@ -31,7 +31,8 @@ let package = Package(
                     swiftSettings: strict),
         .testTarget(name: "SvnDockFeaturesTests", dependencies: ["SvnDockFeatures", "SvnDockShared", "SvnKit", "CompareKit", "TestSupport"],
                     swiftSettings: strict),
-        .testTarget(name: "SvnDockUITests", dependencies: ["SvnDockUI", "SvnDockFeatures", "SvnDockShared", "SvnKit", "CompareKit", "TestSupport"],
+        .testTarget(name: "SvnDockUITests", dependencies: ["SvnDockUI", "SvnDockFeatures", "SvnDockShared",
+                                                         "SvnDockFinderSupport", "SvnKit", "CompareKit", "TestSupport"],
                     swiftSettings: strict)
     ],
     swiftLanguageModes: [.v6]
