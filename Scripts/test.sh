@@ -87,9 +87,11 @@ svndock_isolated /bin/bash -euo pipefail -c '
     keepsTheNativeMergePanesWhenAdvancingToAnotherConflict
   )
   idle_check=SvnDockFinderSupportTests/keepsSharedDirectoryUntouchedForSixtyIdleSeconds
-  # These native windows need fresh Swift Testing hosts on macOS 26.
+  # These native windows need fresh Swift Testing hosts on macOS 26. The full-fixture switch
+  # benchmark also needs isolation because it checks switching before cached status expires.
   suite_only=(CompareWindowTests sidebarWithFixtureCounts historyPagesAndDetailsStayWithinMainActorBudget
               opensAndNavigatesLargeMergeWithinMainActorBudget hundredThousandChangesStayVirtualizedWithinMainActorBudget
+              fullFixturePreservesChangesAndMeetsRefreshBudget
               actualFSEventsRepublishBadgesWithoutAWindowWithinThreeSeconds "$idle_check")
   isolated_tests=("${window_snapshots[@]}" "${separate_appearances[@]}" "${suite_only[@]}")
   isolated_pattern="$(IFS="|"; echo "${isolated_tests[*]##*/}")"

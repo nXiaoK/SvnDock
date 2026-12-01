@@ -73,6 +73,10 @@ struct ChangesModelTests {
         other.setMode(.history)
         other.changes.setSelection([otherPath])
         await copy.changes.compare.waitForContent()
+        // Measure switching between cached views after the normal initial history load.
+        await other.history.refresh()?.value
+        #expect(!other.history.revisions.isEmpty)
+        await other.changes.refresh().value
         let beforeSwitch = await log.commands.count
         for _ in 0..<3 {
             app.select(other.id)
@@ -86,7 +90,8 @@ struct ChangesModelTests {
         await other.waitForSavedState()
         #expect(!copy.isRefreshing)
         #expect(!other.isRefreshing)
-        #expect(await log.commands.count == beforeSwitch)
+        let switchCommands = await log.commands.dropFirst(beforeSwitch)
+        #expect(switchCommands.isEmpty)
 
         let reopened = AppModel(paths: sandbox.paths, client: client)
         let (ready, notify) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -111,7 +116,7 @@ struct ChangesModelTests {
         let longest = try #require(await heartbeat.stop())
         if PerformanceBudget.isIsolated { #expect(longest <= .milliseconds(50)) }
         print("M1 eol-noise: cold \(cold); restored \(warm); revalidated \(warmValidated); longest main-actor gap \(longest)")
-        print("M1 eol-noise: warm classification processes \(reopening.count { $0 == "diff" }); fresh switch processes 0")
+        print("M1 eol-noise: warm classification processes \(reopening.count { $0 == "diff" }); fresh switch processes \(switchCommands.count)")
     }
 
     @Test func groupsNoiseAndMissingRootsAndCompactsOnlyDirectoryChains() throws {
