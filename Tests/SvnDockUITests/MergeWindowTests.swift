@@ -249,12 +249,13 @@ struct MergeWindowTests {
         _ = try #require(model.display)
         let write = try #require(copy.saveConflict())
         await write.value
+        try await firstEvent(in: gate.blocked, timeout: .seconds(60))
         #expect(model.path == ChangePath("src/RulesAgain.txt"))
         #expect(model.display == nil)
         #expect(model.layoutDisplay != nil)
         let loading = try await mergeGrid(in: window)
         #expect(loading === mounted)
-        #expect(loading.isHidden)
+        #expect(!loading.isHidden)
         await gate.release()
         await model.waitForContent()
         let next = try await mergeGrid(in: window)
@@ -273,13 +274,26 @@ struct MergeWindowTests {
 }
 
 private actor SecondMergeReadGate: ProcessRunning {
+    private let waiting = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    nonisolated var blocked: AsyncStream<Void> { waiting.stream }
+    private var savedFirst = false
+    private var refreshedArtifacts = false
     private var released = false
     private var reads: [CheckedContinuation<Void, Never>] = []
 
     func run(_ invocation: ProcessInvocation) async throws -> ProcessResult {
-        if !released, invocation.arguments.first == "info",
-           invocation.arguments.contains(where: { $0 == "src/RulesAgain.txt" || $0 == "src/RulesAgain.txt@" }) {
-            await withCheckedContinuation { reads.append($0) }
+        if invocation.arguments.first == "resolve" { savedFirst = true }
+        if !released, savedFirst, invocation.arguments.first == "info",
+           invocation.argumentFiles.contains(where: { $0.contents == Data("./src/RulesAgain.txt\n".utf8) }) {
+            // The post-save status refresh reads the remaining artifact paths before the next conflict opens.
+            if refreshedArtifacts {
+                await withCheckedContinuation {
+                    reads.append($0)
+                    waiting.continuation.yield(())
+                }
+            } else {
+                refreshedArtifacts = true
+            }
         }
         return try await ProcessRunner().run(invocation)
     }

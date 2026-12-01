@@ -58,8 +58,14 @@ struct ComparePane: View {
                         text(display, row: row, loading: loading)
                             .allowsHitTesting(!loading)
                             .accessibilityHidden(loading)
-                            .overlay {
-                                if loading { DesignColor.canvas.overlay { loadingLabel } }
+                            .overlay(alignment: .topTrailing) {
+                                if loading {
+                                    Label("正在读取文件…", systemImage: "hourglass")
+                                        .font(DesignType.secondary)
+                                        .padding(DesignMetrics.small)
+                                        .background(DesignColor.paneChrome, in: .capsule)
+                                        .padding(DesignMetrics.small)
+                                }
                             }
                     } else {
                         loadingLabel

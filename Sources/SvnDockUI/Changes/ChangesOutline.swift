@@ -30,45 +30,14 @@ struct ChangesOutline: NSViewRepresentable {
 
     @MainActor
     final class Coordinator: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
-        private final class Item: NSObject {
-            let id: ChangeNodeID
-            var content: ChangeOutlineNode.Content
-            weak var parent: Item?
-            var children: [Item] = []
-
-            init(_ node: ChangeOutlineNode, parent: Item?) {
-                id = node.id
-                content = node.content
-                self.parent = parent
-            }
-
-            var isSection: Bool {
-                if case .section = content { return true }
-                return false
-            }
-
-            func hasAncestor(in ids: Set<ChangeNodeID>) -> Bool {
-                var ancestor = parent
-                while let item = ancestor {
-                    if ids.contains(item.id) { return true }
-                    ancestor = item.parent
-                }
-                return false
-            }
-
-            func collectPaths(into paths: inout Set<ChangePath>) {
-                if case let .path(path) = id { paths.insert(path) }
-                for child in children { child.collectPaths(into: &paths) }
-            }
-        }
+        private typealias Item = ChangeOutlineNode
 
         private let copy: WorkingCopyModel
         private var model: ChangesModel { copy.changes }
         private weak var scroll: NSScrollView?
         private weak var outline: ChangesOutlineTable?
+        private var presentation: ChangesProjection?
         private var roots: [Item] = []
-        private var items: [ChangeNodeID: Item] = [:]
-        private var projectionID: UUID?
         private var currentFilter = ""
         private var phase: ChangesModel.Phase = .idle
         private var checksEnabled = true
@@ -77,6 +46,10 @@ struct ChangesOutline: NSViewRepresentable {
         private var appliedExpansion: [ChangeNodeID: Bool] = [:]
         private var updating = false
         private var collapsing = false
+        var measuresPresentationWork = false
+        private(set) var updateWork: Duration = .zero
+        private(set) var cellWork: Duration = .zero
+        private(set) var createdCells = 0
 
         init(copy: WorkingCopyModel) { self.copy = copy }
 
@@ -140,6 +113,16 @@ struct ChangesOutline: NSViewRepresentable {
                     sectionReveal: ChangeSectionReveal?, checksEnabled: Bool, increasedContrast: Bool? = nil,
                     onFocusChanged: @escaping (Bool) -> Void) {
             guard let outline else { return }
+            let started = measuresPresentationWork ? ContinuousClock.now : nil
+            var appKitWork = Duration.zero
+            func updateNativeView(_ change: () -> Void) {
+                let nativeStart = started.map { _ in ContinuousClock.now }
+                change()
+                if let nativeStart { appKitWork += nativeStart.duration(to: .now) }
+            }
+            defer {
+                if let started { updateWork = started.duration(to: .now) - appKitWork }
+            }
             outline.onFocusChanged = onFocusChanged
             updating = true
             defer { updating = false }
@@ -155,10 +138,11 @@ struct ChangesOutline: NSViewRepresentable {
             self.checksEnabled = checksEnabled
             self.increasedContrast = increasedContrast
             self.phase = phase
-            let projectionChanged = projectionID != projection.id
+            let projectionChanged = presentation?.id != projection.id
             if projectionChanged {
-                apply(projection.roots, to: outline)
-                projectionID = projection.id
+                presentation = projection
+                roots = projection.roots
+                updateNativeView { outline.reloadData() }
             }
             if presentationChanged {
                 let rows = outline.rows(in: outline.visibleRect)
@@ -171,7 +155,7 @@ struct ChangesOutline: NSViewRepresentable {
                     }
                 }
             }
-            if classificationChanged, let changes = items[.section(.changes)] {
+            if classificationChanged, let changes = presentation?.node(.section(.changes)) {
                 let row = outline.row(forItem: changes)
                 if row >= 0, let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: false) as? OutlineCellView {
                     cell.render(cellContent(changes, selected: false, flat: indentation == 0))
@@ -181,25 +165,34 @@ struct ChangesOutline: NSViewRepresentable {
             let needsOutlineSync = projectionChanged || indentationChanged
                 || selection != appliedSelection || expansion != appliedExpansion
             if needsOutlineSync {
-                let movedExpansion = syncExpansion(outline, selection: selection, expansion: expansion)
+                let movedExpansion = syncExpansion(outline, selection: selection, expansion: expansion) { item, open in
+                    updateNativeView {
+                        if open { outline.expandItem(item) }
+                        else { outline.collapseItem(item) }
+                    }
+                }
                 if indentationChanged {
                     let rows = outline.rows(in: outline.visibleRect)
                     if rows.length > 0 {
-                        outline.reloadData(forRowIndexes: IndexSet(integersIn: rows.location..<(rows.location + rows.length)),
-                                           columnIndexes: IndexSet(integer: 0))
+                        updateNativeView {
+                            outline.reloadData(forRowIndexes: IndexSet(integersIn: rows.location..<(rows.location + rows.length)),
+                                               columnIndexes: IndexSet(integer: 0))
+                        }
                     }
                 }
                 let indexes = IndexSet(selection.compactMap { path in
-                    guard let item = items[.path(path)] else { return nil }
+                    guard let item = presentation?.node(.path(path)) else { return nil }
                     let row = outline.row(forItem: item)
                     return row >= 0 ? row : nil
                 })
-                if indexes != outline.selectedRowIndexes { outline.selectRowIndexes(indexes, byExtendingSelection: false) }
+                if indexes != outline.selectedRowIndexes {
+                    updateNativeView { outline.selectRowIndexes(indexes, byExtendingSelection: false) }
+                }
                 if filterChanged || projectionChanged || movedExpansion { restoreScroll(targetAnchor) }
                 appliedSelection = selection
                 appliedExpansion = expansion
             }
-            if projection.filter.isEmpty, let sectionReveal, let item = items[.section(sectionReveal.section)],
+            if projection.filter.isEmpty, let sectionReveal, let item = presentation?.node(.section(sectionReveal.section)),
                outline.row(forItem: item) >= 0 {
                 restoreScroll(.init(node: item.id, offset: 0))
                 model.rememberScroll(anchor)
@@ -207,57 +200,16 @@ struct ChangesOutline: NSViewRepresentable {
             }
         }
 
-        /// Keep AppKit item identities when paths survive. Replace only the
-        /// affected child lists, then restore any visible selection and anchor.
-        private func apply(_ nodes: [ChangeOutlineNode], to outline: NSOutlineView) {
-            let oldRoots = roots.map(\.id)
-            var changedLists: [Item] = []
-            var changedRows: [Item] = []
-            var nextItems: [ChangeNodeID: Item] = [:]
-            func merge(_ node: ChangeOutlineNode, parent: Item?) -> Item {
-                // AppKit can still reference the old branch during a reload.
-                // Give a moved path a new item while keeping its model identity.
-                let reused = items[node.id].flatMap { $0.parent?.id == parent?.id ? $0 : nil }
-                let item = reused ?? Item(node, parent: parent)
-                item.parent = parent
-                if item.content != node.content {
-                    item.content = node.content
-                    changedRows.append(item)
-                }
-                if reused != nil, !item.children.map(\.id).elementsEqual(node.children.lazy.map(\.id)) {
-                    changedLists.append(item)
-                }
-                item.children = node.children.map { merge($0, parent: item) }
-                nextItems[node.id] = item
-                return item
-            }
-            roots = nodes.map { merge($0, parent: nil) }
-            items = nextItems
-
-            if oldRoots != roots.map(\.id) {
-                outline.reloadData()
-            } else {
-                let replaced = Set(changedLists.map(\.id))
-                for item in changedLists where outline.row(forItem: item) >= 0 && !item.hasAncestor(in: replaced) {
-                    outline.reloadItem(item, reloadChildren: true)
-                }
-                for item in changedRows where outline.row(forItem: item) >= 0
-                    && !replaced.contains(item.id) && !item.hasAncestor(in: replaced) {
-                    outline.reloadItem(item)
-                }
-            }
-        }
-
         private func syncExpansion(_ outline: NSOutlineView, selection: Set<ChangePath>,
-                                   expansion: [ChangeNodeID: Bool]) -> Bool {
+                                   expansion: [ChangeNodeID: Bool], apply: (Item, Bool) -> Void) -> Bool {
             var visibleAncestors: Set<ChangeNodeID> = []
             let selected = selection.map(ChangeNodeID.path)
             let expanded = expansion.compactMap { $0.value ? $0.key : nil }
             for id in selected + expanded {
-                var parent = items[id]?.parent
-                while let item = parent {
-                    visibleAncestors.insert(item.id)
-                    parent = item.parent
+                var parent = presentation?.parent(of: id)
+                while let ancestor = parent {
+                    visibleAncestors.insert(ancestor)
+                    parent = presentation?.parent(of: ancestor)
                 }
             }
             var changed = false
@@ -275,10 +227,9 @@ struct ChangesOutline: NSViewRepresentable {
                     }
                     if outline.isItemExpanded(item) != open {
                         changed = true
-                        if open { outline.expandItem(item) }
-                        else { outline.collapseItem(item) }
+                        apply(item, open)
                     }
-                    if open { visit(item.children) }
+                    if open { visit(item.expandableChildren) }
                 }
             }
             visit(roots)
@@ -286,15 +237,15 @@ struct ChangesOutline: NSViewRepresentable {
         }
 
         func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
-            ((item as? Item)?.children ?? roots).count
+            (item as? Item)?.childCount ?? roots.count
         }
 
         func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
-            ((item as? Item)?.children ?? roots)[index]
+            (item as? Item)?.child(at: index) ?? roots[index]
         }
 
         func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
-            (item as? Item)?.children.isEmpty == false
+            ((item as? Item)?.childCount ?? 0) > 0
         }
 
         func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
@@ -321,6 +272,8 @@ struct ChangesOutline: NSViewRepresentable {
 
         func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
             guard let item = item as? Item else { return nil }
+            let started = measuresPresentationWork ? ContinuousClock.now : nil
+            defer { if let started { cellWork += started.duration(to: .now) } }
             let id = NSUserInterfaceItemIdentifier(item.isSection ? "change-section" : "change-file")
             let rowIndex = outlineView.row(forItem: item)
             let content = cellContent(item, selected: rowIndex >= 0 && outlineView.isRowSelected(rowIndex),
@@ -330,9 +283,12 @@ struct ChangesOutline: NSViewRepresentable {
                 return cell
             }
             let cell = OutlineCellView(content)
+            if measuresPresentationWork { createdCells += 1 }
             cell.identifier = id
             return cell
         }
+
+        func resetCellWork() { cellWork = .zero }
 
         private func cellContent(_ item: Item, selected: Bool, flat: Bool) -> OutlineCellContent {
             let toggle: (() -> Void)?
@@ -380,7 +336,7 @@ struct ChangesOutline: NSViewRepresentable {
             let previous = model.selection
             if selected.isSubset(of: previous) {
                 selected.formUnion(previous.filter { path in
-                    guard let item = items[.path(path)] else { return true }
+                    guard let item = presentation?.node(.path(path)) else { return true }
                     return outline.row(forItem: item) < 0
                 })
             }
@@ -422,7 +378,7 @@ struct ChangesOutline: NSViewRepresentable {
             guard let scroll, let outline else { return }
             var target = scroll.contentView.bounds
             if let anchor {
-                guard let item = items[anchor.node] else { return }
+                guard let item = presentation?.node(anchor.node) else { return }
                 let row = outline.row(forItem: item)
                 guard row >= 0 else { return }
                 target.origin.y = outline.rect(ofRow: row).minY + anchor.offset
@@ -533,6 +489,13 @@ struct ChangesOutline: NSViewRepresentable {
         @objc private func open(_ item: NSMenuItem) {
             if let file = item.representedObject as? URL { NSWorkspace.shared.open(file) }
         }
+    }
+}
+
+private extension ChangeOutlineNode {
+    func collectPaths(into paths: inout Set<ChangePath>) {
+        if case let .path(path) = id { paths.insert(path) }
+        for child in children { child.collectPaths(into: &paths) }
     }
 }
 

@@ -100,7 +100,7 @@ public struct ChangeScrollAnchor: Codable, Equatable, Sendable {
     }
 }
 
-public struct ChangeOutlineNode: Equatable, Sendable {
+public final class ChangeOutlineNode: NSObject, Sendable {
     public struct Row: Equatable, Sendable {
         public let name: String
         public let directory: String
@@ -118,7 +118,26 @@ public struct ChangeOutlineNode: Equatable, Sendable {
 
     public let id: ChangeNodeID
     public let content: Content
+    public let isSection: Bool
     public let children: [ChangeOutlineNode]
+    public let expandableChildren: [ChangeOutlineNode]
+
+    init(id: ChangeNodeID, content: Content, children: [ChangeOutlineNode]) {
+        self.id = id
+        self.content = content
+        if case .section = id { isSection = true } else { isSection = false }
+        self.children = children
+        expandableChildren = children.filter { !$0.children.isEmpty }
+    }
+
+    public var childCount: Int { children.count }
+
+    public func child(at index: Int) -> ChangeOutlineNode { children[index] }
+
+    func matches(_ other: ChangeOutlineNode) -> Bool {
+        self === other || (id == other.id && content == other.content && children.count == other.children.count
+            && zip(children, other.children).allSatisfy { $0.matches($1) })
+    }
 
     fileprivate var mark: ChangeMark {
         switch content {
@@ -136,12 +155,35 @@ public struct ChangesProjection: Sendable {
     public let filter: String
     public let provisional: Bool
     let commitScope: CommitScope
+    private let nodes: [ChangeNodeID: (item: ChangeOutlineNode, parent: ChangeNodeID?)]
 
     static let empty = Self(sections: [], roots: [], counts: nil, filter: "", provisional: false, commitScope: .init())
 
+    init(sections: [ChangeSection], roots: [ChangeOutlineNode], counts: CopyCounts?, filter: String,
+         provisional: Bool, commitScope: CommitScope) {
+        self.sections = sections
+        self.roots = roots
+        self.counts = counts
+        self.filter = filter
+        self.provisional = provisional
+        self.commitScope = commitScope
+        var index: [ChangeNodeID: (ChangeOutlineNode, ChangeNodeID?)] = [:]
+        index.reserveCapacity(sections.reduce(roots.count) { $0 + $1.count })
+        func add(_ item: ChangeOutlineNode, parent: ChangeNodeID?) {
+            index[item.id] = (item, parent)
+            for child in item.children { add(child, parent: item.id) }
+        }
+        for root in roots { add(root, parent: nil) }
+        nodes = index
+    }
+
+    public func node(_ id: ChangeNodeID) -> ChangeOutlineNode? { nodes[id]?.item }
+    public func parent(of id: ChangeNodeID) -> ChangeNodeID? { nodes[id]?.parent }
+
     func keepingIdentityIfEqual(to previous: Self) -> Self {
         if filter == previous.filter, counts == previous.counts, provisional == previous.provisional,
-           commitScope == previous.commitScope, roots == previous.roots {
+           commitScope == previous.commitScope, roots.count == previous.roots.count,
+           zip(roots, previous.roots).allSatisfy({ $0.matches($1) }) {
             return previous
         }
         return self

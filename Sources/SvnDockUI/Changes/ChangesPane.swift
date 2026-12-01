@@ -18,14 +18,11 @@ struct ChangesPane: View {
                        action: { copy.update() }, actionEnabled: copy.canUpdate)
                     .accessibilityIdentifier("incomplete-update")
             }
-            if model.outline.roots.isEmpty {
-                empty
-            } else {
+            ZStack {
                 ChangesOutline(copy: copy, projection: model.outline, phase: model.phase,
-                               selection: model.selection, expansion: model.expansion,
-                               sectionReveal: model.pendingSectionReveal,
-                               checksEnabled: model.acceptsDraftEdits,
-                               onFocusChanged: onOutlineFocus)
+                               selection: model.selection, expansion: model.expansion, sectionReveal: model.pendingSectionReveal,
+                               checksEnabled: model.acceptsDraftEdits, onFocusChanged: onOutlineFocus)
+                if model.outline.roots.isEmpty { empty }
             }
             CommitComposer(message: Binding(get: { model.commitMessage }, set: model.setCommitMessage),
                            checkedCount: model.checkedCount, disabledReason: commitDisabledReason,

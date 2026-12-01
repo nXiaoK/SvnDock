@@ -100,7 +100,7 @@ final class GridTextView: NSTextView {
 
     required init?(coder: NSCoder) { nil }
 
-    func installMergeText(_ prepared: PreparedGridText) {
+    func installText(_ prepared: PreparedGridText) {
         // Attach the pre-laid-out stack through the container's textView setter.
         // The scroll view, text view, and gutter stay mounted during file changes.
         textContainer?.textView = nil

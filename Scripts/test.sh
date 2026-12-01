@@ -33,6 +33,7 @@ svndock_isolated /bin/bash -euo pipefail -c '
     checksIncomingAndReopensTheBeforeAndAfterComparison
     historyPagesAndDetailsStayWithinMainActorBudget
     opensAndNavigatesLargeMergeWithinMainActorBudget
+    hundredThousandChangesStayVirtualizedWithinMainActorBudget
     comparesFiftyThousandLinesWithinBudget
     generatesHundredThousandBadgeItemsWithinBudget
     decodesAndIndexesHundredThousandItemsAndLooksUpBadgesWithinBudget
@@ -90,7 +91,7 @@ svndock_isolated /bin/bash -euo pipefail -c '
     keepsSharedDirectoryUntouchedForSixtyIdleSeconds
   )
   # These native windows need fresh Swift Testing hosts on macOS 26.
-  isolated_pattern="$(IFS="|"; echo "${window_snapshots[*]}|${separate_appearances[*]}|${runtime_checks[*]}|CompareWindowTests|sidebarWithFixtureCounts|historyPagesAndDetailsStayWithinMainActorBudget|opensAndNavigatesLargeMergeWithinMainActorBudget")"
+  isolated_pattern="$(IFS="|"; echo "${window_snapshots[*]}|${separate_appearances[*]}|${runtime_checks[*]}|CompareWindowTests|sidebarWithFixtureCounts|historyPagesAndDetailsStayWithinMainActorBudget|opensAndNavigatesLargeMergeWithinMainActorBudget|hundredThousandChangesStayVirtualizedWithinMainActorBudget")"
   swift test --disable-sandbox "$@" --skip "$isolated_pattern"
 
   verify_report() {

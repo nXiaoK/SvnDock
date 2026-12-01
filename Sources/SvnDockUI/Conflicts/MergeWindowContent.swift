@@ -29,6 +29,8 @@ struct MergeWindowContent: View {
                     MergeGrid(display: layout, model: model, loading: model.display == nil,
                               freeEdit: model.freeEdit, options: copy.comparisonOptions)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .allowsHitTesting(model.display != nil)
+                        .accessibilityHidden(model.display == nil)
                 }
                 if let other = model.otherConflict {
                     OtherConflictPane(content: other, model: model)

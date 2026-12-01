@@ -73,7 +73,6 @@ final class AlignedTextGridView: NSView {
         preparation?.cancel()
         pendingID = nil
         updateHunkHover(at: nil)
-        hideContent()
     }
 
     func setHunkAction(_ action: ((Int) -> Void)?) {
@@ -150,14 +149,6 @@ final class AlignedTextGridView: NSView {
         if let hoveredHunk { hunkAction?(hoveredHunk) }
     }
 
-    private func hideContent() {
-        guard !isHidden else { return }
-        isHidden = true
-        if let responder = window?.firstResponder as? NSView, responder.isDescendant(of: self) {
-            window?.makeFirstResponder(nil)
-        }
-    }
-
     private struct Style: Equatable, Sendable {
         let fontSize: Int
         let font: ComparisonOptions.CodeFont
@@ -226,12 +217,6 @@ final class AlignedTextGridView: NSView {
             }
             return
         }
-        // The next layout of the same merge replaces the visible one in place. Hiding it would
-        // blank all three columns after every decision.
-        let continuesMerge: Bool
-        if case .merge(let next) = content, let mergeDisplay { continuesMerge = mergeDisplay.session == next.session }
-        else { continuesMerge = false }
-        if installed != content.id, !continuesMerge { hideContent() }
         pendingID = content.id
         pendingStyle = style
         preparation?.cancel()
@@ -384,8 +369,7 @@ final class AlignedTextGridView: NSView {
         }
         if reusesPanes {
             for (pane, column) in zip(panes, prepared) {
-                if content.isMerge { pane.updateMergeDocument(with: column) }
-                else { pane.replaceDocument(with: column) }
+                pane.updateDocument(with: column)
             }
         } else {
             replacePanes(with: prepared)
@@ -399,7 +383,6 @@ final class AlignedTextGridView: NSView {
         if let first = prepared.first {
             ruler.update(rows: first.column.cells.count, changes: changes, rowHeight: first.rowHeight, theme: first.theme)
         }
-        isHidden = false
         needsLayout = true
         layoutSubtreeIfNeeded()
         if let anchor, let display {
@@ -600,7 +583,7 @@ private final class HunkRevertButton: NSButton {
 final class TextGridPane: NSView {
     let side: CompareDisplay.Side
     let scrollView = NSScrollView()
-    private(set) var textView: GridTextView
+    let textView: GridTextView
     let gutter: GridGutterView
 
     init(_ content: PreparedGridText) {
@@ -628,18 +611,8 @@ final class TextGridPane: NSView {
     required init?(coder: NSCoder) { nil }
     override var isFlipped: Bool { true }
 
-    func replaceDocument(with content: PreparedGridText) {
-        let replacement = GridTextView(content)
-        replacement.onExpand = textView.onExpand
-        replacement.onRowClick = textView.onRowClick
-        replacement.onRowEdit = textView.onRowEdit
-        textView = replacement
-        gutter.install(content.column, text: replacement, theme: content.theme)
-        scrollView.documentView = replacement
-    }
-
-    func updateMergeDocument(with content: PreparedGridText) {
-        textView.installMergeText(content)
+    func updateDocument(with content: PreparedGridText) {
+        textView.installText(content)
         gutter.install(content.column, text: textView, theme: content.theme)
     }
 

@@ -175,10 +175,12 @@ struct RevisionHistoryWindowTests {
         // The first selection after mounting builds the detail views once. Later selections reuse them.
         let (mountGap, grid, paths) = try await open(expected.base, in: copy, list: list, detail: detail)
         #expect(grid.panes.count == 2)
+        let nativeTexts = grid.panes.map(\.textView)
         let (detailGap, nextGrid, nextPaths) = try await open(expected.base - 1, in: copy, list: list, detail: detail)
         #expect(copy.history.detail.entry?.revision?.number == expected.base - 1)
         #expect(nextGrid === grid)
         #expect(nextPaths === paths)
+        #expect(zip(nextGrid.panes.map(\.textView), nativeTexts).allSatisfy { $0 === $1 })
         if PerformanceBudget.isIsolated {
             #expect(pageGap <= .milliseconds(50))
             #expect(readGap <= .milliseconds(50))

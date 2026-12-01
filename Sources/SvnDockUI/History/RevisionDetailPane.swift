@@ -16,7 +16,7 @@ struct RevisionDetailPane: View {
                 VStack(spacing: 0) {
                     if let row = entry.revision { revisionHeader(row, message: entry.message) }
                     if let range = entry.range { rangeHeader(range) }
-                    paths
+                    RevisionFilesPane(copy: copy)
                     if let file = model.layoutFile {
                         let before = model.usesWorkingCopy ? file.after?.revision : file.before?.revision
                         let after = model.usesWorkingCopy ? nil : file.after?.revision
@@ -28,8 +28,14 @@ struct RevisionDetailPane: View {
                 }
                 .allowsHitTesting(!replacing)
                 .accessibilityHidden(replacing)
-                .overlay {
-                    if replacing { DesignColor.canvas.overlay { loadingIndicator } }
+                .overlay(alignment: .topTrailing) {
+                    if replacing {
+                        ProgressView().controlSize(.small)
+                            .accessibilityLabel("正在读取修订详情")
+                            .padding(DesignMetrics.small)
+                            .background(DesignColor.paneChrome, in: .capsule)
+                            .padding(DesignMetrics.small)
+                    }
                 }
             } else if model.isLoading {
                 loadingIndicator
@@ -110,7 +116,17 @@ struct RevisionDetailPane: View {
             .textSelection(.enabled)
     }
 
-    private var paths: some View {
+    private static func byline(_ row: RevisionRow) -> String {
+        let date = row.date.map(DesignFormat.historyDate) ?? "未知时间"
+        return (row.author ?? "未知作者") + " · " + date
+    }
+}
+
+private struct RevisionFilesPane: View {
+    let copy: WorkingCopyModel
+    private var model: RevisionDetailModel { copy.history.detail }
+
+    var body: some View {
         VStack(spacing: 0) {
             PaneHeader("更改的文件", subtitle: pathsSubtitle) {
                 TextField("筛选文件", text: Binding(get: { model.fileFilter }, set: { model.setFileFilter($0) }))
@@ -148,11 +164,6 @@ struct RevisionDetailPane: View {
         let count = DesignFormat.count(model.layoutFiles.pathCount)
         guard !model.layoutFiles.commonDirectory.isEmpty else { return count }
         return count + " · " + model.layoutFiles.commonDirectory
-    }
-
-    private static func byline(_ row: RevisionRow) -> String {
-        let date = row.date.map(DesignFormat.historyDate) ?? "未知时间"
-        return (row.author ?? "未知作者") + " · " + date
     }
 }
 
