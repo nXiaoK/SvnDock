@@ -465,11 +465,8 @@
 #### UI-18 冲突处理（P2）
 
 - **现象**：`ConflictReviewSheet` 固定 960×600（`ConflictReviewSheet.swift:56`），不能调整大小；只支持整文件策略
-  （working / mine-full / theirs-full / base，`SvnDockModels.swift:59-75`），没有外部合并工具入口。
-- **建议**：面板可调整大小（最小 960×600）；在设置中配置外部 Diff/Merge 工具（FileMerge `opendiff`、
-  Beyond Compare、Kaleidoscope、VS Code），在冲突审阅和 Diff 中提供"用外部工具打开"；后续可以评估
-  `mine-conflict`/`theirs-conflict`（按冲突块选择）。
-- **验收**：可以从冲突审阅面板打开外部三方合并工具，合并后返回并重新核验冲突状态（沿用现有核验流程）。
+  （working / mine-full / theirs-full / base，`SvnDockModels.swift:59-75`）。
+- 当前验收规则见 [重建计划](../Rebuild/06-Plan.md#5-m4-冲突)。
 
 #### UI-19 本地状态自动刷新（P2）
 

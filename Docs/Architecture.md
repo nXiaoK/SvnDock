@@ -174,9 +174,6 @@ The badge snapshot and Finder command-state locks also acquire with nonblocking
 `flock` and cancellation-aware asynchronous polling. Waiting releases the actor
 executor; the protected read-modify-write section remains synchronous after
 acquisition, and cancellation before acquisition cannot publish a mutation.
-External merge saving additionally keeps the registration lock across its
-asynchronous final validation and filesystem write, after taking the working-copy
-lease. That callback must not call shared-store methods that acquire the same lock.
 
 ## Badge consistency
 
@@ -263,40 +260,10 @@ Each transformation reuses one root path resolver, preserving raw SVN spelling.
 File size and timestamp values are display data; mutations independently
 revalidate SVN and filesystem state under their working-copy leases.
 
-## External text merge
+## Text merge in the rebuild
 
-Beyond Compare receives four private files in its documented left/right/center/
-output order: mine, theirs, base, and result. The original working file is never
-passed to the tool. `bcomp` runs without a shell, waits for its window to close,
-and receives only an explicit HOME/PATH/TMPDIR/LANG environment. SVN credentials,
-command arguments and inherited environment variables are not forwarded.
-
-Preparing a session reads fresh status, info and `svn:mime-type` under the
-working-copy lease. Only ordinary files with a single text conflict qualify;
-tree/property conflicts, externals, binary MIME types, NUL/control bytes,
-unsupported encodings, symlinks and hard links fail closed. Each of the four
-inputs must fit the 8 MiB preview limit and decode strictly as UTF-8 or GB18030.
-Private clones preserve their original bytes in a mode-0700 temporary directory;
-the three merge inputs and original-working-file clone are read-only.
-
-The service retains the complete session and review receipt and accepts only an
-opaque UUID from the UI. Returning from the tool does not change the working
-copy. The user first reviews a bounded result and diff, then explicitly saves.
-Before saving, the service reacquires the working-copy lease and registration
-ownership fence and rechecks repository identity, conflict artifacts, MIME,
-root/file identity, original bytes, private inputs and the exact reviewed result.
-Any change invalidates that receipt. Relative descriptor traversal prevents
-following replaced symlinks. Saving creates a same-directory temporary file,
-copies the original permissions, ACLs, extended attributes and ownership, flushes
-it, and atomically renames it over the validated target. An inherited
-`com.apple.TextEncoding` hint that does not match the reviewed output is removed;
-other metadata remains preserved. It leaves SVN's conflict
-state in place for a new explicit conflict review and resolve action.
-
-Discarding or successfully saving removes the private session workspace. Closing
-a preview while its read is pending schedules cleanup when that read finishes;
-an active save cannot be dismissed. No
-automatic merge, retry, resolve, or credential exchange is delegated to the tool.
+See the [rebuild merge architecture](Rebuild/04-Compare-and-Merge.md#5-三方合并)
+for the native three-way editor, conflict validation, and write sequence.
 
 ## Finder behavior
 

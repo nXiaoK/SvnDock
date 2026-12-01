@@ -68,14 +68,9 @@ SvnDock does not invoke Git or intentionally modify `.git`.
   copy/move ancestry, directory properties and binary output are supported.
   Selected history entries and paths use a soft blue background with readable
   text in both light and dark appearances.
-- Review exact conflict paths, content/property/tree types and current diffs
-  before choosing a resolution. Mixed selections preserve their conflict subset;
-  whole-file replacement requires explicit consent and eligible file conflicts.
-  Resolve verifies the selected nodes afterward and records incomplete or
-  uncertain results without automatically retrying.
-- Configure Beyond Compare's `bcomp` path in Settings to merge ordinary text
-  conflicts using private copies. On return, preview and explicitly apply the
-  result, then mark the conflict resolved separately. See [conflict review](Docs/Conflict-Review.md).
+- In the rebuild preview, review the source and type of each conflict, then use
+  the built-in three-way editor or the dedicated binary, property, and tree controls.
+  The preview verifies SVN status after applying a resolution. See [conflict review](Docs/Conflict-Review.md).
 - Run Update, Commit, Add, Revert, Resolve, Cleanup and safe `svn:ignore`
   workflows.
 - Follow live Commit and Update stages, the latest reported path, SVN notification
@@ -310,8 +305,6 @@ Workflow guides cover [commit command previews](Docs/Commit-Command-Preview.md),
   consumed by the foreground app.
 - There is no built-in credentials editor. Authentication behavior belongs to
   the installed SVN client.
-- Beyond Compare's real GUI merge/save/return flow remains unverified; the
-  result-review and write fences are covered by disposable SVN tests.
 - Finder controls extension lifetime, menu placement and badge arbitration.
   Other Finder extensions may override the same badges.
 - A portable, Developer ID-signed and notarized release is not available yet.

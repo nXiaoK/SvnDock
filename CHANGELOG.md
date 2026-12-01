@@ -28,9 +28,6 @@ The version remains unreleased until its distribution checks are complete.
 
 ### Added
 
-- Prepare Beyond Compare three-way merges from private copies. Review the exact
-  result before applying it under the working-copy lease; marking the conflict
-  resolved remains a separate, explicit step.
 - Inspect Finder command diagnostics and clear displayed records without
   removing replay barriers or automatically retrying uncertain operations.
 

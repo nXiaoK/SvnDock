@@ -366,7 +366,7 @@ public final class WorkingCopyModel: Identifiable {
 
     public func openConflictResolution() {
         guard isManaged, let details = conflict.description, changes.isConflicted(details.path),
-              details.sources.map(\.kind) == [.text], !merge.isPresented else { return }
+              !merge.isPresented else { return }
         merge.open(details.path)
     }
 
