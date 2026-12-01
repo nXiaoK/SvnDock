@@ -67,6 +67,8 @@ public final class MergeModel {
         public let theirs: String
         public fileprivate(set) var result: String
         fileprivate let original: String
+        /// Lines of seven equals signs that belong to the file, such as a heading underline.
+        fileprivate let ownSeparators: Int
     }
 
     public struct ScrollRequest: Sendable, Equatable {
@@ -104,7 +106,9 @@ public final class MergeModel {
         input.map { .init(encoding: $0.mine.encoding, lineEnding: $0.base.lineEndings.uniform ?? $0.mine.lineEndings.uniform,
                           usesRepositoryLineEnding: $0.base.lineEndings.uniform != nil) }
     }
-    public var hasConflictMarkers: Bool { freeEdit.map { Self.containsConflictMarkers($0.result) } ?? false }
+    public var hasConflictMarkers: Bool {
+        freeEdit.map { Self.containsConflictMarkers($0.result, ownSeparators: $0.ownSeparators) } ?? false
+    }
     public var hasUnsavedDecisions: Bool {
         document?.blocks.contains { $0.resolution != nil } == true
             || blockEdit.map { !$0.text.utf8.elementsEqual($0.original.utf8) } == true
@@ -452,7 +456,7 @@ public final class MergeModel {
         if let receipt { return .init(path: relative, choice: .finishMerge(receipt)) }
         if let otherSnapshot { return try otherResolution(otherSnapshot, at: relative) }
         guard let input, let document else { throw MergeLoadError.unavailable }
-        let result = try await Self.encodeResult(document, input: input, freeText: freeEdit?.result)
+        let result = try await Self.encodeResult(document, input: input, free: freeEdit)
         return .init(path: relative, choice: .merged(input.snapshot, result: result))
     }
 
@@ -499,12 +503,14 @@ public final class MergeModel {
         }
     }
 
-    @concurrent private static func encodeResult(_ document: MergeDocument, input: TextMergeInput, freeText: String?) async throws -> Data {
+    @concurrent private static func encodeResult(_ document: MergeDocument, input: TextMergeInput, free: FreeEdit?) async throws -> Data {
         let lines: [String]
         let endsWithNewline: Bool
-        if let freeText {
-            guard !containsConflictMarkers(freeText) else { throw MergeSaveError.conflictMarkers }
-            let normalized = normalizedEditorText(freeText)
+        if let free {
+            guard !containsConflictMarkers(free.result, ownSeparators: free.ownSeparators) else {
+                throw MergeSaveError.conflictMarkers
+            }
+            let normalized = normalizedEditorText(free.result)
             endsWithNewline = normalized.hasSuffix("\n")
             let content = endsWithNewline ? normalized.dropLast() : normalized[...]
             lines = normalized.isEmpty ? [] : content.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
@@ -535,21 +541,31 @@ public final class MergeModel {
         text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
     }
 
-    nonisolated static func containsConflictMarkers(_ text: String) -> Bool {
-        normalizedEditorText(text).split(separator: "\n").contains { line in
+    /// The separator of a conflict looks like an ordinary line of the file. It only counts as a
+    /// marker when the text holds more of them than the file had before the markers were added.
+    nonisolated static func containsConflictMarkers(_ text: String, ownSeparators: Int) -> Bool {
+        var separators = 0
+        for line in normalizedEditorText(text).split(separator: "\n") {
             let marker = line.trimmingCharacters(in: .whitespaces)
-            return ["<<<<<<<", "|||||||", "=======", ">>>>>>>"].contains { prefix in
+            if marker == "=======" { separators += 1 }
+            if ["<<<<<<<", "|||||||", ">>>>>>>"].contains(where: { prefix in
                 marker == prefix || marker.hasPrefix(prefix + " ") || marker.hasPrefix(prefix + "\t")
-            }
+            }) { return true }
         }
+        return separators > ownSeparators
+    }
+
+    nonisolated static func ownSeparators(in marked: [String], of document: MergeDocument) -> Int {
+        marked.count { $0.trimmingCharacters(in: .whitespaces) == "=======" } - document.unresolvedCount
     }
 
     @concurrent private static func prepareEditor(_ document: MergeDocument, input: TextMergeInput) async -> FreeEdit {
         let mine = input.mine.lines.joined(separator: "\n") + (input.mine.endsWithNewline ? "\n" : "")
         let theirs = input.theirs.lines.joined(separator: "\n") + (input.theirs.endsWithNewline ? "\n" : "")
-        let result = document.resultLines(markingUnresolved: true).joined(separator: "\n")
-            + (input.mine.endsWithNewline ? "\n" : "")
-        return .init(mine: mine, theirs: theirs, result: result, original: result)
+        let marked = document.resultLines(markingUnresolved: true)
+        let result = marked.joined(separator: "\n") + (input.mine.endsWithNewline ? "\n" : "")
+        return .init(mine: mine, theirs: theirs, result: result, original: result,
+                     ownSeparators: ownSeparators(in: marked, of: document))
     }
 
     private struct PreparedTextMerge: Sendable {

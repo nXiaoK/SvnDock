@@ -1,3 +1,5 @@
+import CompareKit
+import Foundation
 @testable import SvnDockFeatures
 import Testing
 import TestSupport
@@ -84,6 +86,31 @@ struct MergeEditingTests {
         #expect(model.confirmation == .close)
         model.confirmDiscard()
         #expect(!model.isPresented)
+    }
+
+    @Test func treatsAHeadingUnderlineAsFileContentAndALeftoverSeparatorAsAMarker() throws {
+        func document(_ line: String) throws -> TextDocument {
+            try TextDocument.decode(Data("Summary\n=======\n\(line)\n".utf8))
+        }
+        var merged = ThreeWayMerge.merge(base: try document("base"), mine: try document("mine"), theirs: try document("theirs"))
+        let marked = merged.resultLines(markingUnresolved: true)
+        #expect(marked == ["Summary", "=======", "<<<<<<< .mine", "mine", "||||||| .base", "base", "=======", "theirs",
+                           ">>>>>>> .theirs"])
+        let own = MergeModel.ownSeparators(in: marked, of: merged)
+        #expect(own == 1)
+        func hasMarkers(_ lines: [String]) -> Bool {
+            MergeModel.containsConflictMarkers(lines.joined(separator: "\r\n"), ownSeparators: own)
+        }
+        #expect(hasMarkers(marked))
+        #expect(hasMarkers(["Summary", "=======", "mine", "=======", "theirs"]))
+        #expect(hasMarkers(["Summary", "=======", "mine", ">>>>>>> .theirs"]))
+        #expect(!hasMarkers(["Summary", "=======", "mine", "theirs"]))
+        #expect(!hasMarkers(["Summary", "mine"]))
+
+        merged.resolveAll(with: .theirs)
+        let resolved = merged.resultLines(markingUnresolved: true)
+        #expect(resolved == ["Summary", "=======", "theirs"])
+        #expect(MergeModel.ownSeparators(in: resolved, of: merged) == 1)
     }
 
     private func openEditor(in copy: WorkingCopyModel) async throws -> MergeModel {
