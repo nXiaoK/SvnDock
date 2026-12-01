@@ -3,7 +3,8 @@ import SwiftUI
 import SvnDockFeatures
 
 enum WorkspaceCopy {
-    static let productName = "SvnDock Preview"
+    static let productName = "SvnDock"
+    static let enableFinderExtension = "打开扩展设置，在 Finder 扩展列表中启用“\(productName)”。"
     static let changes = "变更"
     static let history = "历史"
     static let add = "添加已有工作副本…"

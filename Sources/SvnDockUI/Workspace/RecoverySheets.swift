@@ -103,7 +103,7 @@ struct CertificateHelpSheet: View {
                 Text(help.detail).font(DesignType.secondary).foregroundStyle(.secondary)
                     .textSelection(.enabled).lineLimit(6)
             }
-            Text("先向仓库管理员核对证书指纹。打开终端后，将剪贴板中的命令粘贴运行，再按终端的提示处理证书。")
+            Text("先向仓库管理员核对证书指纹。打开终端后粘贴运行已复制的命令，再按提示处理证书。SvnDock 与终端共用 SVN 的证书信任设置。")
                 .fixedSize(horizontal: false, vertical: true)
             if model.certificateLaunchFailed {
                 Text("无法打开终端").font(DesignType.secondary).foregroundStyle(.secondary)

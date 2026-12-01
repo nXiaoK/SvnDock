@@ -105,6 +105,7 @@ struct BackgroundWorkspaceTests {
 
     @Test(arguments: WindowSnapshot.testDarkModes)
     func capturesMenuBarPanel(_ dark: Bool) async throws {
+        #expect(WorkspaceCopy.productName == "SvnDock")
         let fixture = try await BackgroundFixture.make(multipleCopies: true)
         await fixture.app.start()
         #expect(fixture.app.workingCopies.count == 3)
@@ -134,12 +135,15 @@ struct BackgroundWorkspaceTests {
     func capturesGeneralSettings(_ dark: Bool) async throws {
         let fixture = try await BackgroundFixture.make()
         await fixture.app.start()
-        let systems = WorkspaceSystemSettings(loginItems: FakeLoginItems(), finder: FakeFinderExtension())
+        let login = FakeLoginItems()
+        let systems = WorkspaceSystemSettings(loginItems: login, finder: FakeFinderExtension())
         systems.refresh()
         #expect(systems.login == .off)
         #expect(fixture.app.workspacePreferences == WorkspacePreferences())
+        login.status = .requiresApproval
+        systems.refresh()
         let raster = try await captureSettings(.general, fixture: fixture, systems: systems, dark: dark, name: "settings-general")
-        #expect(raster.switchDirections(startingAt: 101) == [-1, 1, 1, 1])
+        #expect(raster.switchDirections(startingAt: 101) == [1, 1, 1, 1])
     }
 
     @Test(arguments: WindowSnapshot.testDarkModes)
@@ -155,9 +159,9 @@ struct BackgroundWorkspaceTests {
         var dismissed = false
         let guide = FirstRunGuide(systemSettings: systems) { dismissed = true }
         let snapshot = WindowSnapshot(guide, appearance: dark ? .dark : .light,
-                                      size: .init(width: DesignMetrics.settingsSize.width, height: 282))
+                                      size: .init(width: DesignMetrics.settingsSize.width, height: 305))
         defer { snapshot.close() }
-        let path = try await snapshot.save("first-run", milestone: "M6")
+        let path = try await snapshot.save("first-run", milestone: "M6b")
         let png = try #require(NSBitmapImageRep(data: Data(contentsOf: path)))
         #expect(png.pixelsWide == Int(snapshot.window.frame.width * snapshot.window.backingScaleFactor))
         #expect(snapshot.window.contentView?.subviews.isEmpty == false)
@@ -198,7 +202,7 @@ struct BackgroundWorkspaceTests {
     }
 
     private func verifySnapshot(_ snapshot: WindowSnapshot, name: String) async throws -> SnapshotRaster {
-        let path = try await snapshot.save(name, milestone: "M5")
+        let path = try await snapshot.save(name, milestone: "M6b")
         let bitmap = try #require(NSBitmapImageRep(data: try Data(contentsOf: path)))
         let scale = snapshot.window.backingScaleFactor
         #expect(bitmap.pixelsWide == Int(snapshot.window.frame.width * scale))

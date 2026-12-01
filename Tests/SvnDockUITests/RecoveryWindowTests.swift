@@ -54,7 +54,10 @@ struct RecoveryWindowTests {
             copy.changes.setSelection([path])
             await copy.changes.compare.waitForContent()
             app.activity.setPanelPresented(false)
-            let window = WindowSnapshot(MainWindow(model: app), appearance: appearance)
+            let window = WindowSnapshot(MainWindow(model: app, openTerminal: { _ in
+                Issue.record("The certificate snapshot must not open Terminal")
+                return false
+            }), appearance: appearance)
             defer { window.close() }
 
             for sample in Sample.cases {
@@ -74,6 +77,14 @@ struct RecoveryWindowTests {
                 #expect(defects == [])
                 #expect(content.descendants(of: NSSplitView.self).contains { $0.arrangedSubviews.count == 3 })
                 #expect(FileManager.default.fileExists(atPath: png.path))
+                if sample.kind == .certificateUntrusted {
+                    app.recover(issue, for: copy)
+                    _ = try await window.save("certificate-guide", milestone: "M6b", includingSheet: true)
+                    let sheet = try #require(window.window.attachedSheet)
+                    #expect(sheet.frame.width >= DesignMetrics.contentIdeal)
+                    app.dismissRecoverySheet()
+                    await window.layout()
+                }
                 copy.dismissIssue(issue)
             }
         }

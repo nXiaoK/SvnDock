@@ -6,12 +6,12 @@ struct FirstRunGuide: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: DesignMetrics.large) {
-            Text("欢迎使用 SvnDock Preview")
+            Text("欢迎使用 \(WorkspaceCopy.productName)")
                 .font(DesignType.windowTitle)
                 .accessibilityAddTraits(.isHeader)
-            setting("登录时启动", symbol: "power", description: "登录 Mac 时启动预览版，让角标和右键命令随时可用。") {
+            setting("登录时启动", symbol: "power", description: "登录 Mac 时启动 SvnDock，让角标和右键命令随时可用。") {
                 if systemSettings.requestsLogin {
-                    Text(systemSettings.login == .requiresApproval ? "请在系统设置的登录项中允许预览版" : "已开启")
+                    Text(systemSettings.login == .requiresApproval ? "请在系统设置的登录项中允许 SvnDock" : "已开启")
                         .foregroundStyle(.secondary)
                 } else {
                     Button("开启登录时启动", action: enableLogin)
@@ -24,7 +24,8 @@ struct FirstRunGuide: View {
                 }
             }
             setting("Finder 扩展", symbol: "folder",
-                    description: "打开扩展设置，在 Finder 扩展列表中启用“SvnDock Preview”。") {
+                    description: WorkspaceCopy.enableFinderExtension
+                        + "\n如果曾启用“SvnDock Preview”的 Finder 扩展，请在系统设置中关闭它。") {
                 Button("打开扩展设置", action: openExtensions)
                     .disabled(systemSettings.finder == .missing)
                     .accessibilityIdentifier("first-run-finder")

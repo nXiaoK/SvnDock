@@ -31,7 +31,7 @@ struct MenuBarPanel: View {
             .frame(height: min(6, CGFloat(max(1, model.workingCopies.count))) * DesignMetrics.menuBarRowHeight)
             Divider()
             HStack(spacing: DesignMetrics.small) {
-                Button("退出 SvnDock", action: quit)
+                Button("退出 \(WorkspaceCopy.productName)", action: quit)
                     .accessibilityIdentifier("menubar-quit")
                 Spacer()
                 Button("全部更新") { model.updateAll() }

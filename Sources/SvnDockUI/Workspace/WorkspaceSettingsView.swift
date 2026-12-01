@@ -104,7 +104,7 @@ struct WorkspaceSettingsView: View {
                 if systemSettings.loginChangeFailed {
                     instruction("无法更改登录项。请检查系统设置中的登录项。")
                 } else if systemSettings.login == .requiresApproval {
-                    instruction("请在系统设置的登录项中允许 SvnDock Preview。")
+                    instruction("请在系统设置的登录项中允许 SvnDock。")
                 } else if systemSettings.login == .unavailable {
                     instruction("系统目前无法读取此 App 的登录项。")
                 }
@@ -127,7 +127,7 @@ struct WorkspaceSettingsView: View {
             Section("Finder 扩展") {
                 LabeledContent("扩展状态", value: finderStatus)
                 if systemSettings.finder == .disabled {
-                    instruction("打开扩展设置，在 Finder 扩展列表中启用“SvnDock Preview”。")
+                    instruction(WorkspaceCopy.enableFinderExtension)
                 }
                 if systemSettings.finder != .missing {
                     Button("打开扩展设置") { systemSettings.openFinderSettings() }

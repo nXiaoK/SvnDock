@@ -27,9 +27,7 @@ struct SettingsWindowTests {
                     return
                 }
             }
-            try await assertSettingsSnapshot(snapshot, name: "settings-" + current.rawValue)
-            let path = Sandbox.repositoryRoot.appendingPathComponent(".build/snapshots/M6/settings-"
-                + current.rawValue + (dark ? "-dark.png" : "-light.png"))
+            let path = try await assertSettingsSnapshot(snapshot, name: "settings-" + current.rawValue, milestone: "M6b")
             captures.insert(try Data(contentsOf: path))
         }
         #expect(captures.count == 4)
@@ -75,8 +73,9 @@ private struct SettingsSnapshotHost: View {
 }
 
 @MainActor
-func assertSettingsSnapshot(_ window: WindowSnapshot, name: String) async throws {
-    let path = try await window.save(name, milestone: "M6")
+@discardableResult
+func assertSettingsSnapshot(_ window: WindowSnapshot, name: String, milestone: String = "M6") async throws -> URL {
+    let path = try await window.save(name, milestone: milestone)
     let bitmap = try #require(NSBitmapImageRep(data: Data(contentsOf: path)))
     #expect(bitmap.pixelsWide == Int(window.window.frame.width * window.window.backingScaleFactor))
     #expect(bitmap.pixelsHigh == Int(window.window.frame.height * window.window.backingScaleFactor))
@@ -87,4 +86,5 @@ func assertSettingsSnapshot(_ window: WindowSnapshot, name: String) async throws
         scroll.contentView.bounds.width > DesignMetrics.settingsSize.width / 2
             && scroll.bounds.contains(scroll.contentView.frame)
     })
+    return path
 }
