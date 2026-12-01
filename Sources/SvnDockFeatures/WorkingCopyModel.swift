@@ -403,9 +403,9 @@ public final class WorkingCopyModel: Identifiable {
     }
 
     public func openConflictResolution() {
-        guard isManaged, let details = conflict.description, changes.isConflicted(details.path),
+        guard isManaged, changes.selection.count == 1, let path = changes.selection.first, changes.isConflicted(path),
               !merge.isPresented else { return }
-        merge.open(details.path)
+        merge.open(path)
     }
 
     @discardableResult

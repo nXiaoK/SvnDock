@@ -228,11 +228,13 @@ struct MainWindow: View {
             }
             .disabled(model.selected?.canUpdate != true)
             .help(WorkspaceCopy.update)
+            .accessibilityIdentifier("toolbar-update")
             Button { changes?.requestCommitFocus() } label: {
                 Label(WorkspaceCopy.commit, systemImage: "arrow.up").labelStyle(.titleAndIcon)
             }
                 .disabled(changes?.acceptsDraftEdits != true)
                 .help(WorkspaceCopy.commit)
+                .accessibilityIdentifier("toolbar-commit")
         }
         ToolbarItemGroup(placement: .primaryAction) {
             Button { model.selected?.requestRefresh() } label: { DesignIcon("arrow.clockwise", label: WorkspaceCopy.refresh) }
@@ -258,6 +260,7 @@ struct MainWindow: View {
                 TextField(searchPrompt, text: filter)
                     .textFieldStyle(.plain)
                     .focused($searchFocused)
+                    .accessibilityLabel(searchPrompt)
                     .help(history == nil ? WorkspaceCopy.filter : "按回车搜索说明、作者或路径，也可输入修订号")
                     .onSubmit { history?.submitSearch() }
                 if !filter.wrappedValue.isEmpty {

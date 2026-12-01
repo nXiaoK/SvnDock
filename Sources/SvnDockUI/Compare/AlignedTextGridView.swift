@@ -10,7 +10,7 @@ struct AlignedTextGrid: NSViewRepresentable {
     var context: CompareContext = .changes
     var revertHunk: ((Int) -> Void)?
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.colorSchemeContrast) private var contrast
+    @UsesIncreasedContrast private var increasedContrast
 
     func makeNSView(context: Context) -> AlignedTextGridView { AlignedTextGridView() }
 
@@ -21,7 +21,7 @@ struct AlignedTextGrid: NSViewRepresentable {
             return
         }
         grid.present(display, from: model, options: options,
-                     theme: GridTheme(dark: scheme == .dark, increased: contrast == .increased),
+                     theme: GridTheme(dark: scheme == .dark, increased: increasedContrast),
                      context: self.context)
     }
 }
@@ -752,7 +752,7 @@ final class GridGutterView: NSView {
 }
 
 @MainActor
-private final class CompareRulerView: NSView {
+final class CompareRulerView: NSView {
     private var changes: [Range<Int>] = []
     private var rowCount = 0
     private var rowHeight: CGFloat = 0
@@ -765,6 +765,7 @@ private final class CompareRulerView: NSView {
     }
 
     override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { !changes.isEmpty }
 
     func update(rows: Int, changes: [Range<Int>], rowHeight: CGFloat, theme: GridTheme) {
         self.changes = changes
@@ -772,7 +773,10 @@ private final class CompareRulerView: NSView {
         self.rowHeight = rowHeight
         ink = theme.ink(.modified)
         drawnSize = .zero
+        setAccessibilityElement(!changes.isEmpty)
+        setAccessibilityRole(.slider)
         setAccessibilityLabel("更改概览")
+        setAccessibilityHelp("使用方向键跳到相邻更改")
         needsDisplay = true
     }
 
@@ -823,5 +827,27 @@ private final class CompareRulerView: NSView {
         guard bounds.height > 0 else { return }
         let position = convert(event.locationInWindow, from: nil).y
         onJump?(min(1, max(0, position / bounds.height)))
+    }
+
+    override func keyDown(with event: NSEvent) {
+        switch event.keyCode {
+        case 123, 126: _ = accessibilityPerformDecrement()
+        case 124, 125: _ = accessibilityPerformIncrement()
+        default: super.keyDown(with: event)
+        }
+    }
+
+    override func accessibilityPerformIncrement() -> Bool { jumpToChange(forward: true) }
+
+    override func accessibilityPerformDecrement() -> Bool { jumpToChange(forward: false) }
+
+    private func jumpToChange(forward: Bool) -> Bool {
+        guard rowCount > 0 else { return false }
+        let center = (viewport.lowerBound + viewport.upperBound) / 2
+        let row = Int((center * CGFloat(rowCount)).rounded())
+        let change = forward ? changes.first { $0.lowerBound > row } : changes.last { $0.lowerBound < row }
+        guard let change else { return false }
+        onJump?(CGFloat(change.lowerBound) / CGFloat(rowCount))
+        return true
     }
 }

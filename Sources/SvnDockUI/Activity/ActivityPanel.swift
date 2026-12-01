@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 struct ActivityToolbarIcon: View {
     let activity: ActivityCenter
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.colorSchemeContrast) private var contrast
+    @UsesIncreasedContrast private var increasedContrast
 
     var body: some View {
         let running = activity.hasRunningOperations
@@ -18,7 +18,7 @@ struct ActivityToolbarIcon: View {
         .overlay(alignment: .topTrailing) {
             if activity.hasUnreadFailures {
                 Circle()
-                    .fill(DesignColor.badge(.conflict, dark: scheme == .dark, increased: contrast == .increased).background)
+                    .fill(DesignColor.badge(.conflict, dark: scheme == .dark, increased: increasedContrast).background)
                     .frame(width: DesignMetrics.activityUnreadSize, height: DesignMetrics.activityUnreadSize)
             }
         }

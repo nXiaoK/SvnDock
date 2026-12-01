@@ -36,7 +36,7 @@ struct StatusBadge: View {
     var selected: Bool
 
     @Environment(\.colorScheme) private var appearance
-    @Environment(\.colorSchemeContrast) private var contrast
+    @UsesIncreasedContrast private var increasedContrast
 
     init(_ kind: Kind, selected: Bool = false) {
         self.kind = kind
@@ -44,7 +44,7 @@ struct StatusBadge: View {
     }
 
     var body: some View {
-        let palette = DesignColor.badge(kind, dark: appearance == .dark, increased: contrast == .increased)
+        let palette = DesignColor.badge(kind, dark: appearance == .dark, increased: increasedContrast)
         Text(kind.letter)
             .font(DesignType.badge)
             .foregroundStyle(selected ? DesignColor.selectedLabel : palette.foreground)
@@ -64,7 +64,7 @@ struct CountPill: View {
     let kind: Kind
 
     @Environment(\.colorScheme) private var appearance
-    @Environment(\.colorSchemeContrast) private var contrast
+    @UsesIncreasedContrast private var increasedContrast
 
     init(_ kind: Kind) { self.kind = kind }
 
@@ -77,7 +77,7 @@ struct CountPill: View {
                 pill(text: DesignFormat.count(count), label: "\(DesignFormat.count(count)) 个实际变更",
                      foreground: .secondary, background: DesignColor.neutralPill)
             case .conflict(let count):
-                let palette = DesignColor.badge(.conflict, dark: appearance == .dark, increased: contrast == .increased)
+                let palette = DesignColor.badge(.conflict, dark: appearance == .dark, increased: increasedContrast)
                 pill(text: DesignFormat.count(count), label: "\(DesignFormat.count(count)) 个冲突",
                      icon: "exclamationmark.triangle", foreground: palette.foreground, background: palette.background)
             case .incoming(let count):
@@ -165,7 +165,7 @@ struct LineStatisticsLabel: View {
     var selected = false
 
     @Environment(\.colorScheme) private var appearance
-    @Environment(\.colorSchemeContrast) private var contrast
+    @UsesIncreasedContrast private var increasedContrast
 
     var body: some View {
         HStack(spacing: DesignMetrics.tight) {
@@ -186,7 +186,7 @@ struct LineStatisticsLabel: View {
 
     private func color(_ kind: StatusBadge.Kind) -> Color {
         selected ? DesignColor.selectedSecondary :
-            DesignColor.badge(kind, dark: appearance == .dark, increased: contrast == .increased).foreground
+            DesignColor.badge(kind, dark: appearance == .dark, increased: increasedContrast).foreground
     }
 }
 
@@ -245,7 +245,7 @@ struct SectionHeader: View {
     var toggle: (() -> Void)?
 
     @Environment(\.colorScheme) private var appearance
-    @Environment(\.colorSchemeContrast) private var contrast
+    @UsesIncreasedContrast private var increasedContrast
 
     init(_ title: String, count: Int, check: CheckState = .unavailable,
          note: String? = nil, processing: Bool = false, conflict: Bool = false, toggle: (() -> Void)? = nil) {
@@ -289,7 +289,7 @@ struct SectionHeader: View {
     }
 
     private var conflictTitle: Color {
-        DesignColor.badge(.deleted, dark: appearance == .dark, increased: contrast == .increased).foreground
+        DesignColor.badge(.deleted, dark: appearance == .dark, increased: increasedContrast).foreground
     }
 }
 

@@ -39,6 +39,17 @@ private struct ChooseFoldersCommandKey: FocusedValueKey {
     typealias Value = @MainActor () -> Void
 }
 
+enum WorkspaceShortcut {
+    static let changes = KeyboardShortcut("1")
+    static let history = KeyboardShortcut("2")
+    static let previousCopy = KeyboardShortcut("[", modifiers: [.option, .command])
+    static let nextCopy = KeyboardShortcut("]", modifiers: [.option, .command])
+    static let update = KeyboardShortcut("u")
+    static let focusCommit = KeyboardShortcut(.return, modifiers: [.command, .shift])
+    static let commit = KeyboardShortcut(.return)
+    static let resolve = KeyboardShortcut("c", modifiers: [.command, .shift])
+}
+
 struct WorkspaceCommands: Commands {
     let model: AppModel
     var mergeWindows: MergeWindows?
@@ -58,10 +69,10 @@ struct WorkspaceCommands: Commands {
         }
         CommandMenu("工作副本") {
             Button(WorkspaceCopy.changes) { model.selected?.setMode(.changes) }
-                .keyboardShortcut(merge == nil ? KeyboardShortcut("1") : nil)
+                .keyboardShortcut(merge == nil ? WorkspaceShortcut.changes : nil)
                 .disabled(model.selected == nil || merge != nil)
             Button(WorkspaceCopy.history) { model.selected?.setMode(.history) }
-                .keyboardShortcut(merge == nil ? KeyboardShortcut("2") : nil)
+                .keyboardShortcut(merge == nil ? WorkspaceShortcut.history : nil)
                 .disabled(model.selected == nil || merge != nil)
             Divider()
             Button(WorkspaceCopy.refresh) { model.selected?.requestRefresh() }
@@ -71,7 +82,7 @@ struct WorkspaceCommands: Commands {
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(model.selected == nil)
             Button(WorkspaceCopy.update) { model.selected?.update() }
-                .keyboardShortcut("u")
+                .keyboardShortcut(WorkspaceShortcut.update)
                 .disabled(model.selected?.canUpdate != true)
             Button(WorkspaceCopy.updateAll) { model.updateAll() }
                 .keyboardShortcut("u", modifiers: [.command, .shift])
@@ -89,10 +100,10 @@ struct WorkspaceCommands: Commands {
             }
             Divider()
             Button("上一个工作副本") { model.selectNeighbor(-1) }
-                .keyboardShortcut("[", modifiers: [.option, .command])
+                .keyboardShortcut(WorkspaceShortcut.previousCopy)
                 .disabled(!model.canSelectNeighbor(-1))
             Button("下一个工作副本") { model.selectNeighbor(1) }
-                .keyboardShortcut("]", modifiers: [.option, .command])
+                .keyboardShortcut(WorkspaceShortcut.nextCopy)
                 .disabled(!model.canSelectNeighbor(1))
         }
         CommandMenu("变更") {
@@ -102,10 +113,10 @@ struct WorkspaceCommands: Commands {
             Button(WorkspaceCopy.activity) { model.activity.setPanelPresented(!model.activity.isPanelPresented) }
             Divider()
             Button(WorkspaceCopy.commit) { model.selected?.commit() }
-                .keyboardShortcut(.return)
+                .keyboardShortcut(WorkspaceShortcut.commit)
                 .disabled(changes == nil || model.selected?.canCommit != true)
             Button("聚焦提交说明") { changes?.requestCommitFocus() }
-                .keyboardShortcut(.return, modifiers: [.command, .shift])
+                .keyboardShortcut(WorkspaceShortcut.focusCommit)
                 .disabled(changes?.acceptsDraftEdits != true)
             Button("勾选或取消勾选所选") { toggleSelection?() }
                 .keyboardShortcut(.space, modifiers: [])
@@ -127,7 +138,9 @@ struct WorkspaceCommands: Commands {
             if let copy = model.selected, let changes {
                 LocalIgnoreMenu(copy: copy, paths: changes.selection)
                 if changes.selection.count == 1, let path = changes.selection.first, changes.isConflicted(path) {
-                    Button(ConflictCopy.resolve) { copy.showConflict(path) }
+                    Button(ConflictCopy.resolve, action: copy.openConflictResolution)
+                        .keyboardShortcut(WorkspaceShortcut.resolve)
+                        .disabled(copy.merge.isPresented)
                 }
             }
         }

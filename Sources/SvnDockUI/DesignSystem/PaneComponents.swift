@@ -117,7 +117,7 @@ struct Banner: View {
     var secondaryAction: FileRowAction?
 
     @Environment(\.colorScheme) private var appearance
-    @Environment(\.colorSchemeContrast) private var contrast
+    @UsesIncreasedContrast private var increasedContrast
 
     init(_ kind: Kind, _ message: String, compactMessage: String? = nil,
          actionTitle: String? = nil, action: (() -> Void)? = nil, actionEnabled: Bool = true,
@@ -163,7 +163,7 @@ struct Banner: View {
 
     private var background: Color {
         let dark = appearance == .dark
-        let increased = contrast == .increased
+        let increased = increasedContrast
         switch kind {
         case .info: return DesignColor.comparison(.automatic, dark: dark, increased: increased)
         case .warning: return DesignColor.comparison(.conflict, dark: dark, increased: increased)
@@ -174,8 +174,8 @@ struct Banner: View {
     private var iconColor: Color {
         switch kind {
         case .info: .accentColor
-        case .warning: DesignColor.badge(.modified, dark: appearance == .dark, increased: contrast == .increased).foreground
-        case .error: DesignColor.badge(.deleted, dark: appearance == .dark, increased: contrast == .increased).foreground
+        case .warning: DesignColor.badge(.modified, dark: appearance == .dark, increased: increasedContrast).foreground
+        case .error: DesignColor.badge(.deleted, dark: appearance == .dark, increased: increasedContrast).foreground
         }
     }
 }

@@ -8,6 +8,7 @@ typealias GridRowKind = CompareDisplay.RowKind
 struct GridTheme: Equatable, Sendable {
     let dark: Bool
     let increased: Bool
+    let foldLabel: NSColor = .labelColor
 
     func surface(_ role: DesignColor.ComparisonSurface) -> NSColor {
         NSColor(DesignColor.comparison(role, dark: dark, increased: increased))
@@ -57,7 +58,7 @@ final class GridTextView: NSTextView {
     private(set) var rowHeight: CGFloat
     private(set) var neededWidth: CGFloat
     private(set) var wraps: Bool
-    private var theme: GridTheme
+    private(set) var theme: GridTheme
     private var layoutWidth: CGFloat = 0
     private var rowDrawingCount = 0
     var onExpand: ((Int, Int?) -> Void)?
@@ -92,6 +93,9 @@ final class GridTextView: NSTextView {
         maxSize = PreparedGridText.unlimitedSize
         setAccessibilityLabel(CompareContext.changes.label(prepared.column.side))
         setAccessibilityIdentifier("compare-text-\(prepared.column.side)")
+        setAccessibilityCustomActions([NSAccessibilityCustomAction(name: "展开或折叠光标所在行") { [weak self] in
+            self?.toggleFoldAtSelection() == true
+        }])
     }
 
     required init?(coder: NSCoder) { nil }
@@ -292,12 +296,12 @@ final class GridTextView: NSTextView {
             if case let .fold(count) = kind {
                 let label = CompareCopy.fold(count)
                 let attrs: [NSAttributedString.Key: Any] = [.font: DesignType.appKitSecondary,
-                                                            .foregroundColor: NSColor.secondaryLabelColor]
+                                                            .foregroundColor: theme.foldLabel]
                 let width = (label as NSString).size(withAttributes: attrs).width
                 let x = max(visible.minX + DesignMetrics.small, visible.midX - width / 2)
                 let height = (label as NSString).size(withAttributes: attrs).height
                 let symbol = NSImage.SymbolConfiguration(pointSize: DesignType.secondarySize, weight: .medium)
-                    .applying(.init(paletteColors: [.secondaryLabelColor]))
+                    .applying(.init(paletteColors: [theme.foldLabel]))
                 if let image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?
                     .withSymbolConfiguration(symbol) {
                     let icon = NSRect(x: x - image.size.width - DesignMetrics.tight, y: frame.midY - image.size.height / 2,
@@ -349,10 +353,20 @@ final class GridTextView: NSTextView {
         return menu
     }
 
-    override func insertNewline(_ sender: Any?) {
-        guard !cells.isEmpty else { return }
+    override func insertNewline(_ sender: Any?) { _ = toggleFoldAtSelection() }
+
+    private func toggleFoldAtSelection() -> Bool {
+        guard !cells.isEmpty else { return false }
         let row = row(atCharacter: selectedRange().location)
-        if case .fold = cells[row].kind { onExpand?(row, nil) }
+        if case .fold = cells[row].kind, let onExpand {
+            onExpand(row, nil)
+            return true
+        }
+        if canCollapse?(row) == true, let onCollapse {
+            onCollapse(row)
+            return true
+        }
+        return false
     }
 
     private func foldedRow(for event: NSEvent) -> Int? {

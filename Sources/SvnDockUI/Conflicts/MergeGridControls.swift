@@ -205,6 +205,8 @@ final class MergeActionBar: NSView {
         both = NSPopUpButton(frame: .zero, pullsDown: true)
         both.controlSize = .mini
         both.font = DesignType.appKitSecondary
+        both.setAccessibilityLabel("采用两者并选择顺序")
+        both.toolTip = "采用两者并选择顺序"
         both.addItem(withTitle: "两者")
         self.edit = MergeButton(title: MergeCopy.edit, action: edit)
         controls = [label, mine, theirs, both, self.edit]

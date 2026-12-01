@@ -12,6 +12,7 @@ struct ChangesOutline: NSViewRepresentable {
     let sectionReveal: ChangeSectionReveal?
     var checksEnabled = true
     var onFocusChanged: (Bool) -> Void = { _ in }
+    @UsesIncreasedContrast private var increasedContrast
 
     func makeCoordinator() -> Coordinator { Coordinator(copy: copy) }
 
@@ -20,7 +21,7 @@ struct ChangesOutline: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.update(projection, phase: phase, selection: selection, expansion: expansion,
                                    tree: model.style == .tree, sectionReveal: sectionReveal, checksEnabled: checksEnabled,
-                                   onFocusChanged: onFocusChanged)
+                                   increasedContrast: increasedContrast, onFocusChanged: onFocusChanged)
     }
 
     static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
@@ -71,6 +72,7 @@ struct ChangesOutline: NSViewRepresentable {
         private var currentFilter = ""
         private var phase: ChangesModel.Phase = .idle
         private var checksEnabled = true
+        private var increasedContrast: Bool?
         private var appliedSelection: Set<ChangePath> = []
         private var appliedExpansion: [ChangeNodeID: Bool] = [:]
         private var updating = false
@@ -101,6 +103,13 @@ struct ChangesOutline: NSViewRepresentable {
             table.dataSource = self
             table.delegate = self
             table.rowMenu = { [weak self] row in self?.makeMenu(for: row) }
+            table.onResolve = { [weak copy] in
+                guard let copy, copy.changes.selection.count == 1,
+                      let path = copy.changes.selection.first, copy.changes.isConflicted(path),
+                      !copy.merge.isPresented else { return false }
+                copy.openConflictResolution()
+                return true
+            }
 
             let scroll = NSScrollView()
             scroll.borderType = .noBorder
@@ -128,7 +137,8 @@ struct ChangesOutline: NSViewRepresentable {
 
         func update(_ projection: ChangesProjection, phase: ChangesModel.Phase,
                     selection: Set<ChangePath>, expansion: [ChangeNodeID: Bool], tree: Bool,
-                    sectionReveal: ChangeSectionReveal?, checksEnabled: Bool, onFocusChanged: @escaping (Bool) -> Void) {
+                    sectionReveal: ChangeSectionReveal?, checksEnabled: Bool, increasedContrast: Bool? = nil,
+                    onFocusChanged: @escaping (Bool) -> Void) {
             guard let outline else { return }
             outline.onFocusChanged = onFocusChanged
             updating = true
@@ -141,15 +151,16 @@ struct ChangesOutline: NSViewRepresentable {
             if indentationChanged { outline.indentationPerLevel = indentation }
 
             let classificationChanged = (self.phase == .classifying) != (phase == .classifying)
-            let checksChanged = self.checksEnabled != checksEnabled
+            let presentationChanged = self.checksEnabled != checksEnabled || self.increasedContrast != increasedContrast
             self.checksEnabled = checksEnabled
+            self.increasedContrast = increasedContrast
             self.phase = phase
             let projectionChanged = projectionID != projection.id
             if projectionChanged {
                 apply(projection.roots, to: outline)
                 projectionID = projection.id
             }
-            if checksChanged {
+            if presentationChanged {
                 let rows = outline.rows(in: outline.visibleRect)
                 if rows.length > 0 {
                     for index in rows.location..<(rows.location + rows.length) {
@@ -349,7 +360,8 @@ struct ChangesOutline: NSViewRepresentable {
             }
             return OutlineCellContent(content: item.content, phase: phase, selected: selected, flat: flat,
                                       toggle: toggle, quickActions: actions,
-                                      resolveInOrder: { [weak copy] in copy?.resolveConflictsInOrder() })
+                                      resolveInOrder: { [weak copy] in copy?.resolveConflictsInOrder() },
+                                      increasedContrast: increasedContrast)
         }
 
         private func isRequiredLeaf(_ item: Item) -> Bool {
@@ -508,7 +520,10 @@ struct ChangesOutline: NSViewRepresentable {
         }
 
         @objc private func showConflict(_ item: NSMenuItem) {
-            if let path = item.representedObject as? ChangePath { copy.showConflict(path) }
+            if let path = item.representedObject as? ChangePath {
+                copy.showConflict(path)
+                copy.openConflictResolution()
+            }
         }
 
         @objc private func reveal(_ item: NSMenuItem) {
@@ -524,6 +539,13 @@ struct ChangesOutline: NSViewRepresentable {
 final class ChangesOutlineTable: NSOutlineView {
     var rowMenu: ((Int) -> NSMenu?)?
     var onFocusChanged: ((Bool) -> Void)?
+    var onResolve: (() -> Bool)?
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 36, event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty,
+           onResolve?() == true { return }
+        super.keyDown(with: event)
+    }
 
     override func becomeFirstResponder() -> Bool {
         guard super.becomeFirstResponder() else { return false }

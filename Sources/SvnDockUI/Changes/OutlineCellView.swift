@@ -10,8 +10,13 @@ struct OutlineCellContent: View {
     var toggle: (() -> Void)?
     var quickActions: [FileRowAction] = []
     var resolveInOrder: (() -> Void)?
+    var increasedContrast: Bool?
 
     var body: some View {
+        rowContent.environment(\.svndockIncreasedContrast, increasedContrast)
+    }
+
+    @ViewBuilder private var rowContent: some View {
         switch content {
         case let .section(kind, count, mark):
             HStack(spacing: DesignMetrics.tight) {

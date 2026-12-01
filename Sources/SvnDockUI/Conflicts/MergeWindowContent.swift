@@ -207,7 +207,7 @@ private struct MergeGrid: NSViewRepresentable {
     let freeEdit: MergeModel.FreeEdit?
     let options: ComparisonOptions
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.colorSchemeContrast) private var contrast
+    @UsesIncreasedContrast private var increasedContrast
 
     func makeNSView(context: Context) -> MergeSurface { MergeSurface() }
 
@@ -217,7 +217,7 @@ private struct MergeGrid: NSViewRepresentable {
         if loading { surface.grid.beginLoad() }
         else if freeEdit == nil {
             surface.grid.present(display, from: model, fontSize: options.fontSize,
-                                 theme: .init(dark: scheme == .dark, increased: contrast == .increased),
+                                 theme: .init(dark: scheme == .dark, increased: increasedContrast),
                                  font: options.codeFont, tabWidth: options.tabWidth)
         }
     }

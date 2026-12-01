@@ -9,7 +9,7 @@ struct CopyIssueBanner: View {
     @State private var showAll = false
     @State private var details: Set<UUID> = []
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.colorSchemeContrast) private var contrast
+    @UsesIncreasedContrast private var increasedContrast
 
     init(copy: WorkingCopyModel, app: AppModel? = nil) {
         self.init(issues: copy.issues,
@@ -66,7 +66,7 @@ struct CopyIssueBanner: View {
                     .padding(.trailing, DesignMetrics.small)
             }
             .font(DesignType.toolbar)
-            .background(DesignColor.badge(.deleted, dark: scheme == .dark, increased: contrast == .increased).background,
+            .background(DesignColor.badge(.deleted, dark: scheme == .dark, increased: increasedContrast).background,
                         ignoresSafeAreaEdges: [])
             .overlay(alignment: .bottom) { Divider() }
             if details.contains(issue.id) {

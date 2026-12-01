@@ -2,6 +2,18 @@ import AppKit
 import SvnDockFeatures
 import SwiftUI
 
+extension EnvironmentValues {
+    @Entry var svndockIncreasedContrast: Bool? = nil
+}
+
+@propertyWrapper
+struct UsesIncreasedContrast: DynamicProperty {
+    @Environment(\.colorSchemeContrast) private var systemContrast
+    @Environment(\.svndockIncreasedContrast) private var override
+
+    var wrappedValue: Bool { override ?? (systemContrast == .increased) }
+}
+
 enum DesignMetrics {
     static let tight: CGFloat = 4
     static let small: CGFloat = 8
