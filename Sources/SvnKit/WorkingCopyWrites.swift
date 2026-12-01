@@ -73,8 +73,9 @@ extension WorkingCopyEngine {
     public func scheduleDelete(_ paths: [RelativePath]) async throws {
         guard !paths.isEmpty else { return }
         try await withWrite { _ in
-            let deletion = try SVNMissingDeletion(executableURL: self.client.executableURL,
-                                                   runner: self.client.loggedRunner(workingCopyID: self.copy.id))
+            let client = await self.client
+            let deletion = try SVNMissingDeletion(executableURL: client.executableURL,
+                                                   runner: client.loggedRunner(workingCopyID: self.copy.id))
             do {
                 try await deletion.run(targets: paths.map(\.value), in: self.copy)
             } catch is SVNMissingDeletionError {
@@ -99,8 +100,9 @@ extension WorkingCopyEngine {
                     throw SvnError(kind: .changedOnDisk, paths: [path])
                 }
                 if info.schedule == "add" {
-                    let undo = try SVNAdditionUndo(executableURL: self.client.executableURL,
-                                                  runner: self.client.loggedRunner(workingCopyID: self.copy.id))
+                    let client = await self.client
+                    let undo = try SVNAdditionUndo(executableURL: client.executableURL,
+                                                   runner: client.loggedRunner(workingCopyID: self.copy.id))
                     do {
                         _ = try await undo.validatedTargets([path.value], in: self.copy, missingOnly: entry.status == .missing)
                     } catch is SVNAdditionUndoError {

@@ -1,31 +1,98 @@
+import AppKit
 import SwiftUI
 import SvnDockFeatures
+import UniformTypeIdentifiers
 
 struct WorkspaceSettingsView: View {
-    enum Page { case general, finder }
+    enum Page: String, CaseIterable {
+        case general, compare, commit, finder, svn, advanced
+
+        var label: String {
+            switch self {
+            case .general: "通用"
+            case .compare: "比较"
+            case .commit: "提交"
+            case .finder: "Finder"
+            case .svn: "SVN"
+            case .advanced: "高级"
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .general: "gearshape"
+            case .compare: "rectangle.split.2x1"
+            case .commit: "arrow.up.document"
+            case .finder: "folder"
+            case .svn: "terminal"
+            case .advanced: "slider.horizontal.3"
+            }
+        }
+    }
 
     let model: AppModel
     let systemSettings: WorkspaceSystemSettings
+    private let openDirectory: @MainActor (URL) -> Bool
     @State private var page: Page
+    @State private var executablePath = ""
+    @State private var choosingExecutable = false
+    @State private var exporting = false
+    @State private var confirmingClear = false
+    @State private var clearing = false
+    @State private var maintenanceStatus: String?
 
-    init(model: AppModel, systemSettings: WorkspaceSystemSettings, initialPage: Page = .general) {
+    init(model: AppModel, systemSettings: WorkspaceSystemSettings, initialPage: Page = .general,
+         openDirectory: @escaping @MainActor (URL) -> Bool = { NSWorkspace.shared.open($0) }) {
         self.model = model
         self.systemSettings = systemSettings
+        self.openDirectory = openDirectory
         _page = State(initialValue: initialPage)
     }
 
     var body: some View {
         TabView(selection: $page) {
-            general
-                .tabItem { Label("通用", systemImage: "gearshape") }
-                .tag(Page.general)
-            finder
-                .tabItem { Label("Finder", systemImage: "folder") }
-                .tag(Page.finder)
+            ForEach(Page.allCases, id: \.self) { item in
+                form(for: item)
+                    .tabItem { Label(item.label, systemImage: item.symbol) }
+                    .tag(item)
+            }
         }
         .frame(width: DesignMetrics.settingsSize.width, height: DesignMetrics.settingsSize.height)
         .navigationTitle("设置")
         .onAppear { systemSettings.refresh() }
+        .onChange(of: page, initial: true) { _, selected in
+            if selected == .svn {
+                executablePath = model.workspacePreferences.svn.executablePath
+                model.detectSvn()
+            }
+        }
+        .fileImporter(isPresented: $choosingExecutable, allowedContentTypes: [.item]) { result in
+            if case .success(let url) = result {
+                executablePath = url.path
+                applyExecutablePath()
+            }
+        }
+        .fileExporter(isPresented: $exporting, document: DiagnosticFile(records: model.activity.records),
+                      contentType: .json, defaultFilename: "SvnDock-Diagnostics") { result in
+            if case .failure = result { maintenanceStatus = "无法导出诊断" }
+        }
+        .confirmationDialog("清除缓存？", isPresented: $confirmingClear, titleVisibility: .visible) {
+            Button("清除缓存", role: .destructive, action: clearCache)
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("下次刷新时会重新读取状态并识别实际变更。")
+        }
+    }
+
+    @ViewBuilder private func form(for item: Page) -> some View {
+        switch item {
+        case .general: general
+        case .compare: compare
+        case .commit: commit
+        case .finder: finder
+        case .svn: svn
+        case .advanced: advanced
+        }
     }
 
     private var general: some View {
@@ -78,6 +145,137 @@ struct WorkspaceSettingsView: View {
         .toggleStyle(.switch)
     }
 
+    private var compare: some View {
+        Form {
+            Section("显示与比对") {
+                Picker("默认视图", selection: comparisonSetting(\.sideBySide)) {
+                    Text("并排").tag(true)
+                    Text("合并").tag(false)
+                }
+                Toggle("默认忽略换行符", isOn: comparisonSetting(\.ignoreLineEndings))
+                Toggle("默认忽略空白", isOn: comparisonSetting(\.ignoreWhitespace))
+                Picker("上下文行数", selection: comparisonSetting(\.context)) {
+                    Text("3 行").tag(ComparisonOptions.Context.three)
+                    Text("10 行").tag(ComparisonOptions.Context.ten)
+                    Text("全部").tag(ComparisonOptions.Context.all)
+                }
+            }
+            Section("代码显示") {
+                Picker("字体", selection: comparisonSetting(\.codeFont)) {
+                    Text("系统等宽").tag(ComparisonOptions.CodeFont.system)
+                    Text("Menlo").tag(ComparisonOptions.CodeFont.menlo)
+                    Text("Monaco").tag(ComparisonOptions.CodeFont.monaco)
+                }
+                Stepper("字号  \(model.comparisonOptions.fontSize) pt", value: comparisonSetting(\.fontSize), in: 10...18)
+                Stepper("制表符宽度  \(model.comparisonOptions.tabWidth) 个空格",
+                        value: comparisonSetting(\.tabWidth), in: 2...8)
+            }
+        }
+        .formStyle(.grouped)
+        .toggleStyle(.switch)
+        .accessibilityIdentifier("settings-compare")
+    }
+
+    private var commit: some View {
+        Form {
+            Section("提交默认值") {
+                Toggle("默认保持仓库换行符", isOn: setting(\.commit.preservesRepositoryLineEndings))
+                Stepper("最近说明保留  \(model.workspacePreferences.commit.recentMessageLimit) 条",
+                        value: setting(\.commit.recentMessageLimit), in: 0...100)
+            }
+        }
+        .formStyle(.grouped)
+        .toggleStyle(.switch)
+        .accessibilityIdentifier("settings-commit")
+    }
+
+    private var svn: some View {
+        Form {
+            Section("SVN 可执行文件") {
+                TextField("可执行文件路径", text: $executablePath, prompt: Text("自动检测"))
+                    .onSubmit(applyExecutablePath)
+                    .accessibilityIdentifier("settings-svn-path")
+                HStack {
+                    Button("选择文件…") { choosingExecutable = true }
+                    Button("应用路径并检测", action: applyExecutablePath)
+                        .disabled(model.svnToolStatus == .checking)
+                }
+                switch model.svnToolStatus {
+                case .checking:
+                    ProgressView().controlSize(.small).accessibilityLabel("正在检测 SVN")
+                case .available(let path, let version):
+                    LabeledContent("检测到的路径", value: path).textSelection(.enabled)
+                    LabeledContent("检测到的版本", value: version)
+                case .unavailable:
+                    instruction("未找到支持的 SVN。请选择 SVN 1.10 或更高版本的可执行文件。")
+                }
+            }
+            Section("网络") {
+                Stepper("操作超时  \(model.workspacePreferences.svn.networkTimeoutSeconds) 秒",
+                        value: svnTimeout, in: 5...300, step: 5)
+            }
+        }
+        .formStyle(.grouped)
+        .accessibilityIdentifier("settings-svn")
+    }
+
+    private var advanced: some View {
+        Form {
+            Section("日志与诊断") {
+                Button("打开日志文件夹") { openLogs() }
+                Button("导出诊断…") {
+                    maintenanceStatus = nil
+                    exporting = true
+                }
+                instruction("诊断包含活动结果、耗时及 SVN 错误码。")
+            }
+            Section("缓存") {
+                Button("清除缓存…") { confirmingClear = true }
+                    .disabled(clearing)
+                if let maintenanceStatus { instruction(maintenanceStatus) }
+            }
+        }
+        .formStyle(.grouped)
+        .accessibilityIdentifier("settings-advanced")
+    }
+
+    private var svnTimeout: Binding<Int> {
+        Binding(get: { model.workspacePreferences.svn.networkTimeoutSeconds }, set: { value in
+            var preferences = model.workspacePreferences.svn
+            preferences.networkTimeoutSeconds = value
+            model.setSvnPreferences(preferences)
+        })
+    }
+
+    private func applyExecutablePath() {
+        var preferences = model.workspacePreferences.svn
+        preferences.executablePath = executablePath
+        model.setSvnPreferences(preferences)
+    }
+
+    private func openLogs() {
+        Task {
+            do {
+                maintenanceStatus = try openDirectory(await model.prepareLogsDirectory()) ? nil : "无法打开日志文件夹"
+            } catch {
+                maintenanceStatus = "无法打开日志文件夹"
+            }
+        }
+    }
+
+    private func clearCache() {
+        clearing = true
+        Task {
+            defer { clearing = false }
+            do {
+                try await model.clearCaches()
+                maintenanceStatus = "缓存已清除"
+            } catch {
+                maintenanceStatus = "无法清除缓存"
+            }
+        }
+    }
+
     private var finderStatus: String {
         switch systemSettings.finder {
         case .missing: "此安装未内嵌扩展"
@@ -86,11 +284,19 @@ struct WorkspaceSettingsView: View {
         }
     }
 
-    private func setting(_ key: WritableKeyPath<WorkspacePreferences, Bool>) -> Binding<Bool> {
+    private func setting<Value>(_ key: WritableKeyPath<WorkspacePreferences, Value>) -> Binding<Value> {
         Binding(get: { model.workspacePreferences[keyPath: key] }, set: { value in
             var preferences = model.workspacePreferences
             preferences[keyPath: key] = value
             model.setWorkspacePreferences(preferences)
+        })
+    }
+
+    private func comparisonSetting<Value>(_ key: WritableKeyPath<ComparisonOptions, Value>) -> Binding<Value> {
+        Binding(get: { model.comparisonOptions[keyPath: key] }, set: { value in
+            var options = model.comparisonOptions
+            options[keyPath: key] = value
+            model.setComparisonOptions(options)
         })
     }
 

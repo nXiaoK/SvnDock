@@ -7,11 +7,15 @@ struct CommitDraft: Codable, Equatable, Sendable {
     var recentMessages: [String] = []
     var keepRepositoryLineEndings: Bool?
 
-    mutating func recordSuccess(_ message: String, submittedFrom original: String) {
+    mutating func recordSuccess(_ message: String, submittedFrom original: String, limit: Int = 20) {
         if self.message == original { self.message = "" }
         recentMessages.removeAll { $0 == message }
         recentMessages.insert(message, at: 0)
-        if recentMessages.count > 20 { recentMessages.removeLast(recentMessages.count - 20) }
+        trimRecentMessages(to: limit)
+    }
+
+    mutating func trimRecentMessages(to limit: Int) {
+        if recentMessages.count > limit { recentMessages.removeLast(recentMessages.count - limit) }
     }
 }
 

@@ -83,9 +83,10 @@ actor EngineReader: CopyReader, ContentReading, Committing, Updating {
     let root: URL
     private let id: UUID
     private let session: SvnSession
-    private let cache: ClassificationCache?
+    private var cache: ClassificationCache?
     private let journalDirectory: URL
     private var engine: WorkingCopyEngine?
+    private var engineGeneration = -1
 
     init(root: URL, id: UUID, session: SvnSession, cache: ClassificationCache?, journalDirectory: URL) {
         self.root = root
@@ -152,13 +153,25 @@ actor EngineReader: CopyReader, ContentReading, Committing, Updating {
     }
 
     func workingCopyEngine() async throws -> WorkingCopyEngine {
-        if let engine { return engine }
-        let client = try await session.client()
-        if let engine { return engine }
-        let newEngine = WorkingCopyEngine(root: root, id: id, client: client, journalDirectory: journalDirectory,
+        let configuration = try await session.configuration()
+        if let engine {
+            if configuration.generation > engineGeneration {
+                try await engine.adoptClient(configuration.client, generation: configuration.generation)
+                engineGeneration = max(engineGeneration, configuration.generation)
+            }
+            return engine
+        }
+        let newEngine = WorkingCopyEngine(root: root, id: id, client: configuration.client, journalDirectory: journalDirectory,
                                           classificationCache: cache)
+        engineGeneration = configuration.generation
         engine = newEngine
+        cache = nil
         return newEngine
+    }
+
+    func clearClassificationCache() async throws {
+        cache = nil
+        try await engine?.clearClassificationCache()
     }
 
     private static func branch(_ checkout: URL, below repositoryRoot: URL) -> String {
@@ -209,20 +222,53 @@ extension EngineReader {
 }
 
 actor SvnSession {
-    private let detect: @Sendable () async throws -> SvnClient
+    struct Configuration: Sendable {
+        let client: SvnClient
+        let generation: Int
+    }
+
+    private let detect: @Sendable (SvnPreferences, SvnClient?) async throws -> SvnClient
+    private var lastSuccessful: SvnClient?
     private var detection: Task<SvnClient, any Error>?
+    private var preferences = SvnPreferences()
+    private var generation = 0
 
-    init(detect: @escaping @Sendable () async throws -> SvnClient) { self.detect = detect }
+    init(detect: @escaping @Sendable () async throws -> SvnClient) {
+        self.detect = { _, _ in try await detect() }
+    }
 
-    func client() async throws -> SvnClient {
-        if let detection { return try await detection.value }
-        let detection = Task { try await detect() }
-        self.detection = detection
-        do {
-            return try await detection.value
-        } catch {
-            self.detection = nil
-            throw error
+    init(configuring detect: @escaping @Sendable (SvnPreferences, SvnClient?) async throws -> SvnClient) {
+        self.detect = detect
+    }
+
+    func updatePreferences(_ preferences: SvnPreferences) {
+        guard preferences != self.preferences else { return }
+        self.preferences = preferences
+        generation += 1
+        detection?.cancel()
+        detection = nil
+    }
+
+    func client() async throws -> SvnClient { try await configuration().client }
+
+    func configuration() async throws -> Configuration {
+        while true {
+            let version = generation
+            let pending = detection ?? Task { [detect, preferences, lastSuccessful] in
+                try await detect(preferences, lastSuccessful)
+            }
+            detection = pending
+            let result = await pending.result
+            try Task.checkCancellation()
+            guard version == generation else { continue }
+            switch result {
+            case .success(let client):
+                lastSuccessful = client
+                return .init(client: client, generation: version)
+            case .failure(let error):
+                detection = nil
+                throw error
+            }
         }
     }
 }

@@ -59,6 +59,12 @@ actor WorkingCopyStateStore {
         try write(state, to: paths.stateFile(for: id))
     }
 
+    func prepareLogsDirectory() throws -> URL {
+        try FileManager.default.createDirectory(at: paths.logs, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        return paths.logs
+    }
+
     func removeCopyState(_ id: UUID) throws {
         do { try FileManager.default.removeItem(at: paths.stateFile(for: id)) }
         catch let error as CocoaError where error.code == .fileNoSuchFile { return }

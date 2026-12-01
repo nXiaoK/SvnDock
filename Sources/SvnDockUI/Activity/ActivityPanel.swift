@@ -294,20 +294,60 @@ enum ActivityCopy {
     }
 }
 
-private struct DiagnosticFile: FileDocument {
+struct DiagnosticFile: FileDocument {
     static let readableContentTypes: [UTType] = [.json]
-    let records: [ActivityRecord]
+    private let records: [Record]
 
-    init(records: [ActivityRecord]) { self.records = records }
+    init(records: [ActivityRecord]) {
+        self.records = records.map { record in
+            Record(action: record.action, result: record.result, finishedAt: record.finishedAt, duration: record.duration,
+                   commands: record.commands.compactMap(Command.init))
+        }
+    }
 
     init(configuration: ReadConfiguration) throws {
         let data = configuration.file.regularFileContents ?? Data()
-        records = try JSONDecoder().decode([ActivityRecord].self, from: data)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        records = try decoder.decode([Record].self, from: data)
     }
 
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: try data())
+    }
+
+    func data() throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        return FileWrapper(regularFileWithContents: try encoder.encode(records))
+        encoder.dateEncodingStrategy = .iso8601
+        return try encoder.encode(records)
+    }
+
+    private struct Record: Codable, Sendable {
+        let action: ActivityAction
+        let result: ActivityResult
+        let finishedAt: Date
+        let duration: TimeInterval
+        let commands: [Command]
+    }
+
+    private struct Command: Codable, Sendable {
+        enum Name: String, Codable, Sendable {
+            case add, blame, cat, checkout, cleanup, commit, delete, diff, info, log
+            case propdel, proplist, propset, resolve, resolved, revert, status, update, upgrade, version
+        }
+
+        let command: Name
+        let duration: TimeInterval
+        let exitCode: Int32?
+        let errorCodes: [Int]
+
+        init?(_ entry: ActivityCommand) {
+            guard let command = Name(rawValue: entry.command) else { return nil }
+            self.command = command
+            duration = entry.duration
+            exitCode = entry.exitCode
+            errorCodes = entry.errorCodes
+        }
     }
 }

@@ -57,13 +57,16 @@ public final class AppModel {
         let config = svnConfigDirectory ?? paths.state.appendingPathComponent("svn-config", isDirectory: true)
         let directory = config.deletingLastPathComponent()
         self.init(paths: paths, log: log, localCommitAuthor: localCommitAuthor, sharedChanges: sharedChanges,
-                  fileEvents: fileEvents, finderIdentity: finderIdentity, session: SvnSession {
+                  fileEvents: fileEvents, finderIdentity: finderIdentity, session: SvnSession(configuring: { settings, previous in
             if svnConfigDirectory == nil {
                 try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true,
                                                         attributes: [.posixPermissions: 0o700])
             }
-            return try await SvnClient.detect(configDirectory: config, log: log, directory: directory)
-        })
+            return try await SvnClient.detect(configDirectory: config, log: log, directory: directory,
+                                             executableOverride: settings.executablePath,
+                                             networkTimeout: .seconds(settings.networkTimeoutSeconds),
+                                             retainingCredentialsFrom: previous)
+        }))
     }
 
     convenience init(paths: AppPaths, client: SvnClient, localCommitAuthor: String? = nil) {
@@ -108,6 +111,7 @@ public final class AppModel {
         defer { starting = false }
         do {
             workspacePreferences = await store.loadWorkspacePreferences()
+            await (copyManager as? EngineWorkspace)?.session.updatePreferences(workspacePreferences.svn)
             let registrations = try await registry.loadOrImport()
             comparisonOptions = await store.loadComparisonOptions()
             columnWidths = await store.loadColumnWidths()
@@ -136,6 +140,7 @@ public final class AppModel {
         let model = WorkingCopyModel(restored: copy, reader: reader, store: store, slots: slots,
                                 activity: activity.scope(copyID: copy.registration.id, name: copy.registration.name),
                                 localCommitAuthor: localCommitAuthor, includesFinderStatus: badgePublisher != nil)
+        model.changes.applyCommitPreferences(workspacePreferences.commit)
         model.onIssue = { [weak self, weak model] issue in
             if let model { self?.offerAuthentication(issue, for: model) }
         }
@@ -165,6 +170,9 @@ public final class AppModel {
         guard options != comparisonOptions else { return }
         comparisonOptions = options
         selected?.applyComparisonOptions(options)
+        for copy in workingCopies where copy !== selected && copy.merge.isPresented {
+            copy.applyComparisonOptions(options)
+        }
         preferencesTask.start { [store] in try? await store.saveComparisonOptions(options) }
     }
 
@@ -172,11 +180,36 @@ public final class AppModel {
         let previous = workspacePreferences
         guard preferences != previous else { return }
         workspacePreferences = preferences
-        workspacePreferencesTask.start { [store] in try? await store.saveWorkspacePreferences(preferences) }
+        let session = (copyManager as? EngineWorkspace)?.session
+        workspacePreferencesTask.start { [store] in
+            guard !Task.isCancelled else { return }
+            await session?.updatePreferences(preferences.svn)
+            if !Task.isCancelled { try? await store.saveWorkspacePreferences(preferences) }
+        }
+        if preferences.commit != previous.commit {
+            for copy in workingCopies { copy.changes.applyCommitPreferences(preferences.commit) }
+        }
         if preferences.refreshesAfterFileChanges != previous.refreshesAfterFileChanges { configureFinderRoots() }
         if preferences.badges != previous.badges {
             for copy in workingCopies { publishBadges(for: copy) }
         }
+    }
+
+    @discardableResult
+    public func setSvnPreferences(_ svn: SvnPreferences) -> Task<Void, Never> {
+        var preferences = workspacePreferences
+        preferences.svn = svn
+        setWorkspacePreferences(preferences)
+        return Task {
+            await workspacePreferencesTask.wait()
+            await detectSvn()?.value
+        }
+    }
+
+    public func prepareLogsDirectory() async throws -> URL { try await store.prepareLogsDirectory() }
+
+    public func clearCaches() async throws {
+        for copy in workingCopies { try await copy.clearCache() }
     }
 
     public func applicationDidActivate(at date: Date = .now) {
@@ -186,6 +219,7 @@ public final class AppModel {
 
     public func flushDrafts() async {
         await registryTask?.value
+        await preferencesTask.wait()
         await workspacePreferencesTask.wait()
         for copy in workingCopies {
             await copy.flushDraft()

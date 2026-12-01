@@ -27,7 +27,7 @@ struct MergeWindowContent: View {
             ZStack {
                 if let layout = model.layoutDisplay {
                     MergeGrid(display: layout, model: model, loading: model.display == nil,
-                              freeEdit: model.freeEdit)
+                              freeEdit: model.freeEdit, options: copy.comparisonOptions)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 if let other = model.otherConflict {
@@ -205,6 +205,7 @@ private struct MergeGrid: NSViewRepresentable {
     let model: MergeModel
     let loading: Bool
     let freeEdit: MergeModel.FreeEdit?
+    let options: ComparisonOptions
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -215,8 +216,9 @@ private struct MergeGrid: NSViewRepresentable {
         surface.showFreeEdit(freeEdit, onChange: change)
         if loading { surface.grid.beginLoad() }
         else if freeEdit == nil {
-            surface.grid.present(display, from: model, fontSize: 12,
-                                 theme: .init(dark: scheme == .dark, increased: contrast == .increased))
+            surface.grid.present(display, from: model, fontSize: options.fontSize,
+                                 theme: .init(dark: scheme == .dark, increased: contrast == .increased),
+                                 font: options.codeFont, tabWidth: options.tabWidth)
         }
     }
 }

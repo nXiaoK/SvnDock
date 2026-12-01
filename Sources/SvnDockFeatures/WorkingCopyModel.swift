@@ -165,7 +165,10 @@ public final class WorkingCopyModel: Identifiable {
         if selected && mode == .history { history.loadIfNeeded() }
     }
 
+    public private(set) var comparisonOptions = ComparisonOptions()
+
     func applyComparisonOptions(_ options: ComparisonOptions) {
+        comparisonOptions = options
         changes.compare.apply(options)
         updateResults.compare.apply(options)
         history.detail.compare.apply(options)
@@ -650,9 +653,21 @@ public final class WorkingCopyModel: Identifiable {
 
     private func saveState() {
         guard isManaged else { return }
-        let state = WorkingCopyState(path: localPath, snapshot: changes.cached, mode: mode, incoming: incoming,
-                                     changes: changes.savedOptions, draft: persistedDraft, history: history.preferences)
+        let state = savedState
         saveTask.start { [store, id] in try? await store.save(state, id: id) }
+    }
+
+    private var savedState: WorkingCopyState {
+        WorkingCopyState(path: localPath, snapshot: changes.cached, mode: mode, incoming: incoming,
+                         changes: changes.savedOptions, draft: persistedDraft, history: history.preferences)
+    }
+
+    func clearCache() async throws {
+        await waitForWrite()
+        guard isManaged else { return }
+        try await changes.dropCachedSnapshot()
+        await flushDraft()
+        try await store.save(savedState, id: id)
     }
 
     func rename(to name: String) { self.name = name }

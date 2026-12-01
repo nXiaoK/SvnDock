@@ -59,10 +59,16 @@ public struct SvnClient: Sendable {
     private let networkTimeout: Duration
     private let runner: any ProcessRunning
     private let disablePasswordStores: Bool
-    let session = SessionCredentialStore()
+    let session: SessionCredentialStore
 
     public init(executableURL: URL, configDirectory: URL? = nil, log: any SvnLog,
                 networkTimeout: Duration = .seconds(60), runner: any ProcessRunning = ProcessRunner()) {
+        self.init(executableURL: executableURL, configDirectory: configDirectory, log: log,
+                  networkTimeout: networkTimeout, runner: runner, session: SessionCredentialStore())
+    }
+
+    private init(executableURL: URL, configDirectory: URL?, log: any SvnLog, networkTimeout: Duration,
+                 runner: any ProcessRunning, session: SessionCredentialStore) {
         let testing = ProcessInfo.processInfo.environment["SVNDOCK_TESTING"] == "1"
             || NSClassFromString("XCTestCase") != nil
             || CommandLine.arguments.contains { $0.hasSuffix(".xctest") }
@@ -72,24 +78,38 @@ public struct SvnClient: Sendable {
         self.log = log
         self.networkTimeout = networkTimeout
         self.runner = runner
+        self.session = session
         disablePasswordStores = testing
     }
 
     public static func detect(
         locator: SVNExecutableLocator = .init(), environment: [String: String] = ProcessInfo.processInfo.environment,
-        configDirectory: URL? = nil, log: any SvnLog, directory: URL? = nil
+        configDirectory: URL? = nil, log: any SvnLog, directory: URL? = nil,
+        executableOverride: String = "", networkTimeout: Duration = .seconds(60), retainingCredentialsFrom previous: Self? = nil
     ) async throws(SvnError) -> Self {
         let executable: URL
-        do { executable = try locator.locate(environment: environment) }
+        do {
+            if executableOverride.isEmpty {
+                executable = try locator.locate(environment: environment)
+            } else {
+                guard executableOverride.hasPrefix("/"), !executableOverride.contains("\0") else {
+                    throw SVNExecutableNotFoundError(attemptedPaths: [])
+                }
+                let explicit = SVNExecutableLocator(candidatePaths: [])
+                executable = try explicit.locate(environment: [explicit.environmentOverrideKey: executableOverride])
+            }
+        }
         catch { throw SvnError(kind: .executableMissing, detail: String(describing: error)) }
-        let client = Self(executableURL: executable, configDirectory: configDirectory, log: log)
+        let session = previous.flatMap { $0.configDirectory == configDirectory ? $0.session : nil } ?? SessionCredentialStore()
+        let client = Self(executableURL: executable, configDirectory: configDirectory, log: log,
+                          networkTimeout: networkTimeout, runner: ProcessRunner(), session: session)
         _ = try await client.version(in: directory)
         return client
     }
 
     public func version(in directory: URL? = nil) async throws(SvnError) -> SVNExecutableVersion {
         let result = try await execute(.init(executableURL: executableURL, arguments: ["--version", "--quiet"],
-                                             currentDirectoryURL: directory))
+                                             currentDirectoryURL: directory ?? configDirectory?.deletingLastPathComponent()))
         let output = result.process.standardOutputString
         guard let version = SVNExecutableVersion(output: output), version >= .minimum else {
             throw SvnError(kind: .unsupportedVersion, detail: output, invocationID: result.id)

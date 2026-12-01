@@ -251,7 +251,7 @@ WorkingCopyModel                             每个工作副本一个，存活�
 | 更新结果比较 | `…/SvnDock/State/update-results/<id>/` | 更新前后的本地文件快照与索引，跟随活动记录保留；诊断不包含文件内容 |
 | 换行符保持日志 | `…/SvnDock/State/eol-journal/` | 见 §7 |
 | 预览期比较偏好与分栏位置 | `…/SvnDock/State/comparison.json` 和 `State/window.json` | 原子写 JSON |
-| 通用与 Finder 偏好 | `…/SvnDock/State/workspace.json` | 带 `schemaVersion` 的 JSON，原子写；登录项状态由系统提供 |
+| 通用、Finder、提交和 SVN 偏好 | `…/SvnDock/State/workspace.json` | 带 `schemaVersion` 的 JSON，原子写；登录项状态由系统提供 |
 | 日志 | 预览期（含 M5）`…/SvnDock/State/Logs/` | 文本 |
 
 所有路径来自注入的 `AppPaths`。A3 在 `SvnDockShared` 中建立路径值类型，供测试沙盒注入；

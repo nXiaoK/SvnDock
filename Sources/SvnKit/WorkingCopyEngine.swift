@@ -3,7 +3,7 @@ import Foundation
 
 public actor WorkingCopyEngine {
     let copy: WorkingCopy
-    let client: SvnClient
+    private(set) var client: SvnClient
     let lane = WorkingCopyLane()
     private var identity: Identity?
     let stateFile: URL?
@@ -11,6 +11,7 @@ public actor WorkingCopyEngine {
     var observedStatus: StatusSnapshot?
     let journalDirectory: URL?
     var pendingCommits: [UUID: PendingCommit] = [:]
+    private var clientGeneration = 0
 
     public init(root: URL, id: WorkingCopyID, client: SvnClient, stateFile: URL? = nil, journalDirectory: URL? = nil,
                 classificationCache: ClassificationCache? = nil) {
@@ -21,6 +22,17 @@ public actor WorkingCopyEngine {
         var state = ClassificationState.load(from: stateFile)
         if let classificationCache { state.entries = classificationCache.entries }
         self.classificationState = state
+    }
+
+    public func adoptClient(_ client: SvnClient, generation: Int) async throws {
+        guard generation > clientGeneration else { return }
+        try await lane.withWrite { await self.replaceClient(client, generation: generation) }
+    }
+
+    private func replaceClient(_ client: SvnClient, generation: Int) {
+        guard generation > clientGeneration else { return }
+        self.client = client
+        clientGeneration = generation
     }
 
     public func info() async throws -> WorkingCopyInfo {

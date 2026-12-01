@@ -160,6 +160,8 @@ final class AlignedTextGridView: NSView {
 
     private struct Style: Equatable, Sendable {
         let fontSize: Int
+        let font: ComparisonOptions.CodeFont
+        let tabWidth: Int
         let wraps: Bool
         let invisibles: Bool
         let theme: GridTheme
@@ -172,20 +174,22 @@ final class AlignedTextGridView: NSView {
         onExpand = { [weak model] row, count in model?.expand(row, from: id, by: count) }
         onScroll = { [weak model] anchor, row in model?.rememberViewport(anchor, firstVisibleRow: row, from: id) }
         let anchor = model.viewport
-        let style = Style(fontSize: options.fontSize,
+        let style = Style(fontSize: options.fontSize, font: options.codeFont, tabWidth: options.tabWidth,
                           wraps: display.columns.first?.side == .unified && options.wrapsUnified,
                           invisibles: options.showsInvisibles, theme: theme, context: context)
         pendingScroll = model.scrollRequest
         present(.comparison(display, anchor), style: style)
     }
 
-    func present(_ display: MergeDisplay, from model: MergeModel, fontSize: Int, theme: GridTheme) {
+    func present(_ display: MergeDisplay, from model: MergeModel, fontSize: Int, theme: GridTheme,
+                 font: ComparisonOptions.CodeFont = .system, tabWidth: Int = 4) {
         if mergeControls == nil { mergeControls = MergeGridControls() }
         mergeControls?.resolve = { [weak model] block, choice in model?.resolve(block, with: choice) }
         mergeControls?.currentBlock = model.currentBlock
         mergeControls?.model = model
         pendingMergeScroll = model.scrollRequest
-        let style = Style(fontSize: fontSize, wraps: false, invisibles: false, theme: theme, context: .changes)
+        let style = Style(fontSize: fontSize, font: font, tabWidth: tabWidth, wraps: false, invisibles: false,
+                          theme: theme, context: .changes)
         present(.merge(display), style: style)
     }
 
@@ -251,7 +255,8 @@ final class AlignedTextGridView: NSView {
         let columns = content.columns
         if !content.isMerge, (columns.first?.cells.count ?? 0) <= DesignMetrics.synchronousGridRows {
             let prepared = columns.map { PreparedGridText($0, size: style.fontSize, wraps: style.wraps,
-                                                                   invisibles: style.invisibles, theme: style.theme) }
+                                                                   invisibles: style.invisibles, theme: style.theme,
+                                                                   font: style.font, tabWidth: style.tabWidth) }
             install(content, prepared: prepared)
             preparation = nil
         } else {
@@ -260,7 +265,8 @@ final class AlignedTextGridView: NSView {
                     for (index, column) in columns.enumerated() {
                         group.addTask {
                             let prepared = await PreparedGridText.prepare(column, size: style.fontSize, wraps: style.wraps,
-                                                                          invisibles: style.invisibles, theme: style.theme)
+                                                                          invisibles: style.invisibles, theme: style.theme,
+                                                                          font: style.font, tabWidth: style.tabWidth)
                             return (index, prepared)
                         }
                     }
@@ -295,7 +301,8 @@ final class AlignedTextGridView: NSView {
         display.columns.map { column in
             updates.map { update in
                 PreparedGridText(column.rows(update.after), size: style.fontSize, wraps: false,
-                                 invisibles: false, theme: style.theme, prepareLayout: false,
+                                 invisibles: false, theme: style.theme, font: style.font, tabWidth: style.tabWidth,
+                                 prepareLayout: false,
                                  hasFollowingRows: update.after.upperBound < column.cells.count)
             }
         }

@@ -62,6 +62,7 @@ svndock_isolated /bin/bash -euo pipefail -c '
     capturesMenuBarPanel
     capturesGeneralSettings
     capturesFinderSettings
+    capturesAdditionalSettingsPages
   )
   separate_appearances=(
     capturesMissingSectionAndRevertLight

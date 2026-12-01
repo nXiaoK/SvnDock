@@ -1,4 +1,5 @@
 import AppKit
+import SvnDockFeatures
 import SwiftUI
 
 enum DesignMetrics {
@@ -45,7 +46,6 @@ enum DesignMetrics {
     static let rulerMinimumMark: CGFloat = 3
     static let hatchStep: CGFloat = 8
     static let hatchStroke: CGFloat = 2
-    static let codeTabSpaces: CGFloat = 4
     static let codeRightPadding: CGFloat = 24
     static let maximumWrapIndent: CGFloat = 160
     static let binaryPreviewMaximum: CGFloat = 220
@@ -59,7 +59,7 @@ enum DesignMetrics {
     static let menuBarPanelWidth: CGFloat = 370
     static let menuBarRowHeight: CGFloat = 32
     static let menuBarCountWidth: CGFloat = 48
-    static let settingsSize = CGSize(width: 560, height: 320)
+    static let settingsSize = CGSize(width: 560, height: 400)
     static let badgeSize: CGFloat = 16
     static let checkSize: CGFloat = 14
     static let iconSize: CGFloat = 15
@@ -105,8 +105,14 @@ enum DesignType {
     @MainActor static let appKitBody = NSFont.systemFont(ofSize: 13)
     @MainActor static let appKitNumbers = NSFont.monospacedDigitSystemFont(ofSize: secondarySize, weight: .regular)
 
-    static func appKitCode(_ size: Int) -> NSFont {
-        NSFont.monospacedSystemFont(ofSize: CGFloat(size), weight: .regular)
+    static func appKitCode(_ size: Int, family: ComparisonOptions.CodeFont = .system) -> NSFont {
+        let name: String? = switch family {
+        case .system: nil
+        case .menlo: "Menlo-Regular"
+        case .monaco: "Monaco"
+        }
+        return name.flatMap { NSFont(name: $0, size: CGFloat(size)) }
+            ?? NSFont.monospacedSystemFont(ofSize: CGFloat(size), weight: .regular)
     }
 
     static func codeHeight(_ size: Int) -> CGFloat { (CGFloat(size) * 1.65).rounded() }

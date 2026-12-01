@@ -17,21 +17,22 @@ final class PreparedGridText: @unchecked Sendable {
     let theme: GridTheme
 
     @concurrent static func prepare(_ column: CompareDisplay.Column, size: Int, wraps: Bool, invisibles: Bool,
-                                    theme: GridTheme) async -> PreparedGridText {
-        PreparedGridText(column, size: size, wraps: wraps, invisibles: invisibles, theme: theme)
+                                    theme: GridTheme, font: ComparisonOptions.CodeFont = .system, tabWidth: Int = 4) async -> PreparedGridText {
+        PreparedGridText(column, size: size, wraps: wraps, invisibles: invisibles, theme: theme, font: font, tabWidth: tabWidth)
     }
 
     init(_ column: CompareDisplay.Column, size: Int, wraps: Bool, invisibles: Bool, theme: GridTheme,
+         font: ComparisonOptions.CodeFont = .system, tabWidth: Int = 4,
          prepareLayout: Bool = true, hasFollowingRows: Bool = false) {
         self.column = column
         self.wraps = wraps
         self.theme = theme
         let cells = column.cells
         let rowHeight = DesignType.codeHeight(size)
-        let codeFont = DesignType.appKitCode(size)
+        let codeFont = DesignType.appKitCode(size, family: font)
 
         let advance = ("0" as NSString).size(withAttributes: [.font: codeFont]).width
-        let tabWidth = advance * DesignMetrics.codeTabSpaces
+        let tabWidth = advance * CGFloat(tabWidth)
         let minimumWidth = (DesignMetrics.detailMinimum - DesignMetrics.compareRulerWidth - DesignMetrics.paneSeparator) / 2
             - DesignMetrics.compareNumberWidth - DesignMetrics.compareSignWidth - DesignMetrics.codeRightPadding
         let paragraph = NSMutableParagraphStyle()

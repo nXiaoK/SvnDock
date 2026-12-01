@@ -22,7 +22,7 @@ public final class ChangesModel {
     public var showIgnored: Bool { options.showIgnored }
     public var commitMessage: String { draft.message }
     public var recentCommitMessages: [String] { draft.recentMessages }
-    public var keepsRepositoryLineEndings: Bool { draft.keepRepositoryLineEndings ?? true }
+    public var keepsRepositoryLineEndings: Bool { draft.keepRepositoryLineEndings ?? commitPreferences.preservesRepositoryLineEndings }
     public var acceptsDraftEdits: Bool { canEditDraft?() ?? true }
     public var checkedCount: Int { outline.commitScope.count }
     public var requiredParentCount: Int { outline.commitScope.requiredParents.count }
@@ -65,6 +65,7 @@ public final class ChangesModel {
     @ObservationIgnored private var revealedSectionID: UUID?
     private var options: ChangesOptions
     private(set) var draft: CommitDraft
+    private var commitPreferences = CommitPreferences()
     private var isProjectingCommitScope = false
     private var filteredExpansion: [ChangeNodeID: Bool] = [:]
     private var appliedFilter: String
@@ -173,8 +174,25 @@ public final class ChangesModel {
     }
 
     func recordSuccessfulCommit(_ message: String, submittedFrom original: String) {
-        draft.recordSuccess(message, submittedFrom: original)
+        draft.recordSuccess(message, submittedFrom: original, limit: commitPreferences.recentMessageLimit)
         onDraftChanged?()
+    }
+
+    func applyCommitPreferences(_ preferences: CommitPreferences) {
+        commitPreferences = preferences
+        if draft.recentMessages.count > preferences.recentMessageLimit {
+            draft.trimRecentMessages(to: preferences.recentMessageLimit)
+            onDraftChanged?()
+        }
+    }
+
+    func dropCachedSnapshot() async throws {
+        refreshTask.cancel()
+        await refreshTask.wait()
+        try await (reader as? EngineReader)?.clearClassificationCache()
+        cached = nil
+        lastRefreshed = nil
+        phase = .idle
     }
 
     var commitCandidates: CommitCandidates? { data?.commitCandidates }

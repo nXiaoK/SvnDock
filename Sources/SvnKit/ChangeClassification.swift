@@ -63,6 +63,17 @@ extension WorkingCopyEngine {
 
     public func cachedStatus() -> StatusSnapshot? { classificationState.status }
 
+    public func clearClassificationCache() async throws {
+        try await lane.withWrite { try await self.resetClassification() }
+    }
+
+    private func resetClassification() throws {
+        let state = ClassificationState()
+        try state.save(to: stateFile)
+        classificationState = state
+        observedStatus = nil
+    }
+
     public func revertLineEndings(_ paths: [RelativePath]) async throws {
         let paths = Array(Set(paths))
         guard !paths.isEmpty else { return }

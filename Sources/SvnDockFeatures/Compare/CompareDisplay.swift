@@ -2,6 +2,8 @@ import CompareKit
 import Foundation
 
 public struct ComparisonOptions: Codable, Equatable, Sendable {
+    public enum CodeFont: String, Codable, CaseIterable, Sendable { case system, menlo, monaco }
+
     public enum Context: String, Codable, CaseIterable, Sendable {
         case three, ten, all
 
@@ -21,6 +23,18 @@ public struct ComparisonOptions: Codable, Equatable, Sendable {
     public var fontSize = 12
     public var wrapsUnified = false
     public var showsInvisibles = false
+    private var savedCodeFont: CodeFont?
+    private var savedTabWidth: Int?
+
+    public var codeFont: CodeFont {
+        get { savedCodeFont ?? .system }
+        set { savedCodeFont = newValue == .system ? nil : newValue }
+    }
+
+    public var tabWidth: Int {
+        get { savedTabWidth ?? 4 }
+        set { savedTabWidth = newValue == 4 ? nil : newValue }
+    }
 
     public init() {}
 
@@ -31,6 +45,7 @@ public struct ComparisonOptions: Codable, Equatable, Sendable {
     var clamped: Self {
         var value = self
         value.fontSize = min(18, max(10, value.fontSize))
+        value.tabWidth = min(8, max(2, value.tabWidth))
         return value
     }
 }
