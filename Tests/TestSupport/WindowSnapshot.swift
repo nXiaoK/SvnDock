@@ -128,7 +128,13 @@ public final class WindowSnapshot {
     @discardableResult
     public func save(_ name: String, milestone: String = "M1", includingSheet: Bool = false) async throws -> URL {
         await layout()
-        let base = try image(of: window)
+        var base = try image(of: window)
+        // A window that SwiftUI resized after the layout is captured before its new area is drawn.
+        // Lay out and capture again until the image covers the frame.
+        for _ in 0..<20 where !Self.coversFrame(base) {
+            await layout()
+            base = try image(of: window)
+        }
         let fitted = try includingSheet ? imageIncludingSheet(base) : base
         guard let data = NSBitmapImageRep(cgImage: fitted).representation(using: .png, properties: [:]) else {
             throw CaptureError.pngEncodingFailed
@@ -171,6 +177,14 @@ public final class WindowSnapshot {
             defects.append("the tint is interrupted inside the column")
         }
         return defects
+    }
+
+    private static func coversFrame(_ image: CGImage) -> Bool {
+        let bitmap = NSBitmapImageRep(cgImage: image)
+        let (width, height) = (bitmap.pixelsWide, bitmap.pixelsHigh)
+        return [(width / 2, 2), (width / 2, height - 3), (2, height / 2), (width - 3, height / 2)].allSatisfy { x, y in
+            bitmap.colorAt(x: x, y: y)?.alphaComponent == 1
+        }
     }
 
     private func image(of captured: NSWindow) throws -> CGImage {
