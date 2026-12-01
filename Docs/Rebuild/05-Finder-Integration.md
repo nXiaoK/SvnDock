@@ -41,9 +41,10 @@ inbox/<request-id>.json           Finder 发给主 App 的命令
   "workingCopies": [ { "id": "UUID", "path": "/abs/path", "name": "显示名", "order": 0 } ] }
 ```
 
-只有 `registry.json` 不存在时，才从旧的 `../registered-roots.json`（schemaVersion 1）导入启用的项目，
-按原顺序保留 id、路径和显示名。未设置显示名时使用目录名；已停用的项目保留在旧文件中。
-导入不修改旧文件。无法解码或版本更新的新登记表保持原状。
+预览版仅在 `registry.json` 不存在时，从旧的 `../registered-roots.json`（schemaVersion 1）导入启用的项目。
+正式版首次接管时，即使已有预览登记表也会合并。按路径去重，保留新表的现有条目，将遗漏的启用项目按旧顺序追加。
+未设置显示名时使用目录名。旧 id 与新表的其他路径冲突时，为新增项分配 id。已停用项目的原始记录随旧表归档。
+无法解码或版本更新的登记表保持原状，所需合并无法完成时暂停归档。
 
 ### 3.2 角标快照
 
@@ -107,22 +108,22 @@ inbox/<request-id>.json           Finder 发给主 App 的命令
   替换使用铅笔，缺失使用减号，已忽略项不显示角标。没有可用快照时也不显示对勾。
 - 扩展不记录路径到日志；只记录计数和错误类别。
 
-## 5. 旧文件清理
+## 5. 旧文件归档
 
-主 App 首次以新版本启动、完成登记表导入后，删除共享目录上级（`~/Library/Application Support/SvnDock/`）中由旧版本
-创建的下列条目，且只删除这些名字：
+主 App 首次以正式标识启动时，先合并旧登记表，再将共享目录上级（`~/Library/Application Support/SvnDock/`）中
+下列旧条目以同卷重命名移入 `Legacy-0.5-backup/`。若名称已被占用，则使用 `Legacy-0.5-backup-2/` 等空闲名称。
+仅处理下列顶层名称，保持旧文件及目录内容原样：
 
 `badge-snapshot.json`、`badge-snapshot.lock`、`badge-snapshots/`、`command-queue/`、`command-app-inbox/`、
 `command-processing/`、`command-receipts/`、`command-uncertain/`、`command-dead-letter/`、`command-failures/`、
 `command-state.lock`、`consumer-locks/`、`operation-locks/`、`finder-badge-requests/`、`badge-refresh-dirty/`、
-`app-working-copy-metadata-v1.json`、`CommitDrafts/`、`registered-roots.json`（导入成功之后）。
+`app-working-copy-metadata-v1.json`、`CommitDrafts/`、`registered-roots.json`（合并成功之后）。
 
-清理从已校验属主的目录描述符开始，逐项校验类型和属主，不跟随符号链接或跨越其他文件系统。
-清理结果按移除、跳过和失败的数量记入日志。该逻辑有针对临时目录的测试。
-
-清理只在正式标识下执行（M6b 切换）。M5 实现并测试这段逻辑，但预览版启动时不调用它：
-清理会删除 0.5.0 仍在使用的登记表和草稿，执行之后无法退回旧版本。
-清理入口还会检查标识和登记表迁移结果。任一条件欠缺时，不访问旧目录。
+归档从已校验属主的目录描述符开始，逐项校验顶层条目的类型、属主和卷。既有备份和目标条目不得被覆盖。
+符号链接不作为顶层条目移动，子目录整体移动，归档过程不读取其中的链接目标。
+`State/legacy-0.5-archive.json` 记录进度，中途退出后续用同一备份目录，完成后不再访问旧条目。
+结果按移入、跳过和失败的数量记入日志。有旧条目时在活动面板一次性显示备份目录，供维护者手工恢复。
+预览标识不执行归档。使用临时目录测试目录占用、保留原始字节、链接及类型检查，以及启动后只执行一次。
 
 ## 6. 验收要点（M5）
 

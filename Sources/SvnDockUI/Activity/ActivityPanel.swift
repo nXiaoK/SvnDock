@@ -111,7 +111,10 @@ struct ActivityPanel: View {
                 if item.update != nil, let openUpdate {
                     Button("查看更新结果") { openUpdate(item) }.buttonStyle(.link).font(DesignType.toolbar)
                 }
-                if item.commands.isEmpty {
+                if item.action == .archiveLegacyData, let directory = item.detail {
+                    Text("备份目录").font(DesignType.secondaryHeading)
+                    Text(directory).textSelection(.enabled)
+                } else if item.commands.isEmpty {
                     Text("没有 svn 命令").foregroundStyle(.secondary)
                 } else {
                     ForEach(item.commands) { command in
@@ -197,6 +200,7 @@ enum ActivityCopy {
         case .stopManaging: "停止管理"
         case .upgrade: "升级工作副本"
         case .finderCommand: "已丢弃 Finder 命令"
+        case .archiveLegacyData: "归档旧版数据"
         }
     }
 

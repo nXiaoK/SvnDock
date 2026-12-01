@@ -4,6 +4,8 @@ import Testing
 import TestSupport
 
 struct RegistryTests {
+    private let production = SvnDockIdentity(appIdentifier: "org.example.fixture", urlScheme: "fixture", phase: .production)
+
     @Test func roundTripsV2UsingExplicitDisplayOrder() async throws {
         let sandbox = try Sandbox()
         let location = SharedLocation(paths: sandbox.paths)
@@ -61,6 +63,59 @@ struct RegistryTests {
         #expect(try Data(contentsOf: location.legacyRegistryFile) == legacy)
         try await registry.save([])
         #expect(try await registry.loadOrImport().isEmpty)
+    }
+
+    @Test func productionMergesNewLegacyPathsBeforeArchivingAndKeepsThePreviewEntries() async throws {
+        let sandbox = try Sandbox()
+        let location = SharedLocation(paths: sandbox.paths)
+        let registry = WorkingCopyRegistry(location: location)
+        let work = sandbox.root.appendingPathComponent("preview-copy").path
+        let previewEntry = RegisteredWorkingCopy(id: UUID(), path: work, name: "Preview name", order: 0)
+        try await registry.save([previewEntry])
+        let duplicate = ["id": UUID().uuidString, "path": work + "/", "displayName": "Old name"]
+        let added = ["id": UUID().uuidString, "path": work + "-added"]
+        let reusedID = ["id": previewEntry.id.uuidString, "path": work + "-reused"]
+        let disabled = ["id": UUID().uuidString, "path": work + "-disabled", "enabled": false] as [String: Any]
+        try writeLegacy([duplicate, added, reusedID, disabled], to: location)
+        let legacy = try Data(contentsOf: location.legacyRegistryFile)
+        let preview = SvnDockIdentity(appIdentifier: "org.example.fixture.preview", urlScheme: "fixture-preview", phase: .preview)
+        let mislabeled = SvnDockIdentity(appIdentifier: preview.appIdentifier, urlScheme: preview.urlScheme, phase: .production)
+        for identity in [preview, mislabeled] {
+            let result = try await registry.loadForStartup(identity: identity)
+            #expect(result.copies == [previewEntry])
+            #expect(result.archive == nil)
+            #expect(try Data(contentsOf: location.legacyRegistryFile) == legacy)
+        }
+
+        let result = try await registry.loadForStartup(identity: production)
+        #expect(result.copies.map(\.path) == [work, work + "-added", work + "-reused"])
+        #expect(result.copies.first == previewEntry)
+        #expect(result.copies.map(\.name) == ["Preview name", "preview-copy-added", "preview-copy-reused"])
+        #expect(result.copies.map(\.order) == [0, 1, 2])
+        #expect(Set(result.copies.map(\.id)).count == 3)
+        #expect(try WorkingCopyRegistry.readPublished(at: location) == result.copies)
+        let archive = try #require(result.archive)
+        #expect(try Data(contentsOf: archive.directory.appendingPathComponent("registered-roots.json")) == legacy)
+        #expect(!FileManager.default.fileExists(atPath: location.legacyRegistryFile.path))
+    }
+
+    @Test func preservesBothRegistriesAndDraftsWhenTheMergeCannotComplete() async throws {
+        let sandbox = try Sandbox()
+        let location = SharedLocation(paths: sandbox.paths)
+        let registry = WorkingCopyRegistry(location: location)
+        let manager = FileManager.default
+        try manager.createDirectory(at: location.directory, withIntermediateDirectories: true)
+        let drafts = sandbox.paths.applicationSupport.appendingPathComponent("CommitDrafts", isDirectory: true)
+        try manager.createDirectory(at: drafts, withIntermediateDirectories: false)
+        let future = Data(#"{"schemaVersion":3,"workingCopies":[]}"#.utf8)
+        try future.write(to: location.registryFile)
+        try writeLegacy([["id": UUID().uuidString, "path": sandbox.root.path]], to: location)
+        let legacy = try Data(contentsOf: location.legacyRegistryFile)
+        await #expect(throws: WorkingCopyRegistry.Error.invalidEntries) { try await registry.loadForStartup(identity: production) }
+        #expect(try Data(contentsOf: location.registryFile) == future)
+        #expect(try Data(contentsOf: location.legacyRegistryFile) == legacy)
+        #expect(manager.fileExists(atPath: drafts.path))
+        #expect(!manager.fileExists(atPath: sandbox.paths.applicationSupport.appendingPathComponent("Legacy-0.5-backup").path))
     }
 
     @Test func rejectsRelativeDuplicateAndTraversalEntriesBeforeSaving() async throws {

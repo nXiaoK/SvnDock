@@ -352,7 +352,7 @@ public final class WorkingCopyModel: Identifiable {
         case .blame: return history.blame.canRetry
         case .revisionDetail, .revisionRange, .historyComparison, .revisionPatch: return history.detail.canRetry(issue.action)
         case .reverseRevision, .restoreHistoryFile: return operation == nil && failedLocalEdit?.issue == issue.id
-        case .registerCopy, .checkout, .stopManaging, .resolveConflict, .finderCommand: return false
+        case .registerCopy, .checkout, .stopManaging, .resolveConflict, .finderCommand, .archiveLegacyData: return false
         default: return true
         }
     }
@@ -390,7 +390,7 @@ public final class WorkingCopyModel: Identifiable {
                 return runLocal(issue.action, path: issue.path, retryAuthentication: isHistoryWrite, perform: localEdit)
             }
             return changes.refresh()
-        case .registerCopy, .checkout, .stopManaging, .resolveConflict, .finderCommand:
+        case .registerCopy, .checkout, .stopManaging, .resolveConflict, .finderCommand, .archiveLegacyData:
             return nil
         }
     }

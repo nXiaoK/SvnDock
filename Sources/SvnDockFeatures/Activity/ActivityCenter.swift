@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SvnDockShared
 import SvnKit
 
 public enum ActivityAction: String, Codable, Sendable {
@@ -7,7 +8,7 @@ public enum ActivityAction: String, Codable, Sendable {
     case revisionDetail, revisionRange, historyComparison, revisionPatch, blame
     case reverseRevision, restoreHistoryFile
     case add, revert, markDeleted, restoreMissing, clearMissingAddition, ignore, restoreLineEndings, cleanup, revertHunk, undoHunk
-    case registerCopy, checkout, stopManaging, upgrade, finderCommand
+    case registerCopy, checkout, stopManaging, upgrade, finderCommand, archiveLegacyData
 }
 public enum ActivityStage: Equatable, Sendable {
     case readingStatus, classifying, checkingServer, readingFile, comparing, readingPatch, readingHistory, readingBlame
@@ -178,6 +179,14 @@ public final class ActivityCenter {
                                     detail: nil, finishedAt: .now, duration: 0, result: .failed, commands: [],
                                     finderRejection: reason)
         await append(record)
+    }
+
+    func recordLegacyArchive(_ archive: LegacySharedArchive.Report) async {
+        let id = UUID()
+        let result: ActivityResult = archive.failed.isEmpty && archive.skipped.isEmpty ? .succeeded : .failed
+        await append(ActivityRecord(id: id, copyID: id, copyName: "SvnDock 0.5", action: .archiveLegacyData,
+                                    detail: archive.directory.path, finishedAt: .now, duration: 0, result: result, commands: []))
+        await waitForPersistence()
     }
 
     public func recent(for copyID: UUID) -> [ActivityRecord] {

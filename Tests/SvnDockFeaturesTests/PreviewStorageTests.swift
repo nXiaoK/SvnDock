@@ -46,4 +46,29 @@ struct PreviewStorageTests {
         #expect(commands.contains { $0.command == "status" })
         #expect(commands.allSatisfy { $0.arguments.contains(config) })
     }
+
+    @Test func productionStartupRecordsTheBackupPathOnceAcrossRestarts() async throws {
+        let sandbox = try Sandbox()
+        let support = sandbox.paths.applicationSupport
+        let drafts = support.appendingPathComponent("CommitDrafts", isDirectory: true)
+        try FileManager.default.createDirectory(at: drafts, withIntermediateDirectories: true)
+        let content = Data("fixture draft\n".utf8)
+        try content.write(to: drafts.appendingPathComponent("uncommitted.txt"))
+        let identity = SvnDockIdentity(appIdentifier: "org.example.fixture", urlScheme: "fixture", phase: .production)
+        let app = AppModel(paths: sandbox.paths, svnConfigDirectory: sandbox.configDirectory, finderIdentity: identity)
+        await app.start()
+        let record = try #require(app.activity.records.first { $0.action == .archiveLegacyData })
+        let backup = support.appendingPathComponent("Legacy-0.5-backup", isDirectory: true)
+        #expect(record.detail == backup.path)
+        #expect(record.result == .succeeded)
+        #expect(try Data(contentsOf: backup.appendingPathComponent("CommitDrafts/uncommitted.txt")) == content)
+        try FileManager.default.createDirectory(at: drafts, withIntermediateDirectories: false)
+        try Data("later fixture draft".utf8).write(to: drafts.appendingPathComponent("later.txt"))
+
+        let reopened = AppModel(paths: sandbox.paths, svnConfigDirectory: sandbox.configDirectory, finderIdentity: identity)
+        await reopened.start()
+        #expect(reopened.loadState == .ready)
+        #expect(reopened.activity.records.filter { $0.action == .archiveLegacyData }.map(\.id) == [record.id])
+        #expect(FileManager.default.fileExists(atPath: drafts.appendingPathComponent("later.txt").path))
+    }
 }

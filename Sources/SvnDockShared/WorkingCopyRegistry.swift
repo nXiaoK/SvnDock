@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 public struct RegisteredWorkingCopy: Codable, Equatable, Identifiable, Sendable {
@@ -18,6 +19,7 @@ public struct RegisteredWorkingCopy: Codable, Equatable, Identifiable, Sendable 
 public actor WorkingCopyRegistry {
     public enum Error: Swift.Error, Equatable {
         case invalidEntries
+        case invalidLegacyRegistry
     }
 
     private struct Document: Codable {
@@ -54,32 +56,81 @@ public actor WorkingCopyRegistry {
     public func loadOrImport() throws -> [RegisteredWorkingCopy] {
         if let data = try SharedFiles.read(location.registryFile) { return Self.decode(data) }
         guard let data = try SharedFiles.read(location.legacyRegistryFile),
-              let document = try? JSONDecoder().decode(LegacyDocument.self, from: data),
-              document.schemaVersion == 1 else { return [] }
-        let imported = document.roots.filter { $0.enabled != false }.enumerated().map { order, root in
-            let fallback = root.path.split(separator: "/").last.map(String.init) ?? root.path
-            let name = root.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? fallback
-            return RegisteredWorkingCopy(id: root.id, path: root.path, name: name, order: order)
-        }
-        guard Self.valid(imported) else { return [] }
+              let imported = Self.decodeLegacy(data), Self.valid(imported) else { return [] }
         try save(imported)
         return imported
     }
 
+    public func loadForStartup(identity: SvnDockIdentity?) throws -> (copies: [RegisteredWorkingCopy], archive: LegacySharedArchive.Report?) {
+        guard let identity, LegacySharedArchive.isEnabled(for: identity) else { return (try loadOrImport(), nil) }
+        return try LegacySharedArchive(location: location).run(identity: identity) { root, device, data in
+            try self.mergeLegacy(data, in: root, device: device)
+        }
+    }
+
     public func save(_ entries: [RegisteredWorkingCopy]) throws {
+        try location.write(Self.encode(entries), to: location.registryFile)
+        notifier?.postChange()
+    }
+
+    private static func encode(_ entries: [RegisteredWorkingCopy]) throws -> Data {
         try Task.checkCancellation()
         guard Self.valid(entries) else { throw Error.invalidEntries }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        let data = try encoder.encode(Document(schemaVersion: 2, workingCopies: Self.ordered(entries)))
-        try location.write(data, to: location.registryFile)
+        return try encoder.encode(Document(schemaVersion: 2, workingCopies: ordered(entries)))
+    }
+
+    private func mergeLegacy(_ data: Data?, in root: Int32, device: dev_t) throws -> [RegisteredWorkingCopy] {
+        let owner = geteuid()
+        let shared = try SharedFiles.openOwnedDirectory("Shared", in: root, owner: owner, device: device)
+        defer { if let shared { close(shared) } }
+        let published = try shared.flatMap { try SharedFiles.read("registry.json", in: $0, ownedBy: owner) }
+        let existing = published.flatMap(Self.decodeDocument)
+        guard let data else { return existing ?? [] }
+        guard published == nil || existing != nil else { throw Error.invalidEntries }
+        guard let legacy = Self.decodeLegacy(data), legacy.allSatisfy({ Self.valid([$0]) }) else {
+            throw Error.invalidLegacyRegistry
+        }
+        var merged = existing ?? []
+        var paths = Set(merged.map { Self.pathKey($0.path) })
+        var ids = Set(merged.map(\.id))
+        for entry in legacy where paths.insert(Self.pathKey(entry.path)).inserted {
+            var id = entry.id
+            while !ids.insert(id).inserted { id = UUID() }
+            merged.append(.init(id: id, path: entry.path, name: entry.name, order: 0))
+        }
+        guard existing?.count != merged.count else { return merged }
+        merged = merged.enumerated().map { order, entry in
+            .init(id: entry.id, path: entry.path, name: entry.name, order: order)
+        }
+        let file = try Self.encode(merged)
+        guard let destination = try shared ?? SharedFiles.openOwnedDirectory("Shared", in: root, owner: owner, device: device, create: true)
+        else { throw POSIXError(.ENOENT) }
+        defer { if shared == nil { close(destination) } }
+        try SharedFiles.replace("registry.json", in: destination, with: file)
         notifier?.postChange()
+        return merged
     }
 
     private static func decode(_ data: Data) -> [RegisteredWorkingCopy] {
+        decodeDocument(data) ?? []
+    }
+
+    private static func decodeDocument(_ data: Data) -> [RegisteredWorkingCopy]? {
         guard let document = try? JSONDecoder().decode(Document.self, from: data),
-              document.schemaVersion == 2, valid(document.workingCopies) else { return [] }
+              document.schemaVersion == 2, valid(document.workingCopies) else { return nil }
         return ordered(document.workingCopies)
+    }
+
+    private static func decodeLegacy(_ data: Data) -> [RegisteredWorkingCopy]? {
+        guard let document = try? JSONDecoder().decode(LegacyDocument.self, from: data),
+              document.schemaVersion == 1 else { return nil }
+        return document.roots.filter { $0.enabled != false }.enumerated().map { order, root in
+            let fallback = root.path.split(separator: "/").last.map(String.init) ?? root.path
+            let name = root.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? fallback
+            return RegisteredWorkingCopy(id: root.id, path: root.path, name: name, order: order)
+        }
     }
 
     private static func ordered(_ entries: [RegisteredWorkingCopy]) -> [RegisteredWorkingCopy] {
@@ -97,10 +148,12 @@ public actor WorkingCopyRegistry {
             guard entry.path.hasPrefix("/"), !entry.path.contains("\0"),
                   !components.contains("."), !components.contains(".."),
                   !entry.name.isEmpty, entry.order >= 0,
-                  ids.insert(entry.id).inserted, paths.insert(components.joined(separator: "/")).inserted else {
+                  ids.insert(entry.id).inserted, paths.insert(pathKey(entry.path)).inserted else {
                 return false
             }
         }
         return true
     }
+
+    private static func pathKey(_ path: String) -> String { path.split(separator: "/").joined(separator: "/") }
 }

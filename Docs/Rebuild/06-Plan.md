@@ -175,8 +175,8 @@ M0 不打包。
 
 维护者试用预览版并确认后才开工。
 
-- 切换到正式标识并接管 0.5.0（03-Architecture §8），启用旧文件清理。由维护者先决定是否共用
-  `~/.subversion`（README 决定 7）。
+- 切换到正式标识并接管 0.5.0（03-Architecture §8），合并登记表并归档旧文件（05-Finder-Integration §5）。
+  正式版共用 `~/.subversion`（README 决定 7）。
 - 删除 `Legacy/`；更新 `README.md`、`README.zh-CN.md`、`Docs/Architecture.md`、`CHANGELOG.md`、`ROADMAP.md`、`DESIGN.md`
   （由 02-Product-Design 取代）；清理不再需要的旧文档。
 - 版本 1.0.0；发布工作流改用新脚本；向 `main` 提交合并请求。

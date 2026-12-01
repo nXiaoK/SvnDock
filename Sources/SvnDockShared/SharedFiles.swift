@@ -5,7 +5,12 @@ enum SharedFiles {
     enum Failure: Error { case tooLarge, notRegular }
 
     static func read(_ file: URL, limit: Int? = nil) throws -> Data? {
-        let fd = open(file.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        try read(file.path, in: AT_FDCWD, limit: limit)
+    }
+
+    static func read(_ name: String, in directory: Int32, ownedBy owner: uid_t? = nil,
+                     limit: Int? = nil) throws -> Data? {
+        let fd = openat(directory, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         if fd < 0 && errno == ENOENT { return nil }
         guard fd >= 0 else { throw posixFailure() }
         let handle = FileHandle(fileDescriptor: fd)
@@ -13,6 +18,7 @@ enum SharedFiles {
         var info = stat()
         guard fstat(fd, &info) == 0 else { throw posixFailure() }
         guard info.st_mode & S_IFMT == S_IFREG else { throw Failure.notRegular }
+        if let owner, info.st_uid != owner { throw POSIXError(.EPERM) }
         if let limit {
             guard info.st_size <= limit else { throw Failure.tooLarge }
             let data = try handle.read(upToCount: limit + 1) ?? Data()
@@ -36,22 +42,45 @@ enum SharedFiles {
     }
 
     static func replace(_ file: URL, with data: Data) throws {
-        var template = Array(file.deletingLastPathComponent().appendingPathComponent(".svndock-XXXXXXXX").path.utf8CString)
-        let fd = mkstemp(&template)
+        let parent = open(file.deletingLastPathComponent().path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard parent >= 0 else { throw posixFailure() }
+        defer { close(parent) }
+        try replace(file.lastPathComponent, in: parent, with: data)
+    }
+
+    static func replace(_ name: String, in directory: Int32, with data: Data) throws {
+        let temporary = ".svndock-" + UUID().uuidString
+        let fd = openat(directory, temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw posixFailure() }
-        let temporary = String(decoding: template.prefix(while: { $0 != 0 }).map(UInt8.init(bitPattern:)), as: UTF8.self)
-        defer { unlink(temporary) }
+        defer { unlinkat(directory, temporary, 0) }
         let handle = FileHandle(fileDescriptor: fd)
         defer { try? handle.close() }
         try handle.write(contentsOf: data)
-        guard rename(temporary, file.path) == 0 else { throw posixFailure() }
+        guard renameat(directory, temporary, directory, name) == 0 else { throw posixFailure() }
+    }
+
+    static func openOwnedDirectory(_ name: String, in parent: Int32, owner: uid_t, device: dev_t,
+                                   create: Bool = false) throws -> Int32? {
+        if create, mkdirat(parent, name, 0o700) != 0, errno != EEXIST { throw posixFailure() }
+        let fd = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        if fd < 0, errno == ENOENT, !create { return nil }
+        guard fd >= 0 else { throw posixFailure() }
+        do {
+            var info = stat()
+            guard fstat(fd, &info) == 0 else { throw posixFailure() }
+            guard info.st_uid == owner, info.st_dev == device else { throw POSIXError(.EPERM) }
+            return fd
+        } catch {
+            close(fd)
+            throw error
+        }
     }
 
     static func remove(_ file: URL) throws {
         if unlink(file.path) != 0 && errno != ENOENT { throw posixFailure() }
     }
 
-    private static func posixFailure() -> POSIXError {
+    static func posixFailure() -> POSIXError {
         POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
     }
 }

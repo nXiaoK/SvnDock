@@ -103,14 +103,16 @@ public final class AppModel {
         guard loadState != .ready, !starting else { return }
         starting = true
         defer { starting = false }
+        let legacyArchive: LegacySharedArchive.Report?
         do {
             workspacePreferences = await store.loadWorkspacePreferences()
             await (copyManager as? EngineWorkspace)?.session.updatePreferences(workspacePreferences.svn)
-            let registrations = try await registry.loadOrImport()
+            let startup = try await registry.loadForStartup(identity: finderInbox?.identity)
+            legacyArchive = startup.archive
             comparisonOptions = await store.loadComparisonOptions()
             columnWidths = await store.loadColumnWidths()
             await activity.restore()
-            let restored = await store.load(registrations)
+            let restored = await store.load(startup.copies)
             try Task.checkCancellation()
             workingCopies = restored.map(makeCopy)
             configureFinderRoots()
@@ -126,6 +128,7 @@ public final class AppModel {
                 group.addTask { await copy.refresh() }
             }
         }
+        if let legacyArchive { await activity.recordLegacyArchive(legacyArchive) }
         await activity.waitForPersistence()
     }
 
