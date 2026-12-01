@@ -6,7 +6,8 @@ import SvnDockFeatures
 @MainActor
 @Observable
 final class MergeWindows {
-    private(set) var active: MergeModel?
+    private(set) var activeCopy: WorkingCopyModel?
+    var active: MergeModel? { activeCopy?.merge }
     @ObservationIgnored private var windows: [UUID: MergeWindowController] = [:]
 
     func synchronize(_ copies: [WorkingCopyModel]) {
@@ -16,10 +17,10 @@ final class MergeWindows {
             if let removed = windows.removeValue(forKey: id) { removed.dismiss() }
         }
         for copy in presented where windows[copy.id] == nil {
-            let controller = MergeWindowController(copy: copy) { [weak self, weak merge = copy.merge] isKey in
-                guard let self, let merge else { return }
-                if isKey { active = merge }
-                else if active === merge { active = nil }
+            let controller = MergeWindowController(copy: copy) { [weak self, weak copy] isKey in
+                guard let self, let copy else { return }
+                if isKey { activeCopy = copy }
+                else if activeCopy === copy { activeCopy = nil }
             }
             windows[copy.id] = controller
             controller.window.makeKeyAndOrderFront(nil)

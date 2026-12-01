@@ -1,6 +1,9 @@
 import AppKit
-import SvnDockFeatures
+@testable import SvnDockFeatures
+import SvnDockShared
+import SvnKit
 @testable import SvnDockUI
+import SwiftUI
 import Testing
 import TestSupport
 
@@ -13,6 +16,7 @@ struct MergeWindowTests {
         let app = try await appWithFixtures([fixture])
         let copy = try #require(app.selected)
         let model = try await openMerge(copy, at: "src/Rules.txt")
+        let start = ContinuousClock.now
         let window = WindowSnapshot(MergeWindowContent(copy: copy), appearance: dark ? .dark : .light)
         defer { window.close() }
 
@@ -21,12 +25,16 @@ struct MergeWindowTests {
         #expect(model.remainingCount == 2)
         #expect(model.automaticCount == 2)
         let grid = try await mergeGrid(in: window)
+        print("M4 merge window composition: \(start.duration(to: .now))")
         try assertAlignment(grid, display: display)
         try await captureMerge("merge-initial", in: window)
         #expect(grid.panes.allSatisfy { $0.textView.visibleBackgroundRowCount > 0 })
 
         let current = try #require(model.currentBlock)
-        let gutter = try #require(grid.mergeControls?.rows[current]?.mine)
+        let actions = try #require(grid.mergeControls?.rows[current])
+        let menu = try #require(actions.bar.controls.compactMap { $0 as? NSPopUpButton }.first?.menu)
+        #expect(menu.items.map(\.title) == ["两者", MergeCopy.choice(.mineThenTheirs), MergeCopy.choice(.theirsThenMine)])
+        let gutter = actions.mine
         gutter.performClick(nil)
         await model.waitForLayout()
         _ = try await mergeGrid(in: window)
@@ -48,6 +56,12 @@ struct MergeWindowTests {
         #expect(model.resolvedCount == model.conflictCount)
         try assertAlignment(grid, display: try #require(model.display))
         try await captureMerge("merge-all-resolved", in: window)
+
+        for (key, choice) in [("1", MergeChoice.mine), ("2", .theirs), ("3", .mineThenTheirs)] {
+            let shortcut = try #require(MergeCopy.shortcut(choice))
+            #expect(String(shortcut.key.character) == key)
+            #expect(shortcut.modifiers == .command)
+        }
     }
 
     @Test func opensAndNavigatesLargeMergeWithinMainActorBudget() async throws {
@@ -74,6 +88,7 @@ struct MergeWindowTests {
         #expect(initial.rowCount >= 2_000)
         let first = try #require(model.currentBlock)
         let panes = grid.panes
+        let textViews = panes.map(\.textView)
         model.resolve(with: .mine)
         await model.waitForLayout()
         let changed = try #require(model.display)
@@ -88,6 +103,7 @@ struct MergeWindowTests {
         #expect(model.remainingCount == 19)
         #expect(grid.panes.allSatisfy { $0.textView.logicalRowCount == changed.rowCount })
         #expect(zip(grid.panes, panes).allSatisfy { $0 === $1 })
+        #expect(zip(grid.panes.map(\.textView), textViews).allSatisfy { $0 === $1 })
         #expect(grid.mergeControls?.rows.count ?? 0 < model.conflictCount)
 
         let row = try #require(changed.columns[0].cells.firstIndex { $0.line == 4 })
@@ -110,6 +126,79 @@ struct MergeWindowTests {
             #expect(pane.textView.visibleBackgroundRowCount > 0)
             #expect(pane.textView.visibleBackgroundRowCount <= Int(ceil(visible.height / pane.textView.rowHeight)) + 1)
         }
+    }
+
+    @Test func keepsTheNativeMergePanesWhenAdvancingToAnotherConflict() async throws {
+        let fixture = try await Sandbox().fixture(.mergeLayout, small: true)
+        let sandbox = fixture.sandbox
+        let gate = SecondMergeReadGate()
+        let registry = WorkingCopyRegistry(location: .init(paths: sandbox.paths))
+        try await registry.save([.init(id: UUID(), path: fixture.workingCopy.path, name: "Merge fixture", order: 0)])
+        let client = try SvnClient(executableURL: SVNExecutableLocator().locate(), configDirectory: sandbox.configDirectory,
+                                   log: DefaultSvnLog(directory: sandbox.paths.logs), runner: gate)
+        let app = AppModel(paths: sandbox.paths, client: client, localCommitAuthor: "fixture")
+        await app.start()
+        defer { Task { await gate.release() } }
+        let copy = try #require(app.selected)
+        copy.resolveConflictsInOrder()
+        await copy.merge.waitForContent()
+        let model = copy.merge
+        #expect(model.path == ChangePath("src/Rules.txt"))
+        let window = WindowSnapshot(MergeWindowContent(copy: copy), appearance: .light, orderForCapture: false)
+        defer { window.close() }
+        let mounted = try await mergeGrid(in: window)
+        let panes = mounted.panes
+        let texts = panes.map(\.textView)
+        let scrolls = panes.map(\.scrollView)
+        let gutters = panes.map(\.gutter)
+
+        model.resolveAll(with: .mine)
+        model.requestClose()
+        #expect(model.confirmation == .close)
+        model.cancelConfirmation()
+        #expect(model.isPresented)
+        _ = try #require(model.display)
+        let write = try #require(copy.saveConflict())
+        await write.value
+        #expect(model.path == ChangePath("src/RulesAgain.txt"))
+        #expect(model.display == nil)
+        #expect(model.layoutDisplay != nil)
+        let loading = try await mergeGrid(in: window)
+        #expect(loading === mounted)
+        #expect(loading.isHidden)
+        await gate.release()
+        await model.waitForContent()
+        let next = try await mergeGrid(in: window)
+        #expect(next === mounted)
+        #expect(zip(next.panes, panes).allSatisfy { $0 === $1 })
+        #expect(zip(next.panes.map(\.textView), texts).allSatisfy { $0 === $1 })
+        #expect(zip(next.panes.map(\.scrollView), scrolls).allSatisfy { $0 === $1 })
+        #expect(zip(next.panes.map(\.gutter), gutters).allSatisfy { $0 === $1 })
+        #expect(next.panes.first?.textView.string.contains("local") == true)
+        #expect(model.remainingCount == 1)
+        model.resolve(with: .theirs)
+        await copy.saveConflict()?.value
+        #expect(!model.isPresented)
+        #expect(copy.counts?.conflicts == 0)
+    }
+}
+
+private actor SecondMergeReadGate: ProcessRunning {
+    private var released = false
+    private var reads: [CheckedContinuation<Void, Never>] = []
+
+    func run(_ invocation: ProcessInvocation) async throws -> ProcessResult {
+        if !released, invocation.arguments.first == "info",
+           invocation.arguments.contains(where: { $0 == "src/RulesAgain.txt" || $0 == "src/RulesAgain.txt@" }) {
+            await withCheckedContinuation { reads.append($0) }
+        }
+        return try await ProcessRunner().run(invocation)
+    }
+
+    func release() {
+        released = true
+        for read in reads { read.resume() }
+        reads.removeAll()
     }
 }
 

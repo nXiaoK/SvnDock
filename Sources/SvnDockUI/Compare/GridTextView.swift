@@ -51,13 +51,13 @@ struct GridTheme: Equatable, Sendable {
 
 @MainActor
 final class GridTextView: NSTextView {
-    private let storage: NSTextStorage
-    private let ranges: [NSRange]
-    private let cells: [GridCell]
-    let rowHeight: CGFloat
-    let neededWidth: CGFloat
-    let wraps: Bool
-    private let theme: GridTheme
+    private var storage: NSTextStorage
+    private var ranges: [NSRange]
+    private var cells: [GridCell]
+    private(set) var rowHeight: CGFloat
+    private(set) var neededWidth: CGFloat
+    private(set) var wraps: Bool
+    private var theme: GridTheme
     private var layoutWidth: CGFloat = 0
     private var rowDrawingCount = 0
     var onExpand: ((Int, Int?) -> Void)?
@@ -93,6 +93,23 @@ final class GridTextView: NSTextView {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    func installMergeText(_ prepared: PreparedGridText) {
+        // Attach the pre-laid-out stack through the container's textView setter.
+        // The scroll view, text view, and gutter stay mounted during file changes.
+        textContainer?.textView = nil
+        storage = prepared.storage
+        ranges = prepared.ranges
+        cells = prepared.column.cells
+        rowHeight = prepared.rowHeight
+        neededWidth = prepared.neededWidth
+        wraps = prepared.wraps
+        theme = prepared.theme
+        layoutWidth = 0
+        prepared.container.textView = self
+        setSelectedRange(NSRange(location: 0, length: 0))
+        needsDisplay = true
+    }
 
     func sizeDocument(width: CGFloat, viewportHeight: CGFloat) {
         guard let container = textContainer, let manager = layoutManager else { return }

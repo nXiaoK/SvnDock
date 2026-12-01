@@ -122,10 +122,9 @@ public final class ChangesModel {
 
     public func isConflicted(_ path: ChangePath) -> Bool { localTarget(at: path)?.row.status == .conflict }
 
-    var firstConflict: ChangePath? {
-        data?.sections.first { $0.kind == .conflicts }?.rows.min {
-            $0.path.value.utf8.lexicographicallyPrecedes($1.path.value.utf8)
-        }?.path
+    var conflictPaths: [ChangePath] {
+        data?.sections.first { $0.kind == .conflicts }?.rows.map(\.path)
+            .sorted { ChangesData.precedes($0, $1, order: options.sort) } ?? []
     }
 
     func affectedLocalCount(_ paths: Set<ChangePath>) -> Int {

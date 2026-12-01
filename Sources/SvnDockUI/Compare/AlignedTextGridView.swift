@@ -280,7 +280,8 @@ final class AlignedTextGridView: NSView {
         }
         if reusesPanes {
             for (pane, column) in zip(panes, prepared) {
-                pane.replaceDocument(with: column)
+                if content.isMerge { pane.updateMergeDocument(with: column) }
+                else { pane.replaceDocument(with: column) }
             }
         } else {
             replacePanes(with: prepared)
@@ -530,6 +531,11 @@ final class TextGridPane: NSView {
         textView = replacement
         gutter.install(content.column, text: replacement, theme: content.theme)
         scrollView.documentView = replacement
+    }
+
+    func updateMergeDocument(with content: PreparedGridText) {
+        textView.installMergeText(content)
+        gutter.install(content.column, text: textView, theme: content.theme)
     }
 
     func place(sharedWidth: CGFloat) {

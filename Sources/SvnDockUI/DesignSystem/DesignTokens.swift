@@ -41,7 +41,6 @@ enum DesignMetrics {
     static let compareRulerWidth: CGFloat = 12
     static let mergeGutterWidth: CGFloat = 30
     static let mergeFooterHeight: CGFloat = 50
-    static let mergeActionHeight: CGFloat = 18
     static let paneSeparator: CGFloat = 1
     static let rulerMinimumMark: CGFloat = 3
     static let hatchStep: CGFloat = 8

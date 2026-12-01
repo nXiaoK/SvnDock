@@ -197,6 +197,28 @@ def merge_layout(out, size=2000, conflict_count=20):
                         "textConflictBlocks": conflict_count, "lineCount": size})
 
 
+def merge_encoding(out):
+    box = Sandbox(out)
+    seed = box.checkout("seed")
+    target = "价格规则.txt"
+
+    def encoded(lines):
+        return ("\r\n".join(lines) + "\r\n").encode("gb18030")
+
+    base = ["订单规则", "需要对账", "审核通过", "默认价格"]
+    write(os.path.join(seed, target), encoded(base))
+    box.svn("add", "-q", "--", target, cwd=seed)
+    box.svn("propset", "-q", "svn:mime-type", "text/plain", "--", target, cwd=seed)
+    box.commit(seed, "base")
+    mine, theirs = box.checkout("wc"), box.checkout("theirs")
+    write(os.path.join(mine, target), encoded(["订单规则", "本地对账", "审核通过", "默认价格"]))
+    write(os.path.join(theirs, target), encoded(["订单规则", "上游对账", "审核通过", "按版本定价"]))
+    box.commit(theirs, "incoming prices")
+    box.svn("update", "--accept", "postpone", cwd=mine, check=False)
+    write(os.path.join(out, "expected-merge.txt"), encoded(["订单规则", "本地对账", "审核通过", "按版本定价"]))
+    box.write_expected({"workingCopy": "wc", "textConflicts": [target], "textConflictBlocks": 1})
+
+
 def unicode_and_encodings(out):
     """File names that must reach svn byte-for-byte, and non-UTF-8 text content."""
     box = Sandbox(out)
@@ -374,7 +396,8 @@ def history(out, head=1000):
 
 
 SCENARIOS = {"eol-noise": eol_noise, "conflicts": conflicts, "missing": missing,
-             "unicode": unicode_and_encodings, "incoming": incoming, "history": history, "merge-layout": merge_layout}
+             "unicode": unicode_and_encodings, "incoming": incoming, "history": history, "merge-layout": merge_layout,
+             "merge-encoding": merge_encoding}
 
 
 def main():

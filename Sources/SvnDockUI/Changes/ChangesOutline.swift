@@ -349,7 +349,7 @@ struct ChangesOutline: NSViewRepresentable {
             }
             return OutlineCellContent(content: item.content, phase: phase, selected: selected, flat: flat,
                                       toggle: toggle, quickActions: actions,
-                                      resolveInOrder: { [weak copy] in copy?.showConflicts() })
+                                      resolveInOrder: { [weak copy] in copy?.resolveConflictsInOrder() })
         }
 
         private func isRequiredLeaf(_ item: Item) -> Bool {

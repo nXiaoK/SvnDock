@@ -62,6 +62,7 @@ svndock_isolated /bin/bash -euo pipefail -c '
     capturesLoginDark
     capturesRecoveryBannersLight
     capturesRecoveryBannersDark
+    keepsTheNativeMergePanesWhenAdvancingToAnotherConflict
   )
   # These native windows need fresh Swift Testing hosts on macOS 26.
   isolated_pattern="$(IFS="|"; echo "${window_snapshots[*]}|${separate_appearances[*]}|CompareWindowTests|sidebarWithFixtureCounts|historyPagesAndDetailsStayWithinMainActorBudget|opensAndNavigatesLargeMergeWithinMainActorBudget")"

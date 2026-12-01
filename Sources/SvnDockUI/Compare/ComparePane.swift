@@ -319,8 +319,8 @@ struct ComparePane: View {
                 .font(DesignType.windowTitle)
                 .accessibilityAddTraits(.isHeader)
             HStack(alignment: .top, spacing: DesignMetrics.normal) {
-                binarySide(.base, file: base)
-                binarySide(.working, file: working)
+                BinaryVersionCard(title: context.label(.base), file: base)
+                BinaryVersionCard(title: context.label(.working), file: working)
             }
             if isLocalComparison && hasWorkingFile(row) {
                 Button("用默认应用打开") { NSWorkspace.shared.open(url(row)) }
@@ -330,9 +330,34 @@ struct ComparePane: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private func binarySide(_ side: CompareDisplay.Side, file: ComparedFile?) -> some View {
-        let title = context.label(side)
-        return VStack(alignment: .leading, spacing: DesignMetrics.small) {
+    @ViewBuilder
+    private func directorySummary(_ directory: ComparedDirectory, status: ChangeRow.Status) -> some View {
+        if !directory.properties.isEmpty {
+            ComparedPropertiesTable(properties: directory.properties, context: context)
+        } else {
+            let count = DesignFormat.count(directory.changedItems)
+            let (title, description) = switch status {
+            case .deleted: ("目录已标记为删除", "删除范围包含 \(count) 个子项目")
+            case .missing: ("目录缺失", "包含 \(count) 个缺失子项目")
+            default: ("目录变更", "目录内有 \(count) 个变更项目")
+            }
+            EmptyState(title, symbol: "folder", description: description)
+        }
+    }
+
+    private func url(_ row: ChangeRow) -> URL { copy.localURL.appendingPathComponent(row.path.value) }
+
+    private func hasWorkingFile(_ row: ChangeRow) -> Bool {
+        row.status != .deleted && row.status != .missing
+    }
+}
+
+struct BinaryVersionCard: View {
+    let title: String
+    let file: ComparedFile?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DesignMetrics.small) {
             Text(title).font(DesignType.paneTitle)
             if let file {
                 Text(CompareCopy.size(file.byteCount)).font(DesignType.body.monospacedDigit())
@@ -362,26 +387,6 @@ struct ComparePane: View {
         return NSImage(cgImage: image, size: .zero)
     }
 
-    @ViewBuilder
-    private func directorySummary(_ directory: ComparedDirectory, status: ChangeRow.Status) -> some View {
-        if !directory.properties.isEmpty {
-            ComparedPropertiesTable(properties: directory.properties, context: context)
-        } else {
-            let count = DesignFormat.count(directory.changedItems)
-            let (title, description) = switch status {
-            case .deleted: ("目录已标记为删除", "删除范围包含 \(count) 个子项目")
-            case .missing: ("目录缺失", "包含 \(count) 个缺失子项目")
-            default: ("目录变更", "目录内有 \(count) 个变更项目")
-            }
-            EmptyState(title, symbol: "folder", description: description)
-        }
-    }
-
-    private func url(_ row: ChangeRow) -> URL { copy.localURL.appendingPathComponent(row.path.value) }
-
-    private func hasWorkingFile(_ row: ChangeRow) -> Bool {
-        row.status != .deleted && row.status != .missing
-    }
 }
 
 private struct CompareFooter: View {

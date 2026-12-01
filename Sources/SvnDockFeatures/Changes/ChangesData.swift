@@ -276,7 +276,7 @@ struct ChangesData: Sendable {
         }
     }
 
-    fileprivate static func precedes(_ lhs: ChangePath, _ rhs: ChangePath, order: ChangeSortOrder) -> Bool {
+    static func precedes(_ lhs: ChangePath, _ rhs: ChangePath, order: ChangeSortOrder) -> Bool {
         if order == .name {
             let comparison = lhs.name.localizedStandardCompare(rhs.name)
             if comparison != .orderedSame { return comparison == .orderedAscending }

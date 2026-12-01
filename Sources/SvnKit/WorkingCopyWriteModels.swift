@@ -151,17 +151,29 @@ public struct IgnoreRule: Sendable {
 public struct ConflictResolution: Sendable {
     public enum Choice: Sendable {
         case accept(SVNConflictChoice)
-        case merged(expected: Data, result: Data)
+        case merged(FileConflictSnapshot, result: Data)
+        case finishMerge(MergeWriteReceipt)
         case properties([Property])
+        case binary(FileConflictSnapshot, BinarySide)
+        case propertyConflict(PropertyConflictSnapshot, edits: [Property])
+        case tree(TreeConflictSnapshot, TreeStrategy)
     }
+
+    public enum BinarySide: Sendable { case mine, theirs }
+    public enum TreeStrategy: Sendable { case keepWorking, acceptIncomingDeletion }
 
     public struct Property: Sendable {
         public let name: String
-        public let value: String?
+        public let bytes: Data?
 
         public init(name: String, value: String?) {
             self.name = name
-            self.value = value
+            bytes = value.map { Data($0.utf8) }
+        }
+
+        public init(name: String, bytes: Data?) {
+            self.name = name
+            self.bytes = bytes
         }
     }
 
@@ -172,6 +184,16 @@ public struct ConflictResolution: Sendable {
         self.path = path
         self.choice = choice
     }
+}
+
+public struct MergeWriteReceipt: Sendable {
+    let original: FileConflictSnapshot
+    let written: ConflictFileObservation
+}
+
+public struct MergeMarkFailure: Error, Sendable {
+    public let receipt: MergeWriteReceipt
+    public let cause: any Error
 }
 
 public struct CheckoutRequest: Sendable {

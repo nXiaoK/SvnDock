@@ -208,8 +208,9 @@ WorkingCopyModel                             每个工作副本一个，存活�
 │    ├─ snapshot、classification、sections（由前两者派生）
 │    ├─ selection: Set<RelativePath>、expandedSections、viewOptions、filter
 │    ├─ draft: CommitDraft（message、excluded、includedNoise、keepRepositoryLineEndings）
-│    └─ detail: .overview | .compare(CompareModel) | .multiple | .updateResult(UpdateResult)
+│    └─ detail: .overview | .compare(CompareModel) | .multiple | .updateResult(UpdateResult) | .conflict
 ├─ history: HistoryModel（scope、pages、search、selection、RevisionDetailModel）
+├─ conflict: ConflictModel；merge: MergeModel（独立解决窗口，保留上个文本布局直到下个结果可用）
 ├─ operation: OperationState?                当前写操作及进度
 ├─ incoming: IncomingState
 └─ issues: [Issue]                           非模态错误

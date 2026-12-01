@@ -54,10 +54,10 @@ extension SvnClient {
             throw SvnError(kind: .other, paths: [path], detail: "invalid SVN property name")
         }
         let command: ProcessInvocation
-        if let value = edit.value {
+        if let value = edit.bytes {
             let encoding = edit.name.hasPrefix("svn:") ? ["--encoding", "UTF-8"] : []
             let arguments = ["propset", edit.name, "--file", "/dev/stdin"] + encoding + ["--", path.pegEscaped]
-            command = invocation(arguments, directory: copy.localPath, input: Data(value.utf8))
+            command = invocation(arguments, directory: copy.localPath, input: value)
         } else {
             command = invocation(["propdel", edit.name, "--", path.pegEscaped], directory: copy.localPath)
         }

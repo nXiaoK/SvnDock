@@ -189,40 +189,6 @@ extension WorkingCopyEngine {
         }
     }
 
-    public func resolve(_ resolution: ConflictResolution) async throws {
-        try await withWrite { root in
-            let path = resolution.path
-            try self.checkBoundary([path])
-            let statuses = try await self.targetStatus([path])
-            guard let entry = statuses[path], Self.isConflicted(entry) else {
-                throw SvnError(kind: .changedOnDisk, paths: [path])
-            }
-            _ = try await self.validatedInfos([path], root: root)
-            let accept: SVNConflictChoice
-            switch resolution.choice {
-            case let .accept(choice):
-                accept = choice
-            case let .merged(expected, result):
-                guard entry.status == .conflicted, entry.propertyStatus != .conflicted, !entry.isTreeConflicted else {
-                    throw SvnError(kind: .changedOnDisk, paths: [path])
-                }
-                try SafeFileWriter.replace(path, in: self.copy.localPath, expected: expected, with: result)
-                accept = .working
-            case let .properties(edits):
-                guard entry.propertyStatus == .conflicted, entry.status != .conflicted, !entry.isTreeConflicted,
-                      !edits.isEmpty else { throw SvnError(kind: .changedOnDisk, paths: [path]) }
-                for edit in edits { try await self.client.setProperty(edit, at: path, in: self.copy) }
-                accept = .working
-            }
-            try self.checkBoundary([path])
-            _ = try await self.client.run(.resolve(paths: [path.value], accept: accept), in: self.copy, paths: [path])
-            let current = try await self.targetStatus([path])
-            guard current[path].map(Self.isConflicted) != true else {
-                throw SvnError(kind: .conflicted, paths: [path])
-            }
-        }
-    }
-
     func withWrite<Value: Sendable>(_ operation: @Sendable (SVNInfo) async throws -> Value) async throws -> Value {
         do {
             return try await lane.withWrite {
@@ -312,7 +278,7 @@ extension WorkingCopyEngine {
         }
     }
 
-    private static func isConflicted(_ entry: StatusEntry) -> Bool {
+    static func isConflicted(_ entry: StatusEntry) -> Bool {
         entry.isTreeConflicted || entry.status == .conflicted || entry.propertyStatus == .conflicted
     }
 

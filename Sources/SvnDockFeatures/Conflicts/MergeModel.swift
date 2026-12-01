@@ -17,12 +17,12 @@ public enum MergeChoice: Sendable, Equatable {
 }
 
 protocol MergeReading: Sendable {
-    func readMerge(_ path: ChangePath) async throws -> FileConflictSnapshot
+    func readMerge(_ path: ChangePath) async throws -> ConflictSnapshot
 }
 
 extension EngineReader: MergeReading {
-    func readMerge(_ path: ChangePath) async throws -> FileConflictSnapshot {
-        try await workingCopyEngine().fileConflict(at: RelativePath(path.value))
+    func readMerge(_ path: ChangePath) async throws -> ConflictSnapshot {
+        try await workingCopyEngine().conflictForResolution(at: RelativePath(path.value))
     }
 }
 
@@ -41,8 +41,8 @@ struct TextMergeInput: Sendable {
         self.snapshot = snapshot
         details = ConflictDetails(snapshot.description)
         self.mine = try TextDocument.decode(mine)
-        self.base = try TextDocument.decode(base, preferring: self.mine.encoding)
-        self.theirs = try TextDocument.decode(theirs, preferring: self.mine.encoding)
+        self.base = try TextDocument.decode(base)
+        self.theirs = try TextDocument.decode(theirs)
     }
 }
 
@@ -54,7 +54,7 @@ enum MergeLoadError: Error {
 @Observable
 public final class MergeModel {
     public enum Mode: Sendable, CaseIterable { case blocks, free }
-    public enum Confirmation: Sendable, Equatable { case leaveFreeEditing, close }
+    public enum Confirmation: Sendable, Equatable { case leaveFreeEditing, close, removeTreeFile }
 
     public struct BlockEdit: Equatable, Sendable {
         public let block: Int
@@ -84,18 +84,31 @@ public final class MergeModel {
     public private(set) var blockEdit: BlockEdit?
     public private(set) var freeEdit: FreeEdit?
     public private(set) var confirmation: Confirmation?
+    public private(set) var saveProblem: MergeSaveProblem?
+    public private(set) var isSaving = false
     public var isPresented: Bool { path != nil }
-    public var details: ConflictDetails? { input?.details }
+    public private(set) var details: ConflictDetails?
+    public private(set) var otherConflict: OtherConflictContent?
+    public private(set) var binaryChoice: ConflictSide?
+    public private(set) var propertyChoices: [String: ConflictPropertyChoice] = [:]
+    public private(set) var customProperties: [String: String] = [:]
+    public private(set) var treeChoice: TreeConflictChoice?
     public var conflictCount: Int { conflicts.count }
     public var resolvedCount: Int { conflictCount - remainingCount }
     public var remainingCount: Int { document?.unresolvedCount ?? 0 }
     public private(set) var automaticCount = 0
-    public var canChooseBlocks: Bool { mode == .blocks && blockEdit == nil && display != nil }
+    public var canChooseBlocks: Bool { isEditable && mode == .blocks && blockEdit == nil && display != nil }
+    public var isEditable: Bool { !isSaving && receipt == nil }
+    public var hasWrittenResult: Bool { receipt != nil }
+    public var outputFormat: MergeOutputFormat? {
+        input.map { .init(encoding: $0.mine.encoding, lineEnding: $0.base.lineEndings.uniform ?? $0.mine.lineEndings.uniform,
+                          usesRepositoryLineEnding: $0.base.lineEndings.uniform != nil) }
+    }
     public var hasConflictMarkers: Bool { freeEdit.map { Self.containsConflictMarkers($0.result) } ?? false }
     public var hasUnsavedDecisions: Bool {
         document?.blocks.contains { $0.resolution != nil } == true
             || blockEdit.map { !$0.text.utf8.elementsEqual($0.original.utf8) } == true
-            || hasFreeEdits
+            || hasFreeEdits || binaryChoice != nil || !propertyChoices.isEmpty || treeChoice != nil
     }
     public var undoManager: UndoManager { mode == .free ? freeUndo : blockUndo }
 
@@ -111,6 +124,9 @@ public final class MergeModel {
     private var session = UUID()
     private var conflicts: [Int] = []
     private var expanded: Set<Int> = []
+    private var queuedPaths: ArraySlice<ChangePath> = []
+    private var receipt: MergeWriteReceipt?
+    private var otherSnapshot: ConflictSnapshot?
 
     init(reader: (any MergeReading)?, activity: CopyActivity) {
         self.reader = reader
@@ -121,6 +137,19 @@ public final class MergeModel {
         guard path != self.path else { return }
         self.path = path
         reload()
+    }
+
+    func beginBatch(_ paths: [ChangePath]) {
+        guard let first = paths.first else { return }
+        queuedPaths = paths.dropFirst()
+        open(first)
+    }
+
+    func nextConflict(stillConflicted: Set<ChangePath>) -> ChangePath? {
+        while let next = queuedPaths.popFirst() {
+            if stillConflicted.contains(next) { return next }
+        }
+        return nil
     }
 
     @discardableResult
@@ -135,21 +164,42 @@ public final class MergeModel {
                 let snapshot = try await activity.perform(.readConflict, stage: .readingFile, detail: path.value, stop: stop) {
                     try await reader.readMerge(path)
                 }
-                let text = try await Self.prepare(snapshot, session: session)
-                try Task.checkCancellation()
-                input = text.0
-                document = text.1
-                conflicts = text.2
-                automaticCount = text.3
-                currentBlock = conflicts.first
-                scrollRequest = currentBlock.map { .init(block: $0) }
-                display = text.4
-                layoutDisplay = display
+                if case .text(let file) = snapshot {
+                    do {
+                        let text = try await Self.prepare(file, session: session)
+                        try Task.checkCancellation()
+                        installText(text)
+                    } catch is TextDocument.DecodingError {
+                        try Task.checkCancellation()
+                        installOther(snapshot)
+                    }
+                } else {
+                    try Task.checkCancellation()
+                    installOther(snapshot)
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 issue = .init(error: error, action: .readConflict, path: path)
             }
         }
+    }
+
+    private func installText(_ text: PreparedTextMerge) {
+        input = text.input
+        details = text.input.details
+        document = text.document
+        conflicts = text.conflicts
+        automaticCount = text.automaticCount
+        currentBlock = conflicts.first
+        scrollRequest = currentBlock.map { .init(block: $0) }
+        display = text.display
+        layoutDisplay = display
+    }
+
+    private func installOther(_ snapshot: ConflictSnapshot) {
+        otherSnapshot = snapshot
+        details = ConflictDetails(snapshot.description)
+        otherConflict = OtherConflictContent(snapshot)
     }
 
     func clearContent() {
@@ -161,6 +211,16 @@ public final class MergeModel {
         blockEdit = nil
         freeEdit = nil
         confirmation = nil
+        saveProblem = nil
+        isSaving = false
+        receipt = nil
+        details = nil
+        otherConflict = nil
+        otherSnapshot = nil
+        binaryChoice = nil
+        propertyChoices = [:]
+        customProperties = [:]
+        treeChoice = nil
         issue = nil
         session = UUID()
         input = nil
@@ -178,9 +238,11 @@ public final class MergeModel {
         clearContent()
         path = nil
         layoutDisplay = nil
+        queuedPaths = []
     }
 
     public func requestClose() {
+        guard !isSaving else { return }
         if hasUnsavedDecisions { confirmation = .close }
         else { close() }
     }
@@ -193,6 +255,7 @@ public final class MergeModel {
         switch action {
         case .leaveFreeEditing: leaveFreeEditing()
         case .close: close()
+        case .removeTreeFile: break
         case nil: break
         }
     }
@@ -279,7 +342,7 @@ public final class MergeModel {
     }
 
     public func setMode(_ mode: Mode) {
-        guard self.mode != mode, blockEdit == nil, let document, let input else { return }
+        guard isEditable, self.mode != mode, blockEdit == nil, let document, let input else { return }
         switch mode {
         case .blocks:
             if hasFreeEdits { confirmation = .leaveFreeEditing }
@@ -295,9 +358,10 @@ public final class MergeModel {
     }
 
     public func setFreeText(_ value: String) {
-        guard let previous = freeEdit?.result, !value.utf8.elementsEqual(previous.utf8) else { return }
+        guard isEditable, let previous = freeEdit?.result, !value.utf8.elementsEqual(previous.utf8) else { return }
         registerUndo(in: freeUndo) { $0.setFreeText(previous) }
         freeEdit?.result = value
+        if case .conflictMarkers = saveProblem { saveProblem = nil }
     }
 
     private var hasFreeEdits: Bool { freeEdit.map { !$0.result.utf8.elementsEqual($0.original.utf8) } ?? false }
@@ -310,6 +374,7 @@ public final class MergeModel {
     }
 
     private func setDocument(_ document: MergeDocument) {
+        guard isEditable else { return }
         if let previous = self.document {
             registerUndo(in: blockUndo) { $0.setDocument(previous) }
         }
@@ -330,6 +395,127 @@ public final class MergeModel {
     public func waitForContent() async { await loadTask.wait() }
     public func waitForLayout() async { await renderTask.wait() }
     public func waitForEditor() async { await editorTask.wait() }
+
+    public func chooseBinary(_ side: ConflictSide) {
+        guard isEditable, case .binary = otherConflict else { return }
+        binaryChoice = side
+    }
+
+    public func chooseProperty(_ name: String, as choice: ConflictPropertyChoice?) {
+        guard isEditable, case .properties(let properties) = otherConflict,
+              let property = properties.first(where: { $0.name == name }) else { return }
+        propertyChoices[name] = choice
+        if choice == .custom, customProperties[name] == nil {
+            if case .text(let value) = property.mine { customProperties[name] = value }
+            else { customProperties[name] = "" }
+        }
+    }
+
+    public func editProperty(_ name: String, value: String) {
+        guard isEditable, propertyChoices[name] == .custom else { return }
+        customProperties[name] = value
+    }
+
+    public func chooseTree(_ choice: TreeConflictChoice) {
+        guard isEditable, case .tree(let tree) = otherConflict,
+              choice != .takeIncomingDeletion || tree.allowsIncomingDeletion else { return }
+        treeChoice = choice
+    }
+
+    func requestTreeDeletion() { confirmation = .removeTreeFile }
+
+    var canSave: Bool {
+        guard !isSaving, confirmation == nil, blockEdit == nil else { return false }
+        if receipt != nil { return true }
+        if let otherConflict {
+            switch otherConflict {
+            case .binary: return binaryChoice != nil
+            case .properties(let items): return propertyChoices.count == items.count
+            case .tree: return treeChoice != nil
+            case .combined: return false
+            }
+        }
+        guard display != nil else { return false }
+        return mode == .free ? freeEdit != nil : remainingCount == 0
+    }
+
+    func startSaving() {
+        isSaving = true
+        saveProblem = nil
+    }
+
+    func stopSaving() { isSaving = false }
+
+    func makeResolution() async throws -> ConflictResolution {
+        guard let path else { throw MergeLoadError.unavailable }
+        let relative = try RelativePath(path.value)
+        if let receipt { return .init(path: relative, choice: .finishMerge(receipt)) }
+        if let otherSnapshot { return try otherResolution(otherSnapshot, at: relative) }
+        guard let input, let document else { throw MergeLoadError.unavailable }
+        let result = try await Self.encodeResult(document, input: input, freeText: freeEdit?.result)
+        return .init(path: relative, choice: .merged(input.snapshot, result: result))
+    }
+
+    private func otherResolution(_ snapshot: ConflictSnapshot, at path: RelativePath) throws -> ConflictResolution {
+        let choice: ConflictResolution.Choice
+        switch snapshot {
+        case .binary(let file), .text(let file):
+            guard let binaryChoice else { throw MergeLoadError.unavailable }
+            choice = .binary(file, binaryChoice == .mine ? .mine : .theirs)
+        case .properties(let properties):
+            let edits = try properties.items.map { property -> ConflictResolution.Property in
+                let bytes: Data?
+                switch propertyChoices[property.name] {
+                case .mine: bytes = property.mine.map { $0.binaryValue ?? Data($0.value.utf8) }
+                case .theirs: bytes = property.theirs.map { $0.binaryValue ?? Data($0.value.utf8) }
+                case .custom: bytes = Data((customProperties[property.name] ?? "").utf8)
+                case nil: throw MergeLoadError.unavailable
+                }
+                return .init(name: property.name, bytes: bytes)
+            }
+            choice = .propertyConflict(properties, edits: edits)
+        case .tree(let tree):
+            guard let treeChoice else { throw MergeLoadError.unavailable }
+            choice = .tree(tree, treeChoice == .keepWorking ? .keepWorking : .acceptIncomingDeletion)
+        case .combined:
+            throw MergeLoadError.unavailable
+        }
+        return .init(path: path, choice: choice)
+    }
+
+    func didFailToSave(_ error: any Error, path: ChangePath) {
+        switch error {
+        case MergeSaveError.conflictMarkers: saveProblem = .conflictMarkers
+        case MergeSaveError.cannotEncode: saveProblem = .cannotEncode
+        case let failure as MergeMarkFailure:
+            receipt = failure.receipt
+            saveProblem = .writtenNeedsMark(.init(error: failure.cause, action: .resolveConflict, path: path))
+        case let failure as SvnError where failure.kind == .changedOnDisk || failure.kind == .pathNotFound:
+            saveProblem = receipt == nil ? .changedOnDisk
+                : .writtenNeedsMark(.init(error: failure, action: .resolveConflict, path: path))
+        default:
+            let issue = CopyIssue(error: error, action: .resolveConflict, path: path)
+            saveProblem = receipt == nil ? .command(issue) : .writtenNeedsMark(issue)
+        }
+    }
+
+    @concurrent private static func encodeResult(_ document: MergeDocument, input: TextMergeInput, freeText: String?) async throws -> Data {
+        let lines: [String]
+        let endsWithNewline: Bool
+        if let freeText {
+            guard !containsConflictMarkers(freeText) else { throw MergeSaveError.conflictMarkers }
+            let normalized = normalizedEditorText(freeText)
+            endsWithNewline = normalized.hasSuffix("\n")
+            let content = endsWithNewline ? normalized.dropLast() : normalized[...]
+            lines = normalized.isEmpty ? [] : content.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        } else {
+            lines = document.resultLines(markingUnresolved: false)
+            endsWithNewline = input.mine.endsWithNewline
+        }
+        guard let bytes = input.mine.encoded(lines: lines, lineEnding: input.base.lineEndings.uniform,
+                                             endsWithNewline: endsWithNewline) else { throw MergeSaveError.cannotEncode }
+        return bytes
+    }
 
     private static func makeUndoManager() -> UndoManager {
         let undo = UndoManager()
@@ -366,8 +552,15 @@ public final class MergeModel {
         return .init(mine: mine, theirs: theirs, result: result, original: result)
     }
 
-    @concurrent private static func prepare(_ snapshot: FileConflictSnapshot, session: UUID) async throws
-        -> (TextMergeInput, MergeDocument, [Int], Int, MergeDisplay) {
+    private struct PreparedTextMerge: Sendable {
+        let input: TextMergeInput
+        let document: MergeDocument
+        let conflicts: [Int]
+        let automaticCount: Int
+        let display: MergeDisplay
+    }
+
+    @concurrent private static func prepare(_ snapshot: FileConflictSnapshot, session: UUID) async throws -> PreparedTextMerge {
         let input = try TextMergeInput(snapshot)
         let document = ThreeWayMerge.merge(base: input.base, mine: input.mine, theirs: input.theirs)
         let conflicts = document.blocks.indices.filter {
@@ -376,7 +569,7 @@ public final class MergeModel {
         }
         let automatic = document.blocks.count { [.mineOnly, .theirsOnly, .sameChange].contains($0.kind) }
         let display = MergeDisplay.make(document, mine: input.mine, theirs: input.theirs, session: session, expanded: [])
-        return (input, document, conflicts, automatic, display)
+        return .init(input: input, document: document, conflicts: conflicts, automaticCount: automatic, display: display)
     }
 
     @concurrent private static func makeDisplay(_ document: MergeDocument, input: TextMergeInput, session: UUID,

@@ -101,6 +101,22 @@ public struct TextDocument: Sendable, Equatable {
         }
     }
 
+    /// Encode an edited result using this document's encoding and, when no
+    /// uniform ending is supplied, its original sequence of separators.
+    public func encoded(lines: [String], lineEnding: LineEnding?, endsWithNewline: Bool) -> Data? {
+        var result = Data(encoding.bom)
+        let fallback = separators.last ?? .lf
+        for (index, line) in lines.enumerated() {
+            guard let bytes = encoding.encode(line[...]) else { return nil }
+            result.append(bytes)
+            if index + 1 < lines.count || endsWithNewline {
+                let ending = lineEnding ?? self.lineEnding(at: index) ?? fallback
+                result.append(contentsOf: encoding.bytes(for: ending))
+            }
+        }
+        return result
+    }
+
     public func lineEnding(at index: Int) -> LineEnding? {
         separators.indices.contains(index) ? separators[index] : nil
     }
@@ -205,6 +221,15 @@ public struct TextDocument: Sendable, Equatable {
 private extension TextDocument.Encoding {
     // The Foundation encoding ID for kCFStringEncodingGB_18030_2000.
     static let gb18030Foundation = String.Encoding(rawValue: 0x80000632)
+
+    var bom: [UInt8] {
+        switch self {
+        case .utf8BOM: [0xEF, 0xBB, 0xBF]
+        case .utf16LE: [0xFF, 0xFE]
+        case .utf16BE: [0xFE, 0xFF]
+        case .utf8, .gb18030: []
+        }
+    }
 
     var unitWidth: Int {
         switch self {

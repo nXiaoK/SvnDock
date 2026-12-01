@@ -247,15 +247,17 @@ public actor WorkingCopyEngine {
         let path = description.path
         guard let files = description.fileArtifacts else { throw SvnError(kind: .changedOnDisk, paths: [path]) }
         let root = copy.localPath
-        func observe(_ url: URL) throws -> ConflictFileObservation {
-            let relative = try RelativePath(SVNLocalPathResolver(rootURL: root).relativePath(url.path))
-            return try SafeFileWriter.observe(relative, in: root, limit: byteLimit)
-        }
-        let base = try observe(files.base)
-        let theirs = try observe(files.theirs)
+        let base = try observeConflictArtifact(files.base, limit: byteLimit)
+        let theirs = try observeConflictArtifact(files.theirs, limit: byteLimit)
         let working = try SafeFileWriter.observe(path, in: root, limit: byteLimit)
-        let mine = files.mine == root.appendingPathComponent(path.value) ? working : try observe(files.mine)
+        let mine = files.mine == root.appendingPathComponent(path.value) ? working : try observeConflictArtifact(files.mine, limit: byteLimit)
         return .init(description: description, base: base, mine: mine, theirs: theirs, working: working)
+    }
+
+    func observeConflictArtifact(_ url: URL, limit: Int) throws -> ConflictFileObservation {
+        let root = copy.localPath
+        let relative = try RelativePath(SVNLocalPathResolver(rootURL: root).relativePath(url.path))
+        return try SafeFileWriter.observe(relative, in: root, limit: limit)
     }
 
     func validateRoot() async throws -> SVNInfo {

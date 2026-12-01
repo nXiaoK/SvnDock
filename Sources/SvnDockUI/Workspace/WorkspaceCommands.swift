@@ -126,6 +126,9 @@ struct WorkspaceCommands: Commands {
             }
             if let copy = model.selected, let changes {
                 LocalIgnoreMenu(copy: copy, paths: changes.selection)
+                if changes.selection.count == 1, let path = changes.selection.first, changes.isConflicted(path) {
+                    Button(ConflictCopy.resolve) { copy.showConflict(path) }
+                }
             }
         }
         CommandMenu(WorkspaceCopy.history) {
@@ -173,9 +176,9 @@ struct WorkspaceCommands: Commands {
                 .keyboardShortcut("0").disabled(compare == nil || model.comparisonOptions.fontSize == 12)
         }
         CommandMenu("合并") {
-            mergeChoice(.mine, key: "1")
-            mergeChoice(.theirs, key: "2")
-            mergeChoice(.mineThenTheirs, key: "3")
+            mergeChoice(.mine)
+            mergeChoice(.theirs)
+            mergeChoice(.mineThenTheirs)
             mergeChoice(.theirsThenMine)
             Divider()
             Button(MergeCopy.previous) { merge?.navigate(-1) }
@@ -190,14 +193,19 @@ struct WorkspaceCommands: Commands {
                 .disabled(merge?.canChooseBlocks != true || merge?.conflictCount ?? 0 == 0)
             Button("编辑所选块…") { merge?.editBlock() }
                 .disabled(merge?.canChooseBlocks != true || merge?.currentBlock == nil)
+            Button(merge.map(MergeCopy.saveTitle) ?? MergeCopy.save) {
+                mergeWindows?.activeCopy?.saveConflict()
+            }
+            .keyboardShortcut(merge == nil ? nil : KeyboardShortcut("s"))
+            .disabled(mergeWindows?.activeCopy?.canSaveConflict != true)
         }
     }
 
     private var merge: MergeModel? { mergeWindows?.active }
 
-    private func mergeChoice(_ choice: MergeChoice, key: KeyEquivalent? = nil) -> some View {
+    private func mergeChoice(_ choice: MergeChoice) -> some View {
         Button(MergeCopy.choice(choice)) { merge?.resolve(with: choice) }
-            .keyboardShortcut(merge == nil ? nil : key.map { KeyboardShortcut($0) })
+            .keyboardShortcut(merge == nil ? nil : MergeCopy.shortcut(choice))
             .disabled(merge?.canResolve(merge?.currentBlock) != true)
     }
 

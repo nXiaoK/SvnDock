@@ -36,7 +36,7 @@ public final class WorkingCopyModel: Identifiable {
         guard changes.commitBlock == .nothingChecked, let counts else { return 0 }
         return counts.conflicts
     }
-    public var canStopManaging: Bool { isManaged && operation == nil }
+    public var canStopManaging: Bool { isManaged && operation == nil && !merge.isPresented }
     private(set) var isManaged = true
     public private(set) var latestUpdate: CopyUpdateReport?
     public private(set) var lastCommitResult: CommitResult?
@@ -58,6 +58,7 @@ public final class WorkingCopyModel: Identifiable {
     private let updater: (any Updating)?
     let localEditor: (any LocalCopyEditing)?
     let historyWriter: (any HistoryWriting)?
+    let conflictWriter: (any ConflictWriting)?
     let upgrader: (any UpgradingWorkingCopy)?
     private let localCommitAuthor: String?
     private let store: WorkingCopyStateStore
@@ -112,6 +113,7 @@ public final class WorkingCopyModel: Identifiable {
         updater = reader as? any Updating
         localEditor = reader as? any LocalCopyEditing
         historyWriter = reader as? any HistoryWriting
+        conflictWriter = reader as? any ConflictWriting
         upgrader = reader as? any UpgradingWorkingCopy
         self.localCommitAuthor = localCommitAuthor
         self.store = store
@@ -312,7 +314,7 @@ public final class WorkingCopyModel: Identifiable {
         case .blame: return history.blame.canRetry
         case .revisionDetail, .revisionRange, .historyComparison, .revisionPatch: return history.detail.canRetry(issue.action)
         case .reverseRevision, .restoreHistoryFile: return operation == nil && failedLocalEdit?.issue == issue.id
-        case .registerCopy, .checkout, .stopManaging: return false
+        case .registerCopy, .checkout, .stopManaging, .resolveConflict: return false
         default: return true
         }
     }
@@ -350,7 +352,7 @@ public final class WorkingCopyModel: Identifiable {
                 return runLocal(issue.action, path: issue.path, retryAuthentication: isHistoryWrite, perform: localEdit)
             }
             return changes.refresh()
-        case .registerCopy, .checkout, .stopManaging:
+        case .registerCopy, .checkout, .stopManaging, .resolveConflict:
             return nil
         }
     }
@@ -380,7 +382,7 @@ public final class WorkingCopyModel: Identifiable {
 
     private func selectConflict(preferred: ChangePath?) -> Bool {
         let current = preferred.flatMap { changes.isConflicted($0) ? $0 : nil }
-        guard let path = current ?? changes.firstConflict else { return false }
+        guard let path = current ?? changes.conflictPaths.first else { return false }
         showConflict(path)
         return true
     }

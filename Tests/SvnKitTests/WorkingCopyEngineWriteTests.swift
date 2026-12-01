@@ -124,10 +124,8 @@ struct WorkingCopyEngineWriteTests {
         let fixture = try await Sandbox().fixture(.conflicts)
         let engine = try makeWriteEngine(fixture)
         let text = try RelativePath("src/Invoice.java")
-        let source = try #require(try await engine.conflict(at: text).fileArtifacts)
-        try await engine.resolve(.init(path: text, choice: .merged(
-            expected: Data(contentsOf: fixture.file(text)), result: Data(contentsOf: source.mine)
-        )))
+        let source = try await engine.fileConflict(at: text)
+        try await engine.resolve(.init(path: text, choice: .merged(source, result: try #require(source.mine.bytes))))
         try await engine.resolve(.init(path: RelativePath("assets/logo.bin"), choice: .accept(.theirsFull)))
         try await engine.resolve(.init(path: RelativePath("config/app.properties"), choice: .properties([
             .init(name: "owner", value: "team-merged")
