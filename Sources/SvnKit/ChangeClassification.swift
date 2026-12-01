@@ -117,7 +117,13 @@ extension WorkingCopyEngine {
 
     func scanStatus(includeIgnored: Bool = false) async throws -> (info: WorkingCopyInfo, snapshot: StatusSnapshot) {
         let info = try await validateRoot()
-        let snapshot = try await client.status(in: copy, options: .init(includeIgnored: includeIgnored, ignoreExternals: true))
+        let raw = try await client.status(in: copy, options: .init(includeIgnored: includeIgnored, ignoreExternals: true))
+        let artifacts = try await conflictArtifactPaths(in: raw.entries)
+        let entries = artifacts.isEmpty ? raw.entries : raw.entries.filter {
+            guard $0.status == .unversioned || $0.status == .ignored, let path = $0.relativePath else { return true }
+            return !artifacts.contains(path)
+        }
+        let snapshot = StatusSnapshot(entries: entries, scannedAt: raw.scannedAt, conflictArtifactsExcluded: true)
         try Task.checkCancellation()
         observedStatus = snapshot
         return (info, snapshot)

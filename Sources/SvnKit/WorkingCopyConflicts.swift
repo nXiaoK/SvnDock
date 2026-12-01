@@ -1,6 +1,28 @@
 import Foundation
 
 extension WorkingCopyEngine {
+    func conflictArtifactPaths(in entries: [StatusEntry]) async throws -> Set<RelativePath> {
+        let victims = Set(entries.lazy.filter {
+            $0.isFileExternal != true && ($0.status == .conflicted || $0.propertyStatus == .conflicted)
+        }.compactMap(\.relativePath))
+        guard !victims.isEmpty else { return [] }
+        let resolver = try SVNLocalPathResolver(rootURL: copy.localPath)
+        let root = Self.physicalPath(copy.localPath)
+        var artifacts: Set<RelativePath> = []
+        for batch in Self.targetBatches(victims.sorted { $0.value.utf8.lexicographicallyPrecedes($1.value.utf8) }) {
+            for info in try await client.info(at: batch, in: copy)
+                where info.workingCopyRootURL.map(Self.physicalPath) == root {
+                for raw in [info.conflictBasePath, info.textConflictFiles?.minePath,
+                            info.conflictTheirsPath, info.propertyConflictPath].compactMap({ $0 }) {
+                    if let path = try? RelativePath(resolver.relativePath(raw)), path != .root, !victims.contains(path) {
+                        artifacts.insert(path)
+                    }
+                }
+            }
+        }
+        return artifacts
+    }
+
     public func resolve(_ resolution: ConflictResolution) async throws {
         try await withWrite { root in try await self.resolveInLane(resolution, root: root) }
     }

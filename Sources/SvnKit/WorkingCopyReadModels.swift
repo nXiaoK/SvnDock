@@ -12,10 +12,13 @@ public extension StatusEntry {
 public struct StatusSnapshot: Sendable, Codable {
     public let entries: [StatusEntry]
     public let scannedAt: Date
+    /// Absent on snapshots saved before conflict artifacts were excluded.
+    public let conflictArtifactsExcluded: Bool?
 
-    public init(entries: [StatusEntry], scannedAt: Date) {
+    public init(entries: [StatusEntry], scannedAt: Date, conflictArtifactsExcluded: Bool? = nil) {
         self.entries = entries
         self.scannedAt = scannedAt
+        self.conflictArtifactsExcluded = conflictArtifactsExcluded
     }
 }
 

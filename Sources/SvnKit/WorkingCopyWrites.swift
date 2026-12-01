@@ -57,9 +57,9 @@ extension WorkingCopyEngine {
         try await withWrite { root in
             let targets = Self.topLevel(paths)
             try self.checkBoundary(targets)
-            let status = try await self.targetStatus(targets)
+            let status = try await self.unversionedWriteTargets(targets)
             for target in targets {
-                guard status[target]?.status == .unversioned, let parent = target.parent else {
+                guard status.contains(target), let parent = target.parent else {
                     throw SvnError(kind: .changedOnDisk, paths: [target])
                 }
                 try await self.validateEnclosingVersionedDirectory(parent, root: root)
@@ -167,8 +167,9 @@ extension WorkingCopyEngine {
             }
             let targets = Array(Set(scopes.map(\.target)))
             try self.checkBoundary(targets)
-            let statuses = try await self.targetStatus(targets)
-            let stale = targets.filter { statuses[$0]?.status != .unversioned }
+            let paths = Set(rules.map(\.path))
+            let statuses = try await self.unversionedWriteTargets(Array(paths.union(targets)))
+            let stale = targets.filter { !statuses.contains($0) }
             guard stale.isEmpty else { throw SvnError(kind: .changedOnDisk, paths: stale) }
             let groups = Dictionary(grouping: scopes, by: \.parent)
             let parents = groups.keys.sorted { $0.value.utf8.lexicographicallyPrecedes($1.value.utf8) }
@@ -217,6 +218,26 @@ extension WorkingCopyEngine {
             }
         }
         return result
+    }
+
+    private func unversionedWriteTargets(_ paths: [RelativePath]) async throws -> Set<RelativePath> {
+        let targets = Set(paths)
+        var artifacts: Set<RelativePath> = []
+        var unversioned: Set<RelativePath> = []
+        for (index, batch) in Self.targetBatches(paths).enumerated() {
+            // The first status invocation also finds the victims. Explicit targets still cover
+            // files inside unversioned directories, which a root scan does not descend into.
+            let arguments = (index == 0 ? [.root] + batch : batch).map(\.value)
+            let snapshot = try await client.status(in: copy, options: .init(
+                includeIgnored: true, ignoreExternals: true, depth: index == 0 ? nil : .empty, paths: arguments))
+            if index == 0 { artifacts = try await conflictArtifactPaths(in: snapshot.entries) }
+            for entry in snapshot.entries where entry.status == .unversioned {
+                if let path = entry.relativePath, targets.contains(path) { unversioned.insert(path) }
+            }
+        }
+        let rejected = targets.intersection(artifacts)
+        guard rejected.isEmpty else { throw SvnError(kind: .changedOnDisk, paths: Array(rejected)) }
+        return unversioned
     }
 
     func validatedInfos(_ paths: [RelativePath], root: SVNInfo) async throws -> [RelativePath: SVNInfo] {

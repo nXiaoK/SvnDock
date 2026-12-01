@@ -32,8 +32,13 @@ actor WorkingCopyStateStore {
 
     func load(id: UUID, path: String) -> WorkingCopyState? {
         guard let data = try? Data(contentsOf: paths.stateFile(for: id)),
-              let state = try? JSONDecoder().decode(WorkingCopyState.self, from: data),
+              var state = try? JSONDecoder().decode(WorkingCopyState.self, from: data),
               state.schemaVersion == 1, state.path.utf8.elementsEqual(path.utf8) else { return nil }
+        if let status = state.snapshot?.scan.status, status.conflictArtifactsExcluded != true,
+           status.entries.contains(where: \.hasConflict) {
+            // Old conflicted snapshots cannot distinguish artifacts from ordinary unversioned files.
+            state.snapshot = nil
+        }
         return state
     }
 

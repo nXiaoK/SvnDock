@@ -47,9 +47,11 @@ struct WorkingCopyEngineReadTests {
     @Test func everyUnicodePathKeepsItsSpellingInStatusContentDiffAndHistory() async throws {
         struct Expected: Decodable { let modifiedNames: [String] }
         let fixture = try await Sandbox().fixture(.unicode)
-        let engine = try makeEngine(fixture)
+        let log = DefaultSvnLog(directory: fixture.sandbox.paths.logs)
+        let engine = try makeEngine(fixture, log: log)
         let expected: Expected = try fixture.expected()
         let entries = try await engine.status().entries
+        #expect(await log.entries().map(\.command) == ["info", "status"])
         #expect(Set(entries.map { Data($0.path.utf8) }) == Set(expected.modifiedNames.map { Data($0.utf8) }))
         for name in expected.modifiedNames {
             let path = try RelativePath(name)
@@ -78,6 +80,39 @@ struct WorkingCopyEngineReadTests {
         #expect(tree.kinds == [.tree])
         #expect(tree.sources.first?.action == "delete")
         #expect(tree.sources.first?.incoming?.revision == 2)
+    }
+
+    @Test func hidesReportedConflictCopiesAndRejectsUnversionedWritesToThem() async throws {
+        let fixture = try await Sandbox().fixture(.conflicts)
+        let engine = try makeEngine(fixture)
+        let ordinary = "src/notes.mine"
+        try Data("ordinary file".utf8).write(to: fixture.workingCopy.appendingPathComponent(ordinary))
+        let raw = try await fixture.svn(["status", "--xml"])
+        let entries = try SVNXMLParser.parseStatus(raw.standardOutput, workingCopyURL: fixture.workingCopy)
+        let copies = Set(entries.filter { $0.status == .unversioned }.map(\.path)).subtracting([ordinary])
+        #expect(copies.count == 6)
+
+        let filtered = try await engine.status(includeIgnored: true)
+        #expect(Set(filtered.entries.filter { $0.status == .unversioned }.map(\.path)) == [ordinary])
+        for name in copies.sorted() {
+            let target = try RelativePath(name)
+            await #expect(throws: SvnError.self) { try await engine.add([target]) }
+            await #expect(throws: SvnError.self) { try await engine.ignore(.init(path: target, scope: .item)) }
+        }
+        let afterRejectedWrites = try await fixture.svn(["status", "--xml"])
+        #expect(try Set(SVNXMLParser.parseStatus(afterRejectedWrites.standardOutput,
+                                               workingCopyURL: fixture.workingCopy)) == Set(entries))
+
+        let path = try RelativePath("src/Invoice.java")
+        let artifact = try #require(try await engine.conflict(at: path).fileArtifacts?.mine)
+        let artifactName = "src/" + artifact.lastPathComponent
+        #expect(copies.contains(artifactName))
+        try await engine.resolve(.init(path: path, choice: .accept(.mineFull)))
+        try Data("a new ordinary file".utf8).write(to: artifact)
+        let reopened = try await engine.status()
+        #expect(reopened.entries.contains { $0.path == artifactName && $0.status == .unversioned })
+        try await engine.add([RelativePath(artifactName)])
+        #expect(try await engine.status().entries.contains { $0.path == artifactName && $0.status == .added })
     }
 
     @Test func relativePathsKeepCanonicalSpellingsDistinctAndRejectEscapes() throws {
