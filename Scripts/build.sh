@@ -3,6 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source Scripts/lib/rebuild-environment.sh
 
+Scripts/check-source.py
 svndock_locate_xcode
 svndock_isolated /bin/bash -euo pipefail -c '
   source Scripts/lib/rebuild-environment.sh
@@ -55,7 +56,6 @@ PYBUILD
   fi
   app="$derived/Build/Products/Release/SvnDock.app"
   test -x "$app/Contents/MacOS/SvnDock"
-  codesign --verify --deep --strict "$app"
-  test "$(/usr/libexec/PlistBuddy -c "Print SvnDockSourceRevision" "$app/Contents/Info.plist")" = "$revision"
+  python3 Scripts/verify-app.py "$app" "$revision" "$arch"
   printf "%s\n" "$app"
 '

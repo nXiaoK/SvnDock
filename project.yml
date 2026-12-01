@@ -21,6 +21,8 @@ targets:
     dependencies:
       - package: SvnDockModules
         product: SvnDockUI
+      - target: SvnDockFinder
+        embed: true
     sources:
       - path: App/SvnDock
         excludes: [Info.plist]
@@ -31,6 +33,32 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(SVNDOCK_APP_IDENTIFIER)
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: '-'
+        CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
+        ENABLE_HARDENED_RUNTIME: YES
+        LM_SKIP_METADATA_EXTRACTION: YES
+  SvnDockFinder:
+    type: app-extension
+    platform: macOS
+    configFiles:
+      Debug: Config/Identity.xcconfig
+      Release: Config/Identity.xcconfig
+    dependencies:
+      - package: SvnDockModules
+        product: SvnDockFinderSupport
+      - package: SvnDockModules
+        product: SvnDockShared
+    sources:
+      - path: App/FinderExtension
+        excludes: [Info.plist, FinderExtension.entitlements]
+    settings:
+      base:
+        INFOPLIST_FILE: App/FinderExtension/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        PRODUCT_BUNDLE_IDENTIFIER: $(SVNDOCK_APP_IDENTIFIER).finder
+        APPLICATION_EXTENSION_API_ONLY: YES
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: '-'
+        CODE_SIGN_ENTITLEMENTS: App/FinderExtension/FinderExtension.entitlements
         CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
         ENABLE_HARDENED_RUNTIME: YES
         LM_SKIP_METADATA_EXTRACTION: YES

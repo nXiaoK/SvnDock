@@ -52,30 +52,15 @@ jobs:
           Scripts/build.sh | tee "$RUNNER_TEMP/svndock-build.txt"
           printf 'path=%s\n' "$(tail -1 "$RUNNER_TEMP/svndock-build.txt")" >> "$GITHUB_OUTPUT"
 
-      - name: Verify signing and run the self-check
+      - name: Verify the preview app and embedded Finder extension
         shell: bash
         env:
           SVNDOCK_APP: ${{ steps.application.outputs.path }}
         run: |
           source Scripts/lib/rebuild-environment.sh
           svndock_isolated /bin/bash -euo pipefail -c '
-            codesign --verify --deep --strict "$SVNDOCK_APP"
-            signature="$(codesign -dvv "$SVNDOCK_APP" 2>&1)"
-            grep -q "^Signature=adhoc$" <<< "$signature"
-            grep -q "flags=.*runtime" <<< "$signature"
-            entitlements="$(codesign -d --entitlements - "$SVNDOCK_APP" 2>/dev/null)"
-            if grep -q "get-task-allow" <<< "$entitlements"; then
-              echo "Release app contains get-task-allow." >&2
-              exit 1
-            fi
-            test "$(lipo -archs "$SVNDOCK_APP/Contents/MacOS/SvnDock")" = "$(uname -m)"
-            info="$SVNDOCK_APP/Contents/Info.plist"
-            test "$(/usr/libexec/PlistBuddy -c "Print SvnDockSourceRevision" "$info")" = "$(git rev-parse HEAD)"
-            test "$(/usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" "$info")" = "com.svndock.app.preview"
-            test "$(/usr/libexec/PlistBuddy -c "Print CFBundleDisplayName" "$info")" = "SvnDock Preview"
-            if /usr/libexec/PlistBuddy -c "Print CFBundleURLTypes" "$info" >/dev/null 2>&1 || [[ -d "$SVNDOCK_APP/Contents/PlugIns" ]]; then
-              echo "Preview app declares URL schemes or contains an embedded extension." >&2
-              exit 1
-            fi
-            (cd "$TMPDIR" && "$SVNDOCK_APP/Contents/MacOS/SvnDock" --self-check)
+            python3 Scripts/verify-app.py "$SVNDOCK_APP" "$(git rev-parse HEAD)" "$(uname -m)"
+            report="$(cd "$TMPDIR" && "$SVNDOCK_APP/Contents/MacOS/SvnDock" --self-check)"
+            printf "%s\n" "$report"
+            grep -qx "Finder extension embedded" <<< "$report"
           '

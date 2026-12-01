@@ -16,6 +16,16 @@ public struct AppPaths: Sendable {
     }
 
     public static func standard() -> Self {
+        assertMayUseStandardPaths()
+        return Self(home: FileManager.default.homeDirectoryForCurrentUser)
+    }
+
+    init(home: URL) {
+        let library = home.appendingPathComponent("Library", isDirectory: true)
+        self.init(applicationSupport: library.appendingPathComponent("Application Support/SvnDock", isDirectory: true))
+    }
+
+    static func assertMayUseStandardPaths() {
         let environment = ProcessInfo.processInfo.environment
         precondition(
             environment["SVNDOCK_TESTING"] != "1" && NSClassFromString("XCTestCase") == nil
@@ -23,7 +33,5 @@ public struct AppPaths: Sendable {
             "Tests must inject AppPaths from a disposable sandbox"
         )
 
-        let library = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library", isDirectory: true)
-        return Self(applicationSupport: library.appendingPathComponent("Application Support/SvnDock", isDirectory: true))
     }
 }

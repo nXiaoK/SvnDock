@@ -11,12 +11,14 @@ let package = Package(
         .library(name: "CompareKit", targets: ["CompareKit"]),
         .library(name: "SvnKit", targets: ["SvnKit"]),
         .library(name: "SvnDockShared", targets: ["SvnDockShared"]),
+        .library(name: "SvnDockFinderSupport", targets: ["SvnDockFinderSupport"]),
         .library(name: "SvnDockUI", targets: ["SvnDockUI"])
     ],
     targets: [
         .target(name: "CompareKit", swiftSettings: strict),
         .target(name: "SvnKit", swiftSettings: strict),
         .target(name: "SvnDockShared", swiftSettings: strict),
+        .target(name: "SvnDockFinderSupport", dependencies: ["SvnDockShared"], swiftSettings: strict),
         .target(name: "SvnDockFeatures", dependencies: ["SvnKit", "CompareKit", "SvnDockShared"], swiftSettings: strict),
         .target(name: "SvnDockUI", dependencies: ["SvnDockFeatures", "CompareKit"], swiftSettings: strict),
         .target(name: "TestSupport", dependencies: ["SvnKit", "SvnDockShared"],
@@ -25,6 +27,8 @@ let package = Package(
         .testTarget(name: "SvnKitTests", dependencies: ["SvnKit", "SvnDockShared", "TestSupport"],
                     swiftSettings: strict),
         .testTarget(name: "SvnDockSharedTests", dependencies: ["SvnDockShared", "TestSupport"], swiftSettings: strict),
+        .testTarget(name: "SvnDockFinderSupportTests", dependencies: ["SvnDockFinderSupport", "SvnDockShared", "TestSupport"],
+                    swiftSettings: strict),
         .testTarget(name: "SvnDockFeaturesTests", dependencies: ["SvnDockFeatures", "SvnDockShared", "SvnKit", "CompareKit", "TestSupport"],
                     swiftSettings: strict),
         .testTarget(name: "SvnDockUITests", dependencies: ["SvnDockUI", "SvnDockFeatures", "SvnDockShared", "SvnKit", "CompareKit", "TestSupport"],

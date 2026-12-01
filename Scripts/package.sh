@@ -30,16 +30,6 @@ test "$(/usr/libexec/PlistBuddy -c 'Print SvnDockSourceRevision' "$info")" = "$r
 test "$(git rev-parse HEAD)" = "$revision"
 test -z "$(git status --porcelain)"
 
-verify_bundle() {
-  local bundle="$1" name component
-  codesign --verify --deep --strict "$bundle"
-  name="$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$bundle/Contents/Info.plist")"
-  test "$(lipo -archs "$bundle/Contents/MacOS/$name")" = "$arch"
-  for component in "$bundle"/Contents/PlugIns/*.appex; do
-    if [[ -d "$component" ]]; then verify_bundle "$component"; fi
-  done
-}
-
 dist="$PWD/dist"
 mkdir -p "$dist"
 output="$dist/SvnDock-$version-$short-$arch"
@@ -50,11 +40,10 @@ fi
 staging="$(mktemp -d "$dist/.svndock-package.XXXXXXXX")"
 archive="SvnDock-$version-$short-$arch.zip"
 ditto "$app" "$staging/SvnDock.app"
-verify_bundle "$staging/SvnDock.app"
+python3 Scripts/verify-app.py "$staging/SvnDock.app" "$revision" "$arch"
 ditto -c -k --sequesterRsrc --keepParent "$staging/SvnDock.app" "$staging/$archive"
 ditto -x -k "$staging/$archive" "$staging/expanded"
-verify_bundle "$staging/expanded/SvnDock.app"
-test "$(/usr/libexec/PlistBuddy -c 'Print SvnDockSourceRevision' "$staging/expanded/SvnDock.app/Contents/Info.plist")" = "$revision"
+python3 Scripts/verify-app.py "$staging/expanded/SvnDock.app" "$revision" "$arch"
 
 (
   cd "$staging"

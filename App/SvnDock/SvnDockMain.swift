@@ -21,6 +21,8 @@ struct SvnDockMain {
         }
         let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "SvnDock"
         print("\(name) \(version) (\(build))")
+        let hasFinder = FinderExtensionInstallation.isEmbedded
+        print(hasFinder ? "Finder extension embedded" : "Finder extension missing")
         let env = ProcessInfo.processInfo.environment
         let paths = [env["SVNDOCK_SVN_PATH"]].compactMap { $0 } + [
             "/opt/homebrew/bin/svn", "/usr/local/bin/svn", "/opt/local/bin/svn", "/usr/bin/svn"
@@ -30,7 +32,7 @@ struct SvnDockMain {
             return 1
         }
         print("svn \(candidate)")
-        return 0
+        return hasFinder ? 0 : 1
     }
 
     private static func isSvnExecutable(_ path: String) -> Bool {

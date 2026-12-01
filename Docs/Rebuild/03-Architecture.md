@@ -8,6 +8,7 @@ Sources/
   CompareKit/                 纯 Swift 文本比较与三方合并（仅 Foundation）
   SvnKit/                     SVN 引擎：进程、命令、解析、用例、类型化错误、日志
   SvnDockShared/              App 与 Finder 扩展共用的文件格式（仅 Foundation）
+  SvnDockFinderSupport/       Finder 的内存索引、角标渲染、菜单和命令投递
   SvnDockFeatures/            功能模型（@MainActor @Observable），不含视图
   SvnDockUI/                  SwiftUI 与 AppKit 视图、设计系统
 Tests/
@@ -28,12 +29,13 @@ Docs/
 App ──► SvnDockUI ──► SvnDockFeatures ──► SvnKit
                           │      │
                           │      └────────► CompareKit
-                          └───────────────► SvnDockShared ◄── FinderExtension
+                          └───────────────► SvnDockShared ◄── SvnDockFinderSupport ◄── FinderExtension
 SvnDockUI ──► CompareKit        （只为比较画布使用其值类型）
 ```
 
 - `SvnDockUI` 不依赖 `SvnKit`。界面需要的数据由 `SvnDockFeatures` 以自己的值类型给出。
 - `SvnKit` 与 `CompareKit` 互不依赖。
+- Finder 扩展只负责系统回调和服务适配。支持库只依赖 `SvnDockShared`，可用 SwiftPM 独立测试。
 - 模块内不设“门面”类型。跨模块只通过公开的值类型、协议和少量入口类型交互。
 
 ## 2. CompareKit
@@ -304,7 +306,7 @@ BASE 的行尾符全部是同一种 X；工作文件的行尾符全部是另一�
   （`SvnDock.app`、`ditto` 生成的 ZIP、`SHA256SUMS`、`package.json`），并校验架构、签名、内嵌修订号、解压后的签名。
   不安装、不覆盖已有包。
 - `Scripts/test.sh`：设置 `DEVELOPER_DIR`（Xcode 27.2）后运行普通测试与隔离验证轮次；这是本机和 CI 唯一的测试入口。
-- M0 应用壳的 `--self-check` 打印 App 版本、构建号与检测到的 svn 可执行路径，不启动 svn、窗口或共享存储。
+- `--self-check` 打印 App 版本、构建号、Finder 扩展是否已内嵌与检测到的 svn 可执行路径，不启动 svn、窗口或共享存储。
 - 标识分两个阶段。**预览期（M1–M5）**：Bundle ID 为 `com.svndock.app.preview`，显示名称“SvnDock Preview”。
   App 标识、scheme、分期和显示名称由 `Config/Identity.xcconfig` 统一提供，扩展标识和通知名从 App 标识派生。
   M1–M4 不声明任何 URL scheme，不内嵌 Finder 扩展。M5 的预览版内嵌 Finder 扩展 `com.svndock.app.preview.finder`，

@@ -35,6 +35,7 @@ svndock_isolated /bin/bash -euo pipefail -c '
     opensAndNavigatesLargeMergeWithinMainActorBudget
     comparesFiftyThousandLinesWithinBudget
     generatesHundredThousandBadgeItemsWithinBudget
+    decodesAndIndexesHundredThousandItemsAndLooksUpBadgesWithinBudget
   )
   window_snapshots=(
     composerSnapshotsAndNativeCommitRangeControls
@@ -54,6 +55,7 @@ svndock_isolated /bin/bash -euo pipefail -c '
     capturesAndResolvesBinaryConflict
     capturesAndResolvesPropertyConflict
     capturesAndResolvesTreeConflict
+    capturesSixFinderBadges
   )
   separate_appearances=(
     capturesMissingSectionAndRevertLight
@@ -68,7 +70,10 @@ svndock_isolated /bin/bash -euo pipefail -c '
     capturesRecoveryBannersDark
     keepsTheNativeMergePanesWhenAdvancingToAnotherConflict
   )
-  runtime_checks=(actualFSEventsRepublishBadgesWithoutAWindowWithinThreeSeconds)
+  runtime_checks=(
+    actualFSEventsRepublishBadgesWithoutAWindowWithinThreeSeconds
+    keepsSharedDirectoryUntouchedForSixtyIdleSeconds
+  )
   # These native windows need fresh Swift Testing hosts on macOS 26.
   isolated_pattern="$(IFS="|"; echo "${window_snapshots[*]}|${separate_appearances[*]}|${runtime_checks[*]}|CompareWindowTests|sidebarWithFixtureCounts|historyPagesAndDetailsStayWithinMainActorBudget|opensAndNavigatesLargeMergeWithinMainActorBudget")"
   swift test --disable-sandbox "$@" --skip "$isolated_pattern"
@@ -117,7 +122,10 @@ svndock_isolated /bin/bash -euo pipefail -c '
       SVNDOCK_TEST_APPEARANCE="$appearance" run_isolated_test "$test" "$@"
     done
   done
-  for test in "${separate_appearances[@]}" "${runtime_checks[@]}"; do
+  for test in "${separate_appearances[@]}"; do
     run_isolated_test "$test" "$@"
+  done
+  for test in "${runtime_checks[@]}"; do
+    SVNDOCK_TEST_IDLE=1 run_isolated_test "$test" "$@"
   done
 ' svndock-test "$@"
