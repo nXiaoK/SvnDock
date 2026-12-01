@@ -72,7 +72,6 @@ public struct SvnClient: Sendable {
         let testing = ProcessInfo.processInfo.environment["SVNDOCK_TESTING"] == "1"
             || NSClassFromString("XCTestCase") != nil
             || CommandLine.arguments.contains { $0.hasSuffix(".xctest") }
-        precondition(!testing || configDirectory != nil, "Tests must inject a private SVN configuration")
         self.executableURL = executableURL
         self.configDirectory = configDirectory
         self.log = log
@@ -201,6 +200,7 @@ public struct SvnClient: Sendable {
         network: Bool = false, credentials: SvnCredentials? = nil, remember: Bool = false, username: String? = nil,
         onOutput: (@Sendable (ProcessOutputChunk) -> Void)? = nil
     ) async throws(SvnError) -> SvnInvocationResult {
+        precondition(!disablePasswordStores || configDirectory != nil, "Tests must inject a private SVN configuration")
         let configured = try configure(invocation, credentials: credentials, remember: remember, username: username)
         let id = UUID()
         let startedAt = Date()
@@ -261,8 +261,8 @@ public struct SvnClient: Sendable {
         return string.isEmpty ? nil : string
     }
 
-    private func configure(_ invocation: ProcessInvocation, credentials: SvnCredentials?,
-                           remember: Bool, username: String?) throws(SvnError) -> ProcessInvocation {
+    func configure(_ invocation: ProcessInvocation, credentials: SvnCredentials?,
+                   remember: Bool, username: String?) throws(SvnError) -> ProcessInvocation {
         var flags: [String] = []
         var input = invocation.standardInput
         if !invocation.arguments.contains("--non-interactive") { flags.append("--non-interactive") }

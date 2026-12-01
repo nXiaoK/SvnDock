@@ -4,6 +4,25 @@ import Testing
 import TestSupport
 
 struct SvnClientTests {
+    @Test func generatesDefaultConfigArgumentsForProductionAndPrivateArgumentsForTests() throws {
+        let sandbox = try Sandbox()
+        let tool = sandbox.root.appendingPathComponent("svn")
+        let log = DefaultSvnLog(directory: sandbox.paths.logs)
+        let repository = try #require(URL(string: "https://svn.example.test/fixture"))
+        let arguments = ["info", "--xml", "--", repository.absoluteString + "@HEAD"]
+        let defaultClient = SvnClient(executableURL: tool, log: log)
+        let fixtureClient = SvnClient(executableURL: tool, configDirectory: sandbox.configDirectory, log: log)
+        // Only prepare commands here. Running svn in tests requires a private configuration.
+        let invocation = defaultClient.invocation(arguments, directory: sandbox.root)
+        let production = try defaultClient.configure(invocation, credentials: nil, remember: false, username: nil)
+        let fixture = try fixtureClient.configure(invocation, credentials: nil, remember: false, username: nil)
+        #expect(production.arguments.contains("--non-interactive"))
+        #expect(!production.arguments.contains("--config-dir"))
+        #expect(fixture.arguments.contains("--config-dir"))
+        #expect(fixture.arguments.contains(sandbox.configDirectory.path))
+        #expect(try defaultClient.interactiveRepositoryInfo(at: repository) == [tool.path, "info", "--", arguments[3]])
+    }
+
     @Test func mapsStableCodesAndPrefersUnderlyingCauses() {
         let cases: [(Int, SvnError.Kind)] = [
             (155011, .outOfDate), (160028, .outOfDate), (170004, .outOfDate),

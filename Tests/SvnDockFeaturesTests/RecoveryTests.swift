@@ -149,7 +149,7 @@ struct RecoveryTests {
         #expect(help.server == "svn.example.test")
         var terminalCommand: String?
         await app.launchCertificateGuide(help) { terminalCommand = $0; return true }?.value
-        #expect(terminalCommand == "'svn' 'info' '--config-dir' 'locale'\\''s svn' '--' 'https://svn.example.test/fixture'")
+        #expect(terminalCommand == "'fixture'\\''s svn' 'info' '--' 'https://svn.example.test/fixture'")
         app.dismissRecoverySheet()
 
         for kind in [SvnError.Kind.executableMissing, .unsupportedVersion] {
@@ -284,6 +284,6 @@ private actor RecoveryWorkspace: WorkingCopyManaging, RepositorySigningIn, SvnTo
 
     func inspectTool() async throws -> (path: String, version: String) { ("/fixture/svn", "1.14.5") }
     func trustInstructions(for repository: URL) async throws -> [String] {
-        ["svn", "info", "--config-dir", "locale's svn", "--", repository.absoluteString]
+        ["fixture's svn", "info", "--", repository.absoluteString]
     }
 }

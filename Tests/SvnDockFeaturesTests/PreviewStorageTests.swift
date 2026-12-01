@@ -27,7 +27,7 @@ struct PreviewStorageTests {
         try draft.write(to: drafts)
         let paths = AppPaths(applicationSupport: support)
         let identity = SvnDockIdentity(appIdentifier: "org.example.fixture.preview", urlScheme: "fixture-preview", phase: .preview)
-        let app = AppModel(paths: paths, finderIdentity: identity)
+        let app = AppModel(paths: paths, svnConfigDirectory: sandbox.configDirectory, finderIdentity: identity)
         await app.start()
 
         #expect(app.selected?.id == id)
@@ -41,8 +41,8 @@ struct PreviewStorageTests {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         let commands = try log.split(separator: "\n").map { try decoder.decode(SvnLogEntry.self, from: Data($0.utf8)) }
-        let config = paths.state.appendingPathComponent("svn-config").path
-        #expect(files.fileExists(atPath: config))
+        let config = sandbox.configDirectory.path
+        #expect(!files.fileExists(atPath: paths.state.appendingPathComponent("svn-config").path))
         #expect(commands.contains { $0.command == "status" })
         #expect(commands.allSatisfy { $0.arguments.contains(config) })
     }

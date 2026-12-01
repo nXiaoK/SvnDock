@@ -54,18 +54,12 @@ public final class AppModel {
                             finderIdentity: SvnDockIdentity? = nil) {
         let subsystem = Bundle.main.bundleIdentifier ?? "SvnDock"
         let log = ActivityInvocationLog(sink: DefaultSvnLog(directory: paths.logs, subsystem: subsystem))
-        let config = svnConfigDirectory ?? paths.state.appendingPathComponent("svn-config", isDirectory: true)
-        let directory = config.deletingLastPathComponent()
         self.init(paths: paths, log: log, localCommitAuthor: localCommitAuthor, sharedChanges: sharedChanges,
                   fileEvents: fileEvents, finderIdentity: finderIdentity, session: SvnSession(configuring: { settings, previous in
-            if svnConfigDirectory == nil {
-                try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true,
-                                                        attributes: [.posixPermissions: 0o700])
-            }
-            return try await SvnClient.detect(configDirectory: config, log: log, directory: directory,
-                                             executableOverride: settings.executablePath,
-                                             networkTimeout: .seconds(settings.networkTimeoutSeconds),
-                                             retainingCredentialsFrom: previous)
+            try await SvnClient.detect(configDirectory: svnConfigDirectory, log: log,
+                                       executableOverride: settings.executablePath,
+                                       networkTimeout: .seconds(settings.networkTimeoutSeconds),
+                                       retainingCredentialsFrom: previous)
         }))
     }
 

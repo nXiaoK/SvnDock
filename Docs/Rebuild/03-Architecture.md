@@ -170,13 +170,14 @@ public enum CommitVerification: Sendable { case committed(revision: Int), notCom
 
 ### 3.6 凭据
 
-- 默认不传任何凭据，使用 svn 自己的缓存（钥匙串）。
+- 默认不传任何凭据，也不指定 `--config-dir`。正式版与命令行共用 `~/.subversion`，沿用缓存的登录、证书、
+  auto-props、全局忽略和代理设置。证书指引同样使用默认配置。
 - 登录：`svn info <仓库根> --username <u> --password-from-stdin --non-interactive`。
-  选择“记住”时指定钥匙串后端，并禁止 svn 回退到明文密码文件；不记住时加 `--no-auth-cache`，
+  选择“记住”时由 svn 写入钥匙串和 `~/.subversion/auth`，并禁止 svn 回退到明文密码文件；不记住时加 `--no-auth-cache`，
   并把凭据放进内存中的 `SessionCredentialStore`，此后对该仓库的网络命令都带 `--username` 与 `--password-from-stdin`。
 - 因为标准输入要留给密码，提交说明改为写入权限 0600 的私有临时文件并用 `--file` 传入，命令结束即删除。
 - 密码不出现在参数、环境变量、日志和任何持久化文件里。
-- 测试用 `svnserve` 加密码库在本机随机端口上跑真实认证，并用
+- 测试注入私有的 `--config-dir`，用 `svnserve` 加密码库在本机随机端口上跑真实认证，并用
   `--config-option config:auth:password-stores=` 禁用钥匙串，保证不写入用户钥匙串。
 
 ### 3.7 日志
@@ -322,6 +323,7 @@ BASE 的行尾符全部是同一种 X；工作文件的行尾符全部是另一�
   **M6b 切换**：维护者已批准恢复 `com.svndock.app`、`com.svndock.app.finder`、URL scheme `svndock` 和显示名称
   “SvnDock”，分期为 `production`。校验脚本要求正式标识，并拒绝预览标识。正式产物只在阻止 Launch Services
   登记的隔离环境中构建和运行 `--self-check`。系统中的切换和旧文件接管由维护者安装并启动正式包触发。
+  正式版不指定私有 SVN 配置目录，沿用 svn 的命令行配置（见 §3.6）。测试始终注入临时配置目录。
 - 删除：`build-local-signed-app.sh`、`build-release-app.sh`、`package-dist.sh`、`test-app-regressions.sh`、
   `test-finder-regressions.sh`、`check-test-registration.py` 及其辅助脚本；同步更新 `AGENTS.md` 中的脚本名。
 - CI（`.github/workflows/ci.yml`）：使用带 Xcode 27.2 的 runner；触发于 `main`、`rebuild/**` 的 push 和 PR；
