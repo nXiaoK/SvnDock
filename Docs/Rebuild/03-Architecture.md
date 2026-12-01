@@ -305,11 +305,15 @@ BASE 的行尾符全部是同一种 X；工作文件的行尾符全部是另一�
   不安装、不覆盖已有包。
 - `Scripts/test.sh`：设置 `DEVELOPER_DIR`（Xcode 27.2）后运行普通测试与隔离验证轮次；这是本机和 CI 唯一的测试入口。
 - M0 应用壳的 `--self-check` 打印 App 版本、构建号与检测到的 svn 可执行路径，不启动 svn、窗口或共享存储。
-- 标识分两个阶段。**预览期（M1–M4）**：Bundle ID 为 `com.svndock.app.preview`，显示名称“SvnDock Preview”，
-  不声明任何 URL scheme，不内嵌 Finder 扩展。这样预览版可以与维护者已安装的 0.5.0 并存，不会抢走 `svndock://`，
-  也不影响旧的 Finder 扩展。预览版只读取旧的 `registered-roots.json`，自己的数据只写入 `Shared/` 与 `State/`。
-  预览版为 svn 提供 `State/svn-config/`，单独记录到 `State/Logs/`，通过 `State/window.json` 记忆分栏而禁用系统窗口恢复。
-  **M5 起**恢复 `com.svndock.app` 与 `com.svndock.app.finder`、URL scheme `svndock`，并接管旧版本。
+- 标识分两个阶段。**预览期（M1–M5）**：Bundle ID 为 `com.svndock.app.preview`，显示名称“SvnDock Preview”。
+  M1–M4 不声明任何 URL scheme，不内嵌 Finder 扩展。M5 的预览版内嵌 Finder 扩展 `com.svndock.app.preview.finder`，
+  并声明 URL scheme `svndock-preview`。这些标识都与旧版本不同，系统不会用它们替换维护者已安装的 0.5.0 的扩展，
+  也不会抢走 `svndock://`；预览版的扩展由维护者在系统设置里手动启用来试用。
+  预览版只读取旧的 `registered-roots.json`，自己的数据只写入 `Shared/` 与 `State/`，不执行 05 §5 的旧文件清理。
+  预览版为 svn 提供 `State/svn-config/`（README 决定 7），单独记录到 `State/Logs/`，通过 `State/window.json` 记忆分栏而禁用系统窗口恢复。
+  **M6 切换**：恢复 `com.svndock.app` 与 `com.svndock.app.finder`、URL scheme `svndock`，执行旧文件清理并接管旧版本。
+  切换由维护者安装正式包触发。在此之前不得构建带正式标识的产物：磁盘上出现同标识、版本更高的扩展，
+  系统就可能在维护者不知情时用它替换正在使用的 0.5.0 扩展。
 - 删除：`build-local-signed-app.sh`、`build-release-app.sh`、`package-dist.sh`、`test-app-regressions.sh`、
   `test-finder-regressions.sh`、`check-test-registration.py` 及其辅助脚本；同步更新 `AGENTS.md` 中的脚本名。
 - CI（`.github/workflows/ci.yml`）：使用带 Xcode 27.2 的 runner；触发于 `main`、`rebuild/**` 的 push 和 PR；
