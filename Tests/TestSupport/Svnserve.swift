@@ -31,7 +31,8 @@ extension Fixture {
             throw TestCommandFailure(command: "svnserve", result: result)
         }
         do {
-            let number = try await firstEvent(in: ports)
+            // Starting the server is not a timed check. Leave room for a fully loaded parallel round.
+            let number = try await firstEvent(in: ports, timeout: .seconds(60))
             var address = URLComponents()
             address.scheme = "svn"
             address.host = "127.0.0.1"

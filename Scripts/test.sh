@@ -36,6 +36,7 @@ svndock_isolated /bin/bash -euo pipefail -c '
     comparesFiftyThousandLinesWithinBudget
     generatesHundredThousandBadgeItemsWithinBudget
     decodesAndIndexesHundredThousandItemsAndLooksUpBadgesWithinBudget
+    actualFSEventsRepublishBadgesWithoutAWindowWithinThreeSeconds
   )
   window_snapshots=(
     composerSnapshotsAndNativeCommitRangeControls

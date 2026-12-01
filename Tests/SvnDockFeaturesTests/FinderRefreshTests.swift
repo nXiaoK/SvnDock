@@ -77,8 +77,11 @@ struct FinderRefreshTests {
         let clock = ContinuousClock()
         let start = clock.now
         try base.write(to: file)
-        try await firstEvent(in: notifications.stream, timeout: .seconds(3))
+        // The event delay and the debounce use 2.5 of the 3 seconds on any machine. A loaded parallel
+        // round only has to see the update arrive. The isolated round asserts the budget.
+        try await firstEvent(in: notifications.stream, timeout: .seconds(30))
         let elapsed = start.duration(to: clock.now)
+        if PerformanceBudget.isIsolated { #expect(elapsed <= .seconds(3)) }
         let updated = try #require(location.readBadgeSnapshot(for: copy.id))
         #expect(updated.generatedAt > previous.generatedAt)
         #expect(!updated.items.contains { $0.path == path })
