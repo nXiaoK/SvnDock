@@ -1,0 +1,280 @@
+import Darwin
+import Foundation
+@testable import SvnKit
+import Testing
+import TestSupport
+
+struct WorkingCopyEngineWriteTests {
+    @Test func selectedCommitIncludesRequiredParentsAndPreservesOtherEdits() async throws {
+        let fixture = try await Sandbox().fixture(.unicode)
+        let engine = try makeWriteEngine(fixture)
+        let directory = try RelativePath("pending")
+        let first = try RelativePath("pending/selected@name.txt")
+        let second = try RelativePath("pending/unselected.txt")
+        try FileManager.default.createDirectory(at: fixture.file(directory), withIntermediateDirectories: false)
+        try Data("one\n".utf8).write(to: fixture.file(first))
+        try Data("two\n".utf8).write(to: fixture.file(second))
+        try await engine.add([directory])
+        let outcome = await engine.commit(.init(paths: [first], message: "selected fixture add", author: "fixture"))
+        guard case let .committed(revision) = outcome else { Issue.record("\(outcome)"); return }
+        #expect(revision == 2)
+        let detail = try await engine.revision(revision)
+        #expect(Set(detail.entry.changedPaths.map(\.path)) == ["/pending", "/pending/selected@name.txt"])
+        let entries = try await engine.status().entries
+        #expect(entries.first { $0.relativePath == second }?.status == .added)
+        #expect(entries.contains { $0.status == .modified })
+    }
+
+    @Test func outOfDateIsADefiniteFailure() async throws {
+        let fixture = try await Sandbox().fixture(.incoming)
+        let engine = try makeWriteEngine(fixture)
+        let outcome = await engine.commit(.init(paths: [try RelativePath("docs/page0.md")], message: "stale fixture",
+                                                author: "fixture"))
+        guard case let .failed(error) = outcome else { Issue.record("\(outcome)"); return }
+        #expect(error.kind == .outOfDate)
+    }
+
+    @Test func missingDeletionAndRevertUseTheVerifiedScheduleAndDepth() async throws {
+        let fixture = try await Sandbox().fixture(.missing)
+        let engine = try makeWriteEngine(fixture)
+        let directory = try RelativePath("lib/vendor")
+        let pending = try RelativePath("pending.txt")
+        await withSvnError(.changedOnDisk) { try await engine.scheduleDelete([pending]) }
+        try await engine.scheduleDelete([directory])
+        let entries = try await engine.status().entries
+        #expect(entries.first { $0.relativePath == directory }?.status == .deleted)
+        try await engine.revert(.init(paths: [directory, pending]))
+        #expect(FileManager.default.fileExists(atPath: fixture.workingCopy.appendingPathComponent("lib/vendor/pkg00/module00.py").path))
+        #expect(try await engine.status().entries.isEmpty)
+        try await engine.cleanup()
+    }
+
+    @Test func upgradesOnlyWhenSVNReportsAnUnsupportedFormatAndRechecksTheRoot() async throws {
+        let fixture = try await Sandbox().fixture(.unicode)
+        let runner = UpgradeFixtureRunner()
+        let log = DefaultSvnLog(directory: fixture.sandbox.paths.logs)
+        let client = try makeClient(fixture.sandbox, log: log, runner: runner)
+        let engine = WorkingCopyEngine(root: fixture.workingCopy, id: UUID(), client: client)
+        let localEdit = fixture.workingCopy.appendingPathComponent("at@sign.txt")
+        let bytes = try Data(contentsOf: localEdit)
+        try await engine.upgrade()
+        try await engine.upgrade()
+        #expect(try await engine.info().revision == 1)
+        #expect(await log.entries().map(\.command) == ["info", "upgrade", "info", "info", "info"])
+        #expect(try Data(contentsOf: localEdit) == bytes)
+    }
+
+    @Test func ignoreAndShallowDirectoryRevertPreserveUnrelatedChildren() async throws {
+        let fixture = try await Sandbox().fixture(.incoming)
+        let engine = try makeWriteEngine(fixture)
+        let docs = try RelativePath("docs")
+        let target = try RelativePath("docs/temp[1].tmp")
+        let sibling = try RelativePath("docs/temp1.tmp")
+        try Data("new\n".utf8).write(to: fixture.file(target))
+        try Data("leave\n".utf8).write(to: fixture.file(sibling))
+        try await engine.ignore(.init(path: target, scope: .item))
+        let entries = try await engine.status(includeIgnored: true).entries
+        #expect(entries.first { $0.relativePath == target }?.status == .ignored)
+        #expect(entries.first { $0.relativePath == sibling }?.status == .unversioned)
+        try await engine.revert(.init(paths: [docs]))
+        let reverted = try await engine.status().entries
+        #expect(reverted.first { $0.path == "docs/page0.md" }?.status == .modified)
+        #expect(reverted.first { $0.relativePath == target }?.status == .unversioned)
+        await withSvnError(.changedOnDisk) { try await engine.revert(.init(paths: [docs])) }
+    }
+
+    @Test func checkoutUpdateAndReverseMergeReportChangedItems() async throws {
+        let fixture = try await Sandbox().fixture(.incoming)
+        let log = DefaultSvnLog(directory: fixture.sandbox.paths.logs)
+        let client = try makeClient(fixture.sandbox, log: log)
+        let destination = fixture.sandbox.root.appendingPathComponent("new-checkout")
+        let root = try await WorkingCopyEngine.checkout(.init(repository: fixture.repository, destination: destination,
+                                                               revision: .number(1)), client: client)
+        let engine = WorkingCopyEngine(root: root, id: UUID(), client: client)
+        #expect(try await engine.info().revision == 1)
+        let result = try await engine.update(to: .head)
+        #expect(result.revision == 2)
+        #expect(result.items.contains { $0.path.value == "docs/page0.md" && $0.action == .updated })
+        #expect(result.items.contains { $0.path.value == "docs/page9.md" && $0.action == .added })
+        #expect(result.items.contains { $0.path.value == "docs/page5.md" && $0.action == .deleted })
+        let reverse = try await engine.reverseMerge(revision: 2)
+        #expect(reverse.items.contains { $0.path.value == "docs/page9.md" && $0.action == .deleted })
+        #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("docs/page5.md").path))
+    }
+
+    @Test func hunkWritesAndUndoValidateExpectedBytesAndPreserveMetadata() async throws {
+        let fixture = try await Sandbox().fixture(.unicode)
+        let engine = try makeWriteEngine(fixture)
+        let path = try RelativePath("at@sign.txt")
+        let file = fixture.file(path)
+        let original = try Data(contentsOf: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o640], ofItemAtPath: file.path)
+        #expect(file.path.withCString { setxattr($0, "com.example.fixture", [0x76], 1, 0, 0) } == 0)
+        let token = try await engine.revertHunk(.init(path: path, expected: original, range: 1..<2,
+                                                      replacement: Data("1".utf8)))
+        #expect(try Data(contentsOf: file) == Data("v1\n".utf8))
+        #expect((try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int) == 0o640)
+        #expect(file.path.withCString { getxattr($0, "com.example.fixture", nil, 0, 0, 0) } == 1)
+        try await engine.undo(token)
+        #expect(try Data(contentsOf: file) == original)
+        await withSvnError(.changedOnDisk) { try await engine.undo(token) }
+    }
+
+    @Test func resolvesAllFourKindsAndRechecksTheWorkingCopy() async throws {
+        let fixture = try await Sandbox().fixture(.conflicts)
+        let engine = try makeWriteEngine(fixture)
+        let text = try RelativePath("src/Invoice.java")
+        let source = try await engine.fileConflict(at: text)
+        try await engine.resolve(.init(path: text, choice: .merged(source, result: try #require(source.mine.bytes))))
+        try await engine.resolve(.init(path: RelativePath("assets/logo.bin"), choice: .accept(.theirsFull)))
+        try await engine.resolve(.init(path: RelativePath("config/app.properties"), choice: .properties([
+            .init(name: "owner", value: "team-merged")
+        ])))
+        try await engine.resolve(.init(path: RelativePath("src/Removed.java"), choice: .accept(.working)))
+        let remaining = try await engine.status().entries
+        #expect(!remaining.contains { $0.status == .conflicted || $0.propertyStatus == .conflicted || $0.isTreeConflicted })
+        let property = try await fixture.svn(["propget", "--strict", "owner", "--", "config/app.properties"])
+        #expect(property.standardOutputString == "team-merged")
+    }
+
+    @Test func preservesRepositoryCRLFAndRestoresExactWorkingBytes() async throws {
+        struct Expected: Decodable { let contentChanged: [String] }
+        let fixture = try await Sandbox().fixture(.eolNoise, small: true)
+        let engine = try makeWriteEngine(fixture)
+        let expected: Expected = try fixture.expected()
+        let path = try RelativePath(try #require(expected.contentChanged.first))
+        let working = try Data(contentsOf: fixture.file(path))
+        let outcome = await engine.commit(.init(paths: [path], message: "preserve fixture line endings",
+                                                author: "fixture", keepRepositoryLineEndings: true))
+        guard case let .committed(revision) = outcome else { Issue.record("\(outcome)"); return }
+        let committed = try await engine.content(of: .init(repositoryRoot: fixture.repository, path: path,
+                                                             revision: .number(revision)))
+        #expect(committed.contains(0x0d))
+        #expect(committed.indices.filter { committed[$0] == 0x0a }.allSatisfy {
+            $0 > committed.startIndex && committed[$0 - 1] == 0x0d
+        })
+        #expect(String(decoding: committed, as: UTF8.self).replacingOccurrences(of: "\r\n", with: "\n") ==
+                String(decoding: working, as: UTF8.self))
+        let diff = try await fixture.svn(["diff", "--internal-diff", "-x", "-u", "-c", String(revision),
+                                          "--", path.value])
+        let lines = diff.standardOutput.split(separator: 0x0a).map { String(decoding: $0, as: UTF8.self) }
+        #expect(lines.filter { $0.hasPrefix("+") && !$0.hasPrefix("+++") }.count == 1)
+        #expect(lines.filter { $0.hasPrefix("-") && !$0.hasPrefix("---") }.count == 1)
+        #expect(try Data(contentsOf: fixture.file(path)) == working)
+    }
+
+    @Test func startupRecoversJournalAndRetainsBackupForAnExternalEdit() async throws {
+        let fixture = try await Sandbox().fixture(.unicode)
+        let id = UUID()
+        let engine = try makeWriteEngine(fixture, id: id)
+        let uuid = try #require(try await engine.info().repositoryUUID)
+        let journal = LineEndingJournal(directory: fixture.journal, workingCopyID: id, repositoryUUID: uuid,
+                                        root: fixture.workingCopy)
+        let recoverable = try RelativePath("at@sign.txt")
+        let edited = try RelativePath("semi;colon.txt")
+        let first = try Data(contentsOf: fixture.file(recoverable))
+        let second = try Data(contentsOf: fixture.file(edited))
+        _ = try journal.prepare(path: recoverable, original: first, replacement: Data("v2\r\n".utf8))
+        _ = try journal.prepare(path: edited, original: second, replacement: Data("v2\r\n".utf8))
+        let external = Data("external edit\n".utf8)
+        try external.write(to: fixture.file(edited))
+        let reopened = try makeWriteEngine(fixture, id: id)
+        let recovered = try await reopened.recoverLineEndings()
+        #expect(recovered.count == 2)
+        #expect(recovered.first { $0.path == recoverable }?.outcome == .restored)
+        let retained = try #require(recovered.first { $0.path == edited })
+        #expect(retained.outcome == .backupRetained)
+        #expect(try Data(contentsOf: #require(retained.backup)) == second)
+        #expect(try Data(contentsOf: fixture.file(recoverable)) == first)
+        #expect(try Data(contentsOf: fixture.file(edited)) == external)
+        #expect(try await reopened.recoverLineEndings().isEmpty)
+    }
+
+    @Test(arguments: ["pre-commit", "post-commit"])
+    func verifiesAnInterruptedTransaction(_ hook: String) async throws {
+        let fixture = try await Sandbox().fixture(.unicode)
+        let engine = try makeWriteEngine(fixture)
+        let hooks = fixture.repository.appendingPathComponent("hooks")
+        let hookFile = hooks.appendingPathComponent(hook)
+        let fifo = hooks.appendingPathComponent("signal")
+        #expect(mkfifo(fifo.path, 0o600) == 0)
+        let script = """
+        #!/bin/sh
+        printf ready > "$(dirname "$0")/signal"
+        exec /bin/sleep 30
+        """
+        try Data(script.utf8).write(to: hookFile)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: hookFile.path)
+
+        let (events, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let notification = Task {
+            _ = try await ProcessRunner().run(.init(executableURL: URL(fileURLWithPath: "/bin/cat"),
+                                                     arguments: [fifo.path], currentDirectoryURL: hooks)) { chunk in
+                if chunk.stream == .standardOutput { signal.yield(()) }
+            }
+        }
+        let path = try RelativePath("at@sign.txt")
+        let request = CommitRequest(paths: [path], message: "interrupted fixture", author: "fixture")
+        let commit = Task { await engine.commit(request) }
+        defer { notification.cancel(); commit.cancel() }
+        _ = try await firstEvent(in: events)
+        commit.cancel()
+        guard case .uncertain = await commit.value else { Issue.record("Expected uncertain transaction"); return }
+        try await notification.value
+        guard case .uncertain = await engine.commit(request) else {
+            Issue.record("An unresolved request must not be sent again")
+            return
+        }
+        let result = await engine.verifyUncertainCommit(request, since: 1)
+        #expect(result == (hook == "post-commit" ? .committed(revision: 2) : .notCommitted))
+    }
+
+    @Test func sessionLoginEnablesAuthenticatedCheckoutHistoryAndCommit() async throws {
+        let fixture = try await Sandbox().fixture(.unicode)
+        let log = DefaultSvnLog(directory: fixture.sandbox.paths.logs)
+        let client = try makeClient(fixture.sandbox, log: log)
+        try await fixture.withSvnserve { repository in
+            _ = try await client.login(at: repository, credentials: .init(username: "fixture", password: "fixture-password"),
+                                       remember: false, directory: fixture.sandbox.root)
+            let request = CheckoutRequest(repository: repository, destination: fixture.sandbox.root.appendingPathComponent("authenticated"))
+            let root = try await WorkingCopyEngine.checkout(request, client: client)
+            let engine = WorkingCopyEngine(root: root, id: UUID(), client: client)
+            #expect(try await engine.log(.init()).entries.map(\.revision) == [1])
+            let path = try RelativePath("at@sign.txt")
+            try Data("authenticated edit\n".utf8).write(to: root.appendingPathComponent(path.value))
+            let outcome = await engine.commit(.init(paths: [path], message: "session fixture"))
+            guard case .committed(revision: 2) = outcome else { Issue.record("\(outcome)"); return }
+            #expect(try await engine.log(.init()).entries.first?.author == "fixture")
+        }
+        let entries = await log.entries()
+        let command = try #require(entries.first { $0.command == "commit" })
+        #expect(command.arguments.contains("--password-from-stdin"))
+        #expect(command.arguments.contains("<private file>"))
+        #expect(!command.arguments.contains("fixture-password"))
+    }
+}
+
+private actor UpgradeFixtureRunner: ProcessRunning {
+    private var needsUpgrade = true
+
+    func run(_ invocation: ProcessInvocation) async throws -> ProcessResult {
+        if invocation.arguments.first == "info", needsUpgrade {
+            return .init(terminationStatus: 1, terminationReason: .exit, standardOutput: Data(),
+                         standardError: Data("svn: E155036: Fixture format requires upgrade\n".utf8))
+        }
+        let result = try await ProcessRunner().run(invocation)
+        if invocation.arguments.first == "upgrade", result.succeeded { needsUpgrade = false }
+        return result
+    }
+}
+
+private extension Fixture {
+    func file(_ path: RelativePath) -> URL { workingCopy.appendingPathComponent(path.value) }
+    var journal: URL { sandbox.paths.state.appendingPathComponent("eol-journal", isDirectory: true) }
+}
+
+private func makeWriteEngine(_ fixture: Fixture, id: UUID = UUID()) throws -> WorkingCopyEngine {
+    try WorkingCopyEngine(root: fixture.workingCopy, id: id,
+                          client: makeClient(fixture.sandbox, log: DefaultSvnLog(directory: fixture.sandbox.paths.logs)),
+                          journalDirectory: fixture.journal)
+}

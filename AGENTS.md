@@ -1,5 +1,25 @@
 # Project instructions
 
+## Project design and verification
+
+- Read `Docs/Rebuild/README.md` before changing the app and follow R1-R10.
+  It links the product, architecture, comparison, and Finder specifications.
+  The implementation is in `Sources/` and the application targets are in `App/`.
+- Never run write operations against real working copies and never touch real
+  user data: `~/Library/Application Support/SvnDock`, `~/Library/Preferences`,
+  `~/.subversion`, Keychain items, `/Applications`, Finder or `pluginkit` state.
+  Tests and manual checks use disposable fixtures created by
+  `Scripts/fixtures/make-fixtures.py` inside temporary directories.
+- Run the applicable acceptance checks in `Docs/Rebuild/06-Plan.md` and capture
+  the specified offscreen window snapshots for UI changes. Report unrun checks.
+- The rebuild remains on `rebuild/v1` until the maintainer integrates it.
+  Archived implementation references can be checked in Git history.
+- Production builds are isolated from Launch Services registration. During
+  automated verification, run the built app only with `--self-check` inside
+  that isolation. Installation and Finder extension activation are manual.
+- Run tests through `Scripts/test.sh` and build through `Scripts/build.sh`.
+  When replacing a build or test script, update these names in the same commit.
+
 ## Automatic Git commits
 
 - After resolving each issue or completing a coherent requested change, run the
@@ -30,14 +50,14 @@
   Then package the committed source and push the completed work without asking
   for confirmation. For multiple related changes in one task, package the final
   revision and perform one push after all relevant checks succeed.
-- Use `Scripts/package-dist.sh` for the current Mac architecture. It builds
-  committed source through `build-release-app.sh`, creates
+- Use `Scripts/package.sh` for the current Mac architecture. It builds
+  committed source through `Scripts/build.sh`, creates
   `dist/SvnDock-<version>-<revision>-<arch>/` with the App, a `ditto` ZIP,
-  `SHA256SUMS` and source metadata, and verifies the package. Use an isolated
+  `SHA256SUMS` and `package.json`, and verifies the package. Use an isolated
   clean checkout when unrelated changes are present. Preserve existing packages
-  and never commit build artifacts. Package cleanup is opt-in: use `--keep N`
-  only when the user asks to remove older packages.
-- Check the package's architecture, App and Finder extension signatures, and
+  and never commit build artifacts.
+- Version tags run the Release tests and package the exact tagged commit in CI.
+- Check the package's architecture, App and any embedded Finder extension signatures, and
   embedded source revision. Verify the ZIP can be extracted with its App
   signature intact. Package the intended committed code only; preserve unrelated
   uncommitted changes and use an isolated checkout when needed. Rebuild if the
