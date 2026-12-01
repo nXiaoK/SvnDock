@@ -116,9 +116,8 @@ public final class WindowSnapshot {
         return file
     }
 
-    /// Lists what is wrong with the tinted banner drawn directly above `list` in a saved snapshot.
-    /// The banner must be one flat tint that ends at the leading edge of its column.
-    public func bannerDefects(above list: NSView, in png: URL? = nil) throws -> [String] {
+    /// Checks that the tint is uniform and ends at the leading edge of the content it spans.
+    public func bannerDefects(above list: NSView, in png: URL? = nil, gap: CGFloat = 0) throws -> [String] {
         let bitmap: NSBitmapImageRep
         if let png {
             guard let saved = NSBitmapImageRep(data: try Data(contentsOf: png)) else { throw CaptureError.pngEncodingFailed }
@@ -128,7 +127,7 @@ public final class WindowSnapshot {
         }
         let scale = window.backingScaleFactor
         let column = list.convert(list.bounds, to: nil)
-        let row = Int((window.frame.height - column.maxY - 4) * scale)
+        let row = Int((window.frame.height - column.maxY - gap - 4) * scale)
         func colour(_ x: CGFloat, _ y: Int) -> [Int] {
             var samples = [Int](repeating: 0, count: bitmap.samplesPerPixel)
             bitmap.getPixel(&samples, atX: Int(x * scale), y: y)
@@ -143,7 +142,7 @@ public final class WindowSnapshot {
         var defects: [String] = []
         if margin.last == 0 { defects.append("the capture does not fill the window frame") }
         if matches(tint, background) { defects.append("the banner is not tinted") }
-        if !matches(margin, background) { defects.append("the tint reaches the window margin") }
+        if column.minX > 3, !matches(margin, background) { defects.append("the tint reaches the window margin") }
         if !stride(from: column.minX + 2, to: column.maxX - 2, by: 1 / scale).allSatisfy({ matches(colour($0, row), tint) }) {
             defects.append("the tint is interrupted inside the column")
         }

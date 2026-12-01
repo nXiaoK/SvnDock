@@ -219,11 +219,13 @@ final class GridTextView: NSTextView {
                 let width = (label as NSString).size(withAttributes: attrs).width
                 let x = max(visible.minX + DesignMetrics.small, visible.midX - width / 2)
                 let height = (label as NSString).size(withAttributes: attrs).height
+                let symbol = NSImage.SymbolConfiguration(pointSize: DesignType.secondarySize, weight: .medium)
+                    .applying(.init(paletteColors: [.secondaryLabelColor]))
                 if let image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?
-                    .withSymbolConfiguration(.init(pointSize: DesignType.secondarySize, weight: .medium)) {
+                    .withSymbolConfiguration(symbol) {
                     let icon = NSRect(x: x - image.size.width - DesignMetrics.tight, y: frame.midY - image.size.height / 2,
                                       width: image.size.width, height: image.size.height)
-                    image.draw(in: icon, from: .zero, operation: .sourceOver, fraction: 0.7, respectFlipped: true, hints: nil)
+                    image.draw(in: icon, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
                 }
                 (label as NSString).draw(at: NSPoint(x: x, y: frame.midY - height / 2), withAttributes: attrs)
             }

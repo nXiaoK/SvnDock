@@ -62,5 +62,13 @@ struct MergeEditingWindowTests {
         #expect(editors.count == 3)
         #expect(editors.filter { $0.text.isEditable }.count == 1)
         #expect(editors.allSatisfy { panes.bounds.contains($0.frame) })
+
+        let save = try #require(copy.saveConflict())
+        await save.value
+        let problem = try #require(model.saveProblem)
+        #expect(MergeCopy.saveProblem(problem) == "结果中仍有冲突标记。请删除它们后再保存。")
+        await window.layout()
+        let gap = DesignMetrics.comparePaneHeaderHeight + DesignMetrics.paneSeparator
+        #expect(try window.bannerDefects(above: panes, gap: gap).isEmpty)
     }
 }
