@@ -14,7 +14,7 @@ struct MixedConflictWindowTests {
         let path = ChangePath("notes.txt")
         copy.showConflict(path)
         await copy.conflict.waitForDescription()
-        #expect(Set(copy.conflict.description?.sources.map(\.kind) ?? []) == [.text, .property])
+        #expect(copy.conflict.description?.sources.map(\.kind) == [.text, .property])
         copy.openConflictResolution()
         await copy.merge.waitForContent()
         #expect(copy.merge.conflictProgress?.current == 1)

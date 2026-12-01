@@ -251,7 +251,11 @@ public actor WorkingCopyEngine {
         } else {
             files = nil
         }
-        let property = try info.propertyConflictPath.map { try Self.conflictFile($0, beside: path, root: root) }
+        let property = try info.propertyConflictPath.flatMap { raw -> URL? in
+            let reported = try Self.conflictFile(raw, beside: path, root: root)
+            // SVN 1.14 can report the incoming text copy as the property reject file.
+            return [files?.base, files?.mine, files?.theirs].contains(reported) ? nil : reported
+        }
         return .init(path: path, kinds: kinds, sources: sources, fileArtifacts: files, propertyArtifact: property)
     }
 

@@ -12,7 +12,7 @@ extension WorkingCopyEngine {
         for batch in Self.targetBatches(victims.sorted { $0.value.utf8.lexicographicallyPrecedes($1.value.utf8) }) {
             for info in try await client.info(at: batch, in: copy)
                 where info.workingCopyRootURL.map(Self.physicalPath) == root {
-                for raw in [info.conflictBasePath, info.textConflictFiles?.minePath,
+                for raw in [info.conflictBasePath, info.conflictMinePath ?? info.textConflictFiles?.minePath,
                             info.conflictTheirsPath, info.propertyConflictPath].compactMap({ $0 }) {
                     if let path = try? RelativePath(resolver.relativePath(raw)), path != .root, !victims.contains(path) {
                         artifacts.insert(path)
@@ -144,10 +144,12 @@ extension WorkingCopyEngine {
     func validatePropertyEdits(_ snapshot: PropertyConflictSnapshot, edits: [ConflictResolution.Property],
                                at path: RelativePath) async throws {
         guard edits.count == snapshot.items.count, Set(edits.map(\.name)) == Set(snapshot.items.map(\.name)),
-              let artifact = snapshot.description.propertyArtifact,
-              try observeConflictArtifact(artifact, limit: Self.conflictPreviewByteLimit) == snapshot.artifact,
               try await propertyIndex(at: path, base: false).mapValues(\.bytes) == snapshot.working
         else { throw SvnError(kind: .changedOnDisk, paths: [path]) }
+        if let artifact = snapshot.description.propertyArtifact,
+           try observeConflictArtifact(artifact, limit: Self.conflictPreviewByteLimit) != snapshot.artifact {
+            throw SvnError(kind: .changedOnDisk, paths: [path])
+        }
     }
 
     private func resolveTree(_ snapshot: TreeConflictSnapshot, choice: ConflictResolution.TreeStrategy,

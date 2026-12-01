@@ -288,6 +288,7 @@ public struct SVNInfo: Codable, Hashable, Sendable {
     public let propertyConflictPath: String?
     public let conflictBasePath: String?
     public let conflictTheirsPath: String?
+    public let conflictMinePath: String?
 
     public init(
         path: String,
@@ -304,7 +305,8 @@ public struct SVNInfo: Codable, Hashable, Sendable {
         conflictSources: [SVNConflictSource]? = nil,
         propertyConflictPath: String? = nil,
         conflictBasePath: String? = nil,
-        conflictTheirsPath: String? = nil
+        conflictTheirsPath: String? = nil,
+        conflictMinePath: String? = nil
     ) {
         self.path = path
         self.kind = kind
@@ -321,6 +323,7 @@ public struct SVNInfo: Codable, Hashable, Sendable {
         self.propertyConflictPath = propertyConflictPath
         self.conflictBasePath = conflictBasePath
         self.conflictTheirsPath = conflictTheirsPath
+        self.conflictMinePath = conflictMinePath
     }
 }
 

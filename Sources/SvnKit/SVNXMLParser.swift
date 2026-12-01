@@ -590,9 +590,12 @@ private final class InfoXMLDelegate: NSObject, XMLParserDelegate {
             currentInfo?.propertyConflictPath = text.nilIfEmpty
         case "conflict", "tree-conflict":
             if let conflict = currentConflict {
-                currentInfo?.conflictSources.append(.init(kind: conflict.kind, operation: conflict.operation,
-                                                          action: conflict.action, reason: conflict.reason,
-                                                          base: conflict.base, incoming: conflict.incoming))
+                let source = SVNConflictSource(kind: conflict.kind, operation: conflict.operation,
+                                               action: conflict.action, reason: conflict.reason,
+                                               base: conflict.base, incoming: conflict.incoming)
+                if currentInfo?.conflictSources.contains(source) == false {
+                    currentInfo?.conflictSources.append(source)
+                }
             }
             currentConflict = nil
         case "schedule":
@@ -638,7 +641,8 @@ private final class InfoXMLDelegate: NSObject, XMLParserDelegate {
                     conflictSources: pending.conflictSources.isEmpty ? nil : pending.conflictSources,
                     propertyConflictPath: pending.propertyConflictPath,
                     conflictBasePath: pending.conflictBasePath,
-                    conflictTheirsPath: pending.conflictTheirsPath
+                    conflictTheirsPath: pending.conflictTheirsPath,
+                    conflictMinePath: pending.conflictMinePath
                 ))
             }
             currentInfo = nil

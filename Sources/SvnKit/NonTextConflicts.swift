@@ -19,7 +19,7 @@ public struct PropertyConflictSnapshot: Sendable {
     public let description: ConflictDescription
     public let items: [Item]
     let working: [String: Data]
-    let artifact: ConflictFileObservation
+    let artifact: ConflictFileObservation?
 }
 
 public struct TreeConflictSnapshot: Sendable {
@@ -64,9 +64,10 @@ extension WorkingCopyEngine {
 
     func observePropertyConflict(_ description: ConflictDescription, in root: SVNInfo) async throws -> PropertyConflictSnapshot {
         let path = description.path
-        guard let source = description.sources.first(where: { $0.kind == .property }), let artifact = description.propertyArtifact,
+        guard let source = description.sources.first(where: { $0.kind == .property }),
+              description.propertyArtifact != nil || description.kinds.count > 1,
               let repository = root.repositoryRootURL else { throw SvnError(kind: .changedOnDisk, paths: [path]) }
-        let report = try observeConflictArtifact(artifact, limit: Self.conflictPreviewByteLimit)
+        let report = try description.propertyArtifact.map { try observeConflictArtifact($0, limit: Self.conflictPreviewByteLimit) }
         let mine = try await propertyIndex(at: path, base: false)
         let credentials = await client.session.credential(for: repository)
         let before = try await propertyIndex(source.base, repository: repository, credentials: credentials)

@@ -20,6 +20,17 @@ final class SVNXMLParserTests: XCTestCase {
         XCTAssertNil(infos.last?.textConflictFiles)
     }
 
+    func testInfoPreservesPartialConflictPathsAndDeduplicatesSources() throws {
+        let mine = "/tmp/wc/file.mine"
+        let text = "<conflict type=\"text\" operation=\"update\"><prev-wc-file>\(mine)</prev-wc-file></conflict>"
+        let property = "<conflict type=\"property\" operation=\"update\"/>"
+        let xml = "<info><entry path=\"file\" kind=\"file\">\(text)\(property)\(text)\(property)</entry></info>"
+        let info = try XCTUnwrap(SVNXMLParser.parseInfos(Data(xml.utf8)).first)
+        XCTAssertNil(info.textConflictFiles)
+        XCTAssertEqual(info.conflictMinePath, mine)
+        XCTAssertEqual(info.conflictSources?.map(\.kind), [.text, .property])
+    }
+
     func testNodeKindDescribesSymlinkInsteadOfItsDestination() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("SvnDock-kinds-\(UUID())")
         try FileManager.default.createDirectory(at: root.appendingPathComponent("directory"), withIntermediateDirectories: true)
