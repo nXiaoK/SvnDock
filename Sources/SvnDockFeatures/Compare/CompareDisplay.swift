@@ -62,6 +62,10 @@ public struct CompareDisplay: Sendable {
     public struct Column: Sendable {
         public let side: Side
         public let cells: [Cell]
+
+        public func rows(_ range: Range<Int>) -> Self {
+            .init(side: side, cells: Array(cells[range]))
+        }
     }
 
     public struct Anchor: Sendable, Equatable {

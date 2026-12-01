@@ -63,6 +63,8 @@ final class GridTextView: NSTextView {
     var onExpand: ((Int, Int?) -> Void)?
     var onRowClick: ((Int) -> Void)?
     var onRowEdit: ((Int) -> Void)?
+    var canCollapse: ((Int) -> Bool)?
+    var onCollapse: ((Int) -> Void)?
     var hatchOrigin: CGFloat = 0
 
     var logicalRowCount: Int { cells.count }
@@ -108,6 +110,81 @@ final class GridTextView: NSTextView {
         layoutWidth = 0
         prepared.container.textView = self
         setSelectedRange(NSRange(location: 0, length: 0))
+        needsDisplay = true
+    }
+
+    func updateMergeRows(_ updates: [MergeDisplay.RowUpdate], text: [PreparedGridText], column: CompareDisplay.Column) {
+        let oldRanges = ranges
+        let oldLength = storage.length
+        var nextRanges: [NSRange] = []
+        nextRanges.reserveCapacity(column.cells.count)
+        var edits: [(range: NSRange, replacement: NSAttributedString)] = []
+        var oldRow = 0
+        var offset = 0
+        for (update, fragment) in zip(updates, text) {
+            nextRanges.append(contentsOf: oldRanges[oldRow..<update.before.lowerBound].map { $0.offset(by: offset) })
+            let start = oldRanges[update.before.lowerBound].location
+            let end = update.before.upperBound < oldRanges.count ? oldRanges[update.before.upperBound].location : oldLength
+            nextRanges.append(contentsOf: fragment.ranges.map { $0.offset(by: start + offset) })
+
+            // Keep the common text at the edges of a block in TextKit. A decision often only
+            // removes the controls above otherwise identical source text.
+            let original = storage.string as NSString
+            let replacement = fragment.storage.string as NSString
+            var prefix = 0
+            let common = min(end - start, replacement.length)
+            while prefix < common, original.character(at: start + prefix) == replacement.character(at: prefix) {
+                prefix += 1
+            }
+            var suffix = 0
+            while suffix < common - prefix,
+                  original.character(at: end - suffix - 1) == replacement.character(at: replacement.length - suffix - 1) {
+                suffix += 1
+            }
+            // Avoid splitting a surrogate pair or joining grapheme clusters across an edit boundary.
+            if prefix < common, prefix > 0 {
+                prefix = original.rangeOfComposedCharacterSequence(at: start + prefix).location - start
+            }
+            if suffix > 0, end - suffix < original.length {
+                let boundary = original.rangeOfComposedCharacterSequence(at: end - suffix)
+                if boundary.location != end - suffix { suffix = max(0, end - NSMaxRange(boundary)) }
+            }
+            let removed = NSRange(location: start + prefix, length: end - start - prefix - suffix)
+            let inserted = NSRange(location: prefix, length: replacement.length - prefix - suffix)
+            if removed.length > 0 || inserted.length > 0 {
+                edits.append((removed, fragment.storage.attributedSubstring(from: inserted)))
+            }
+            offset += fragment.storage.length - (end - start)
+            oldRow = update.before.upperBound
+            neededWidth = max(neededWidth, fragment.neededWidth)
+        }
+        nextRanges.append(contentsOf: oldRanges[oldRow...].map { $0.offset(by: offset) })
+        let selection = selectedRanges
+        if !edits.isEmpty {
+            storage.beginEditing()
+            for edit in edits.reversed() { storage.replaceCharacters(in: edit.range, with: edit.replacement) }
+            storage.endEditing()
+        }
+        cells = column.cells
+        ranges = nextRanges
+        if !edits.isEmpty {
+            func translate(_ index: Int) -> Int {
+                var delta = 0
+                for edit in edits {
+                    if index < edit.range.location { break }
+                    if index < NSMaxRange(edit.range) {
+                        return edit.range.location + delta + min(index - edit.range.location, edit.replacement.length)
+                    }
+                    delta += edit.replacement.length - edit.range.length
+                }
+                return index + delta
+            }
+            selectedRanges = selection.map { value in
+                let range = value.rangeValue
+                let start = translate(range.location)
+                return NSValue(range: NSRange(location: start, length: translate(NSMaxRange(range)) - start))
+            }
+        }
         needsDisplay = true
     }
 
@@ -253,6 +330,12 @@ final class GridTextView: NSTextView {
                 item.target = self
                 item.tag = row
                 menu.insertItem(item, at: 0)
+                if canCollapse?(row) == true {
+                    let collapse = NSMenuItem(title: "折叠未更改行", action: #selector(collapseMergeRow(_:)), keyEquivalent: "")
+                    collapse.target = self
+                    collapse.tag = row
+                    menu.insertItem(collapse, at: 0)
+                }
             }
             return menu.items.isEmpty ? nil : menu
         }
@@ -282,6 +365,7 @@ final class GridTextView: NSTextView {
     @objc private func expandAll(_ item: NSMenuItem) { onExpand?(item.tag, nil) }
     @objc private func expandTwenty(_ item: NSMenuItem) { onExpand?(item.tag, 20) }
     @objc private func editMergeRow(_ item: NSMenuItem) { onRowEdit?(item.tag) }
+    @objc private func collapseMergeRow(_ item: NSMenuItem) { onCollapse?(item.tag) }
 
     override func copy(_ sender: Any?) {
         let selections = selectedRanges.map { copyText(in: $0.rangeValue) }.filter { !$0.isEmpty }
@@ -312,4 +396,8 @@ final class GridTextView: NSTextView {
         }
         return result
     }
+}
+
+private extension NSRange {
+    func offset(by amount: Int) -> NSRange { .init(location: location + amount, length: length) }
 }

@@ -4,7 +4,7 @@ import ImageIO
 import SwiftUI
 import SvnDockFeatures
 
-enum CompareContext: Equatable {
+enum CompareContext: Equatable, Sendable {
     case changes, update, history(before: Int?, after: Int?, workingCopy: Bool)
 
     func label(_ side: CompareDisplay.Side) -> String {

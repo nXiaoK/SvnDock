@@ -90,15 +90,26 @@ struct MergeWindowTests {
         let first = try #require(model.currentBlock)
         let panes = grid.panes
         let textViews = panes.map(\.textView)
+        let installedStorage = textViews.map(\.textStorage)
+        let viewport = try #require(panes.first?.scrollView.documentVisibleRect.origin)
+        let selected = try #require(textViews.first.map { ($0.string as NSString).range(of: "local") })
+        #expect(selected.location != NSNotFound)
+        textViews.first?.setSelectedRange(selected)
+        let decisionStart = ContinuousClock.now
         model.resolve(with: .mine)
         await model.waitForLayout()
+        let modelElapsed = decisionStart.duration(to: .now)
         let changed = try #require(model.display)
         grid.present(changed, from: model, fontSize: 12, theme: theme)
-        // The columns stay on screen while the next layout of the same file is prepared.
+        // The columns stay on screen throughout a decision.
         #expect(!grid.isHidden)
-        #expect(grid.panes.allSatisfy { $0.textView.logicalRowCount == initial.rowCount })
         await grid.waitForLayoutPreparation()
+        let decisionElapsed = decisionStart.duration(to: .now)
         let deciding = try #require(grid.lastInstallDuration)
+        #expect(panes.first?.scrollView.documentVisibleRect.origin == viewport)
+        let kept = try #require(textViews.first)
+        #expect((kept.string as NSString).substring(with: kept.selectedRange()) == "local")
+        #expect(zip(grid.panes.map { $0.textView.textStorage }, installedStorage).allSatisfy { $0 === $1 })
         model.navigate(1)
         grid.present(changed, from: model, fontSize: 12, theme: theme)
         let longestGap = try #require(await heartbeat.stop())
@@ -106,9 +117,11 @@ struct MergeWindowTests {
         // control animations and their display-state queries, which are not the product's work.
         if PerformanceBudget.isIsolated {
             #expect(opening <= .milliseconds(50))
-            #expect(deciding <= .milliseconds(50))
+            #expect(deciding <= .milliseconds(8))
         }
-        print("M4 2,000-line merge: grid installation — opening \(opening), after a decision \(deciding); "
+        if PerformanceBudget.usesOptimizedBuild { #expect(decisionElapsed <= .milliseconds(20)) }
+        print("M6 2,000-line merge: decision to grid \(decisionElapsed), model-ready \(modelElapsed), "
+              + "main-actor install \(deciding), opening \(opening); "
               + "longest main-actor gap \(longestGap)")
         #expect(model.currentBlock != first)
         #expect(model.remainingCount == 19)
@@ -137,6 +150,69 @@ struct MergeWindowTests {
             #expect(pane.textView.visibleBackgroundRowCount > 0)
             #expect(pane.textView.visibleBackgroundRowCount <= Int(ceil(visible.height / pane.textView.rowHeight)) + 1)
         }
+    }
+
+    @Test func updatesMergeRowsLikeTheFullLayoutAcrossEditUndoAndFolding() async throws {
+        let fixture = try await Sandbox().fixture(.mergeLayout, small: true)
+        let app = try await appWithFixtures([fixture])
+        let model = try await openMerge(try #require(app.selected), at: "src/Rules.txt")
+        let input = try #require(model.input)
+        let grid = AlignedTextGridView()
+        let window = WindowSnapshot(nativeContent: grid, appearance: .light)
+        defer { window.close() }
+        await window.layoutContent()
+        let theme = GridTheme(dark: false, increased: false)
+        let initial = try #require(model.display)
+        grid.present(initial, from: model, fontSize: 12, theme: theme)
+        await grid.waitForLayoutPreparation()
+        let storages = grid.panes.map { $0.textView.textStorage }
+
+        func check(expanded: Set<Int> = [], editing: Int? = nil) async throws {
+            await model.waitForLayout()
+            let incremental = try #require(model.display)
+            let document = try #require(model.document)
+            let full = MergeDisplay.make(document, mine: input.mine, theirs: input.theirs, session: initial.session,
+                                         expanded: expanded, editing: editing)
+            #expect(incremental.blocks == full.blocks)
+            #expect(incremental.changes == full.changes)
+            grid.present(incremental, from: model, fontSize: 12, theme: theme)
+            await grid.waitForLayoutPreparation()
+            await window.layoutContent()
+            #expect(zip(grid.panes.map { $0.textView.textStorage }, storages).allSatisfy { $0 === $1 })
+            for (index, expected) in full.columns.enumerated() {
+                let actual = incremental.columns[index]
+                #expect(actual.cells.map(\.kind) == expected.cells.map(\.kind))
+                #expect(actual.cells.map(\.line) == expected.cells.map(\.line))
+                #expect(actual.cells.map(\.text) == expected.cells.map(\.text))
+                #expect(actual.cells.map(\.ending) == expected.cells.map(\.ending))
+                let prepared = PreparedGridText(expected, size: 12, wraps: false, invisibles: false, theme: theme)
+                #expect(grid.panes[index].textView.string == prepared.storage.string)
+            }
+            try assertAlignment(grid, display: full)
+        }
+
+        let block = try #require(model.currentBlock)
+        model.resolve(with: .mineThenTheirs)
+        try await check()
+        model.undoManager.undo()
+        try await check()
+        model.undoManager.redo()
+        try await check()
+        model.editBlock(block)
+        try await check(editing: block)
+        model.setBlockText("合并的结果\nemoji 🧪\nthird line")
+        model.finishBlockEdit()
+        try await check()
+        model.undoManager.undo()
+        try await check()
+        let folded = try #require(model.display)
+        let row = try #require(folded.columns[0].cells.firstIndex { if case .fold = $0.kind { true } else { false } })
+        let foldedBlock = try #require(folded.blocks(in: row..<(row + 1)).first)
+        model.expand(row: row, of: folded.id)
+        try await check(expanded: [foldedBlock.id])
+        let expanded = try #require(model.display)
+        model.collapse(row: expanded.blocks[foldedBlock.id].rows.lowerBound, of: expanded.id)
+        try await check()
     }
 
     @Test func keepsTheNativeMergePanesWhenAdvancingToAnotherConflict() async throws {

@@ -21,7 +21,8 @@ final class PreparedGridText: @unchecked Sendable {
         PreparedGridText(column, size: size, wraps: wraps, invisibles: invisibles, theme: theme)
     }
 
-    init(_ column: CompareDisplay.Column, size: Int, wraps: Bool, invisibles: Bool, theme: GridTheme) {
+    init(_ column: CompareDisplay.Column, size: Int, wraps: Bool, invisibles: Bool, theme: GridTheme,
+         prepareLayout: Bool = true, hasFollowingRows: Bool = false) {
         self.column = column
         self.wraps = wraps
         self.theme = theme
@@ -61,7 +62,7 @@ final class PreparedGridText: @unchecked Sendable {
             let length = visible.utf16.count
             ranges.append(NSRange(location: offset, length: length))
             offset += length
-            if index + 1 < cells.count || cell.ending != nil {
+            if index + 1 < cells.count || cell.ending != nil || hasFollowingRows {
                 text.append("\n")
                 offset += 1
             }
@@ -115,7 +116,7 @@ final class PreparedGridText: @unchecked Sendable {
         manager.showsInvisibleCharacters = invisibles
         manager.addTextContainer(container)
         storage.addLayoutManager(manager)
-        if !wraps && !Task.isCancelled { manager.ensureLayout(for: container) }
+        if prepareLayout && !wraps && !Task.isCancelled { manager.ensureLayout(for: container) }
     }
 
     private static func width(of line: Substring, font: NSFont, tab: CGFloat) -> CGFloat {

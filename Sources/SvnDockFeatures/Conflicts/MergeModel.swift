@@ -332,6 +332,17 @@ public final class MergeModel {
         render()
     }
 
+    public func canCollapse(row: Int, of id: UUID) -> Bool {
+        guard let display, display.id == id, let block = display.blocks(in: row..<(row + 1)).first else { return false }
+        return expanded.contains(block.id) && block.kind == .unchanged && block.editorRows == nil
+    }
+
+    public func collapse(row: Int, of id: UUID) {
+        guard canCollapse(row: row, of: id), let block = display?.blocks(in: row..<(row + 1)).first else { return }
+        expanded.remove(block.id)
+        render()
+    }
+
     public func editBlock(_ index: Int? = nil) {
         guard canChooseBlocks, let document, let index = index ?? currentBlock, document.blocks.indices.contains(index) else { return }
         let original = document.resultLines(in: index).joined(separator: "\n")
@@ -409,8 +420,9 @@ public final class MergeModel {
 
     private func render() {
         guard let document, let input else { return }
-        renderTask.start { [weak self, session, expanded, editing = blockEdit?.block] in
-            let display = await Self.makeDisplay(document, input: input, session: session, expanded: expanded, editing: editing)
+        renderTask.start { [weak self, session, expanded, editing = blockEdit?.block, previous = display] in
+            let display = await Self.makeDisplay(document, input: input, session: session,
+                                                 expanded: expanded, editing: editing, reusing: previous)
             guard let self, !Task.isCancelled else { return }
             self.display = display
             layoutDisplay = display
@@ -625,7 +637,8 @@ public final class MergeModel {
     }
 
     @concurrent private static func makeDisplay(_ document: MergeDocument, input: TextMergeInput, session: UUID,
-                                                expanded: Set<Int>, editing: Int?) async -> MergeDisplay {
-        MergeDisplay.make(document, mine: input.mine, theirs: input.theirs, session: session, expanded: expanded, editing: editing)
+                                                expanded: Set<Int>, editing: Int?, reusing previous: MergeDisplay?) async -> MergeDisplay {
+        MergeDisplay.make(document, mine: input.mine, theirs: input.theirs, session: session,
+                          expanded: expanded, editing: editing, reusing: previous)
     }
 }

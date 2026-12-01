@@ -35,6 +35,7 @@ final class AlignedTextGridView: NSView {
     private(set) var mergeControls: MergeGridControls?
     private var pendingID: UUID?
     private var pendingStyle: Style?
+    private var installedStyle: Style?
     private var preparation: Task<Void, Never>?
     private var pendingScroll: CompareModel.ScrollRequest?
     private var pendingMergeScroll: MergeModel.ScrollRequest?
@@ -49,6 +50,8 @@ final class AlignedTextGridView: NSView {
     var onExpand: ((Int, Int?) -> Void)?
     var onRowClick: ((Int) -> Void)?
     var onRowEdit: ((Int) -> Void)?
+    var canCollapse: ((Int) -> Bool)?
+    var onCollapse: ((Int) -> Void)?
     var onScroll: ((CompareDisplay.Anchor?, Int) -> Void)?
     var onPresented: ((UUID) -> Void)?
     /// Main-thread time of the most recent layout installation.
@@ -155,7 +158,7 @@ final class AlignedTextGridView: NSView {
         }
     }
 
-    private struct Style: Equatable {
+    private struct Style: Equatable, Sendable {
         let fontSize: Int
         let wraps: Bool
         let invisibles: Bool
@@ -228,6 +231,23 @@ final class AlignedTextGridView: NSView {
         pendingID = content.id
         pendingStyle = style
         preparation?.cancel()
+        if case .merge(let next) = content, let previous = mergeDisplay,
+           installedStyle == style, let updates = next.rowUpdates(since: previous) {
+            if Self.isSmallMergeUpdate(next, updates: updates) {
+                let started = ContinuousClock.now
+                let fragments = Self.makeMergeFragments(next, updates: updates, style: style)
+                installMergeRows(next, since: previous, updates: updates, fragments: fragments, theme: style.theme,
+                                 started: started)
+                preparation = nil
+            } else {
+                preparation = Task { [weak self] in
+                    let fragments = await Self.prepareMergeRows(next, updates: updates, style: style)
+                    guard let self, !Task.isCancelled, pendingID == next.id, pendingStyle == style else { return }
+                    installMergeRows(next, since: previous, updates: updates, fragments: fragments, theme: style.theme)
+                }
+            }
+            return
+        }
         let columns = content.columns
         if !content.isMerge, (columns.first?.cells.count ?? 0) <= DesignMetrics.synchronousGridRows {
             let prepared = columns.map { PreparedGridText($0, size: style.fontSize, wraps: style.wraps,
@@ -256,9 +276,78 @@ final class AlignedTextGridView: NSView {
 
     func waitForLayoutPreparation() async { await preparation?.value }
 
+    private static func isSmallMergeUpdate(_ display: MergeDisplay, updates: [MergeDisplay.RowUpdate]) -> Bool {
+        guard updates.reduce(0, { $0 + $1.after.count }) <= 12 else { return false }
+        return display.columns.allSatisfy { column in
+            updates.allSatisfy { update in
+                column.cells[update.after].allSatisfy { ($0.text?.utf8.count ?? 0) <= 512 }
+            }
+        }
+    }
+
+    @concurrent private static func prepareMergeRows(_ display: MergeDisplay, updates: [MergeDisplay.RowUpdate],
+                                                     style: Style) async -> [[PreparedGridText]] {
+        makeMergeFragments(display, updates: updates, style: style)
+    }
+
+    nonisolated private static func makeMergeFragments(_ display: MergeDisplay, updates: [MergeDisplay.RowUpdate],
+                                                      style: Style) -> [[PreparedGridText]] {
+        display.columns.map { column in
+            updates.map { update in
+                PreparedGridText(column.rows(update.after), size: style.fontSize, wraps: false,
+                                 invisibles: false, theme: style.theme, prepareLayout: false,
+                                 hasFollowingRows: update.after.upperBound < column.cells.count)
+            }
+        }
+    }
+
+    private func installMergeRows(_ next: MergeDisplay, since previous: MergeDisplay, updates: [MergeDisplay.RowUpdate],
+                                  fragments: [[PreparedGridText]], theme: GridTheme, started: ContinuousClock.Instant = .now) {
+        defer { lastInstallDuration = started.duration(to: .now) }
+        guard let first = panes.first else { return }
+        let origin = first.scrollView.documentVisibleRect.origin
+        let oldRow = firstVisibleRow
+        let rowFrame = first.textView.rowFrame(oldRow)
+        let fraction = Double((origin.y - rowFrame.minY) / rowFrame.height)
+        isSynchronizing = true
+        mergeDisplay = next
+        bindMergeHandlers(next)
+        for (index, pane) in panes.enumerated() {
+            pane.textView.updateMergeRows(updates, text: fragments[index], column: next.columns[index])
+            pane.gutter.install(next.columns[index], text: pane.textView, theme: theme)
+        }
+        let width = panes.map { $0.textView.neededWidth }.max() ?? 0
+        if width != bodyWidth || previous.rowCount != next.rowCount {
+            bodyWidth = width
+            for pane in panes { pane.place(sharedWidth: width) }
+        }
+        ruler.update(rows: next.rowCount, changes: next.changes, rowHeight: first.textView.rowHeight, theme: theme)
+        if let oldBlock = previous.blocks(in: oldRow..<(oldRow + 1)).first {
+            let rows = next.blocks[oldBlock.id].rows
+            let row = rows.lowerBound + min(rows.count - 1, oldRow - oldBlock.rows.lowerBound)
+            move(to: row, fraction: fraction, x: origin.x)
+        }
+        applyScrollRequest()
+        isSynchronizing = false
+        updateDecorations()
+        onPresented?(next.id)
+    }
+
+    private func bindMergeHandlers(_ display: MergeDisplay) {
+        let model = mergeControls?.model
+        onRowClick = { [weak model] in model?.select(row: $0, of: display.id) }
+        onRowEdit = { [weak model] row in
+            if let block = display.blocks(in: row..<(row + 1)).first { model?.editBlock(block.id) }
+        }
+        onExpand = { [weak model] row, _ in model?.expand(row: row, of: display.id) }
+        canCollapse = { [weak model] row in model?.canCollapse(row: row, of: display.id) == true }
+        onCollapse = { [weak model] row in model?.collapse(row: row, of: display.id) }
+    }
+
     private func install(_ content: Content, prepared: [PreparedGridText]) {
         let started = ContinuousClock.now
         defer { lastInstallDuration = started.duration(to: .now) }
+        installedStyle = pendingStyle
         let origin = panes.first?.scrollView.contentView.bounds.origin ?? .zero
         let oldMerge = mergeDisplay
         let oldRow = firstVisibleRow
@@ -279,12 +368,7 @@ final class AlignedTextGridView: NSView {
             changes = display.changes
             anchor = nil
             // Rows are numbered by the layout on screen, so the handlers change with it.
-            let model = mergeControls?.model
-            onRowClick = { [weak model] in model?.select(row: $0, of: display.id) }
-            onRowEdit = { [weak model] row in
-                if let block = display.blocks(in: row..<(row + 1)).first { model?.editBlock(block.id) }
-            }
-            onExpand = { [weak model] row, _ in model?.expand(row: row, of: display.id) }
+            bindMergeHandlers(display)
         }
         let reusesPanes = panes.count == prepared.count && zip(panes, prepared).allSatisfy { pane, column in
             pane.side == column.column.side
@@ -339,6 +423,8 @@ final class AlignedTextGridView: NSView {
             pane.textView.onRowClick = { [weak self] row in self?.onRowClick?(row) }
             if mergeDisplay != nil {
                 pane.textView.onRowEdit = { [weak self] row in self?.onRowEdit?(row) }
+                pane.textView.canCollapse = { [weak self] row in self?.canCollapse?(row) == true }
+                pane.textView.onCollapse = { [weak self] row in self?.onCollapse?(row) }
             }
             let clip = pane.scrollView.contentView
             clip.postsBoundsChangedNotifications = true
