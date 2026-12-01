@@ -48,6 +48,7 @@ final class AlignedTextGridView: NSView {
     private(set) var hunkRevertButton: NSButton?
     var onExpand: ((Int, Int?) -> Void)?
     var onRowClick: ((Int) -> Void)?
+    var onRowEdit: ((Int) -> Void)?
     var onScroll: ((CompareDisplay.Anchor?, Int) -> Void)?
     var onPresented: ((UUID) -> Void)?
 
@@ -177,7 +178,11 @@ final class AlignedTextGridView: NSView {
         if mergeControls == nil { mergeControls = MergeGridControls() }
         mergeControls?.resolve = { [weak model] block, choice in model?.resolve(block, with: choice) }
         mergeControls?.currentBlock = model.currentBlock
+        mergeControls?.model = model
         onRowClick = { [weak model] in model?.select(row: $0, of: display.id) }
+        onRowEdit = { [weak model] row in
+            if let block = display.blocks(in: row..<(row + 1)).first { model?.editBlock(block.id) }
+        }
         onExpand = { [weak model] row, _ in model?.expand(row: row, of: display.id) }
         pendingMergeScroll = model.scrollRequest
         let style = Style(fontSize: fontSize, wraps: false, invisibles: false, theme: theme, context: .changes)
@@ -201,6 +206,11 @@ final class AlignedTextGridView: NSView {
             case .merge(let display): display.columns
             }
         }
+
+        var isMerge: Bool {
+            if case .merge = self { return true }
+            return false
+        }
     }
 
     private func present(_ content: Content, style: Style) {
@@ -217,7 +227,7 @@ final class AlignedTextGridView: NSView {
         pendingStyle = style
         preparation?.cancel()
         let columns = content.columns
-        if (columns.first?.cells.count ?? 0) <= DesignMetrics.synchronousGridRows {
+        if !content.isMerge, (columns.first?.cells.count ?? 0) <= DesignMetrics.synchronousGridRows {
             let prepared = columns.map { PreparedGridText($0, size: style.fontSize, wraps: style.wraps,
                                                                    invisibles: style.invisibles, theme: style.theme) }
             install(content, prepared: prepared)
@@ -315,6 +325,9 @@ final class AlignedTextGridView: NSView {
             let pane = TextGridPane(content)
             pane.textView.onExpand = { [weak self] row, count in self?.onExpand?(row, count) }
             pane.textView.onRowClick = { [weak self] row in self?.onRowClick?(row) }
+            if mergeDisplay != nil {
+                pane.textView.onRowEdit = { [weak self] row in self?.onRowEdit?(row) }
+            }
             let clip = pane.scrollView.contentView
             clip.postsBoundsChangedNotifications = true
             NotificationCenter.default.addObserver(self, selector: #selector(scrolled(_:)),
@@ -329,10 +342,12 @@ final class AlignedTextGridView: NSView {
             guard let request = pendingMergeScroll, request.id != scrollRequest,
                   mergeDisplay.blocks.indices.contains(request.block), let pane = panes.first else { return }
             scrollRequest = request.id
-            let row = mergeDisplay.blocks[request.block].rows.lowerBound
+            let block = mergeDisplay.blocks[request.block]
+            let row = block.rows.lowerBound
             let visible = pane.scrollView.documentVisibleRect
             let target = pane.textView.rowFrame(row)
-            if visible.minY > target.minY || visible.maxY < target.maxY {
+            let end = block.editorRows.map { pane.textView.rowFrame($0.upperBound - 1).maxY } ?? target.maxY
+            if visible.minY > target.minY || visible.maxY < end {
                 move(to: max(0, row - 3), fraction: 0, x: visible.minX)
             }
             return
@@ -511,6 +526,7 @@ final class TextGridPane: NSView {
         let replacement = GridTextView(content)
         replacement.onExpand = textView.onExpand
         replacement.onRowClick = textView.onRowClick
+        replacement.onRowEdit = textView.onRowEdit
         textView = replacement
         gutter.install(content.column, text: replacement, theme: content.theme)
         scrollView.documentView = replacement

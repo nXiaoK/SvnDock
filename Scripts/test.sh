@@ -48,6 +48,8 @@ svndock_isolated /bin/bash -euo pipefail -c '
     capturesReverseMergeConfirmation
     capturesConflictDescription
     capturesAlignedMergeDecisions
+    capturesInlineMergeEditor
+    capturesFreeMergeEditor
   )
   separate_appearances=(
     capturesMissingSectionAndRevertLight

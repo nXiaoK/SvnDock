@@ -58,5 +58,10 @@ private final class MergeWindowController: NSObject, NSWindowDelegate {
 
     func windowDidBecomeKey(_ notification: Notification) { becameKey(true) }
     func windowDidResignKey(_ notification: Notification) { becameKey(false) }
-    func windowWillClose(_ notification: Notification) { model.close() }
+    func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { model.undoManager }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        model.requestClose()
+        return false
+    }
 }

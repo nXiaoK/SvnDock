@@ -26,6 +26,7 @@ public struct MergeDisplay: Sendable {
         public let id: Int
         public let rows: Range<Int>
         public let kind: BlockKind
+        public let editorRows: Range<Int>?
     }
 
     public let id = UUID()
@@ -49,7 +50,7 @@ public struct MergeDisplay: Sendable {
     }
 
     static func make(_ document: MergeDocument, mine: TextDocument, theirs: TextDocument,
-                     session: UUID, expanded: Set<Int>) -> Self {
+                     session: UUID, expanded: Set<Int>, editing: Int? = nil) -> Self {
         var left: [CompareDisplay.Cell] = []
         var center: [CompareDisplay.Cell] = []
         var right: [CompareDisplay.Cell] = []
@@ -82,14 +83,23 @@ public struct MergeDisplay: Sendable {
                 center.append(cell(text: pending ? nil : line.map { _ in Substring(output[offset]) },
                                    line: pending ? nil : line, ending: nil, tone: kind.tone))
             }
+            let control = cell(text: nil, line: nil, ending: nil, tone: kind.tone, control: true)
             if kind.hasControlRow {
-                let accessory = cell(text: nil, line: nil, ending: nil, tone: kind.tone, control: true)
-                left.append(kind == .incoming ? cell(text: nil, line: nil, ending: nil, tone: nil, control: true) : accessory)
-                center.append(accessory)
-                right.append(kind == .local ? cell(text: nil, line: nil, ending: nil, tone: nil, control: true) : accessory)
+                left.append(kind == .incoming ? cell(text: nil, line: nil, ending: nil, tone: nil, control: true) : control)
+                center.append(control)
+                right.append(kind == .local ? cell(text: nil, line: nil, ending: nil, tone: nil, control: true) : control)
+            }
+            let editingHere = editing == index
+            let editorRows = editingHere ? center.count..<(center.count + 5) : nil
+            if let editorRows {
+                for _ in editorRows {
+                    left.append(control)
+                    center.append(control)
+                    right.append(control)
+                }
             }
             let count = max(block.mine.count, output.count, block.theirs.count)
-            if kind == .unchanged, count > 14, !expanded.contains(index) {
+            if kind == .unchanged, count > 14, !expanded.contains(index), !editingHere {
                 let prefix = index == 0 ? 0 : 3
                 let suffix = index == document.blocks.count - 1 ? 0 : 3
                 for offset in 0..<prefix { appendRow(offset) }
@@ -102,7 +112,7 @@ public struct MergeDisplay: Sendable {
                 for offset in 0..<max(count, 1) { appendRow(offset) }
             }
             let rows = initialRow..<center.count
-            blocks.append(.init(id: index, rows: rows, kind: kind))
+            blocks.append(.init(id: index, rows: rows, kind: kind, editorRows: editorRows))
             if kind != .unchanged { changes.append(rows) }
             // The numbering describes only visible decisions until save.
             if case .unresolved = kind {} else { resultLine += output.count }

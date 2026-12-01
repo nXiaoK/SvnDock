@@ -184,8 +184,12 @@ struct WorkspaceCommands: Commands {
             Button(MergeCopy.next) { merge?.navigate(1) }
                 .keyboardShortcut(merge == nil ? nil : KeyboardShortcut(.downArrow, modifiers: [.option, .command]))
                 .disabled(merge?.canNavigate(1) != true)
-            Button(MergeCopy.allMine) { merge?.resolveAll(with: .mine) }.disabled(merge?.conflictCount ?? 0 == 0)
-            Button(MergeCopy.allTheirs) { merge?.resolveAll(with: .theirs) }.disabled(merge?.conflictCount ?? 0 == 0)
+            Button(MergeCopy.allMine) { merge?.resolveAll(with: .mine) }
+                .disabled(merge?.canChooseBlocks != true || merge?.conflictCount ?? 0 == 0)
+            Button(MergeCopy.allTheirs) { merge?.resolveAll(with: .theirs) }
+                .disabled(merge?.canChooseBlocks != true || merge?.conflictCount ?? 0 == 0)
+            Button("编辑所选块…") { merge?.editBlock() }
+                .disabled(merge?.canChooseBlocks != true || merge?.currentBlock == nil)
         }
     }
 

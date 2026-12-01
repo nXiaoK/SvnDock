@@ -5,13 +5,17 @@ import SvnDockFeatures
 final class MergeGridControls {
     var resolve: ((Int, MergeChoice) -> Void)?
     var currentBlock: Int?
+    weak var model: MergeModel?
     private(set) var rows: [Int: ConflictRowControls] = [:]
     private var marks: [Int: (MergeDisplay.BlockKind, NSView)] = [:]
+    private(set) var editor: InlineMergeEditor?
+    private var editingSession: UUID?
 
     func layout(_ display: MergeDisplay, in grid: AlignedTextGridView) {
         guard grid.panes.count == 3 else { return }
         let (mine, result, theirs) = (grid.panes[0], grid.panes[1], grid.panes[2])
         let visible = result.scrollView.documentVisibleRect
+        placeEditor(display, result: result, visible: visible, in: grid)
         guard let top = result.textView.rows(in: visible).first,
               let bottom = result.textView.rows(in: visible).last else {
             removeRows(except: [])
@@ -33,6 +37,7 @@ final class MergeGridControls {
                 let controls = rowControls(block.id, ordinal: ordinal, in: grid)
                 controls.bar.frame = center
                 controls.bar.setCurrent(currentBlock == block.id)
+                controls.setEnabled(model?.canChooseBlocks == true, editing: block.editorRows != nil)
                 controls.bar.needsLayout = true
                 position(controls.mine, in: left)
                 position(controls.theirs, in: right)
@@ -56,7 +61,9 @@ final class MergeGridControls {
     private func rowControls(_ block: Int, ordinal: Int, in grid: AlignedTextGridView) -> ConflictRowControls {
         if let current = rows[block], current.ordinal == ordinal { return current }
         rows.removeValue(forKey: block)?.remove()
-        let controls = ConflictRowControls(ordinal: ordinal) { [weak self] choice in self?.resolve?(block, choice) }
+        let controls = ConflictRowControls(ordinal: ordinal,
+                                           choose: { [weak self] choice in self?.resolve?(block, choice) },
+                                           edit: { [weak self] in self?.model?.editBlock(block) })
         for view in [controls.bar, controls.mine, controls.theirs] { grid.addSubview(view, positioned: .above, relativeTo: nil) }
         rows[block] = controls
         return controls
@@ -94,6 +101,37 @@ final class MergeGridControls {
 
     private func removeMark(_ id: Int) { marks.removeValue(forKey: id)?.1.removeFromSuperview() }
 
+    private func placeEditor(_ display: MergeDisplay, result: TextGridPane, visible: NSRect, in grid: AlignedTextGridView) {
+        guard let model, let edit = model.blockEdit, display.blocks.indices.contains(edit.block),
+              let rows = display.blocks[edit.block].editorRows else {
+            editor?.removeFromSuperview()
+            editor = nil
+            editingSession = nil
+            return
+        }
+        let first = result.textView.rowFrame(rows.lowerBound)
+        let last = result.textView.rowFrame(rows.upperBound - 1)
+        let frame = first.union(last)
+        let native: InlineMergeEditor
+        if let editor, editingSession == display.session, editor.block == edit.block {
+            native = editor
+        } else {
+            editor?.removeFromSuperview()
+            native = InlineMergeEditor(block: edit.block, apply: { [weak model] in model?.finishBlockEdit() },
+                                       cancel: { [weak model] in model?.cancelBlockEdit() })
+            grid.addSubview(native, positioned: .above, relativeTo: nil)
+            editor = native
+            editingSession = display.session
+            if visible.intersects(frame), grid.window?.isKeyWindow == true {
+                grid.window?.makeFirstResponder(native.text)
+            }
+        }
+        native.isHidden = frame.minY < visible.minY || frame.maxY > visible.maxY
+        native.frame = NSRect(x: result.frame.minX + DesignMetrics.small, y: frame.minY - visible.minY,
+                              width: max(0, result.frame.width - 2 * DesignMetrics.small), height: frame.height)
+        native.editor.update(edit.text) { [weak model] in model?.setBlockText($0) }
+    }
+
     private func position(_ view: NSView, in rect: NSRect, leading: CGFloat? = nil) {
         let width = min(rect.width, view.fittingSize.width)
         let height = min(rect.height, view.fittingSize.height)
@@ -109,15 +147,26 @@ final class ConflictRowControls {
     let mine: NSButton
     let theirs: NSButton
 
-    init(ordinal: Int, choose: @escaping (MergeChoice) -> Void) {
+    init(ordinal: Int, choose: @escaping (MergeChoice) -> Void, edit: @escaping () -> Void) {
         self.ordinal = ordinal
-        bar = MergeActionBar(ordinal: ordinal, choose: choose)
+        bar = MergeActionBar(ordinal: ordinal, choose: choose, edit: edit)
         mine = Self.gutterButton("chevron.right.2", title: MergeCopy.choice(.mine)) { choose(.mine) }
         theirs = Self.gutterButton("chevron.left.2", title: MergeCopy.choice(.theirs)) { choose(.theirs) }
     }
 
     func remove() {
         for view in [bar, mine, theirs] { view.removeFromSuperview() }
+    }
+
+    func setEnabled(_ enabled: Bool, editing: Bool) {
+        mine.isEnabled = enabled
+        theirs.isEnabled = enabled
+        mine.isHidden = editing
+        theirs.isHidden = editing
+        for control in bar.controls where control is NSButton {
+            control.isEnabled = enabled
+            control.isHidden = editing
+        }
     }
 
     private static func gutterButton(_ symbol: String, title: String, action: @escaping () -> Void) -> NSButton {
@@ -134,11 +183,12 @@ final class ConflictRowControls {
 @MainActor
 final class MergeActionBar: NSView {
     let controls: [NSControl]
+    let edit: NSButton
     private let label: NSTextField
     private let choose: (MergeChoice) -> Void
     private let both: NSPopUpButton
 
-    init(ordinal: Int, choose: @escaping (MergeChoice) -> Void) {
+    init(ordinal: Int, choose: @escaping (MergeChoice) -> Void, edit: @escaping () -> Void) {
         self.choose = choose
         label = NSTextField(labelWithString: "冲突 " + DesignFormat.count(ordinal))
         label.font = DesignType.appKitSecondaryHeading
@@ -149,7 +199,8 @@ final class MergeActionBar: NSView {
         both.controlSize = .mini
         both.font = DesignType.appKitSecondary
         both.addItem(withTitle: "两者")
-        controls = [label, mine, theirs, both]
+        self.edit = MergeButton(title: MergeCopy.edit, action: edit)
+        controls = [label, mine, theirs, both, self.edit]
         super.init(frame: .zero)
         clipsToBounds = true
         for (index, choice) in [MergeChoice.mineThenTheirs, .theirsThenMine].enumerated() {
@@ -164,7 +215,8 @@ final class MergeActionBar: NSView {
     required init?(coder: NSCoder) { nil }
 
     func setCurrent(_ current: Bool) {
-        label.textColor = current ? .controlAccentColor : .labelColor
+        label.font = current ? DesignType.appKitSecondaryHeading : DesignType.appKitSecondary
+        label.setAccessibilityValue(current ? "当前冲突" : "")
     }
 
     override func layout() {
@@ -182,7 +234,7 @@ final class MergeActionBar: NSView {
 }
 
 @MainActor
-private final class MergeButton: NSButton {
+final class MergeButton: NSButton {
     private let perform: () -> Void
 
     init(title: String, action: @escaping () -> Void) {

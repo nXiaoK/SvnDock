@@ -62,6 +62,7 @@ final class GridTextView: NSTextView {
     private var rowDrawingCount = 0
     var onExpand: ((Int, Int?) -> Void)?
     var onRowClick: ((Int) -> Void)?
+    var onRowEdit: ((Int) -> Void)?
     var hatchOrigin: CGFloat = 0
 
     var logicalRowCount: Int { cells.count }
@@ -225,7 +226,17 @@ final class GridTextView: NSTextView {
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        guard let row = foldedRow(for: event) else { return super.menu(for: event) }
+        guard let row = foldedRow(for: event) else {
+            let menu = super.menu(for: event) ?? NSMenu()
+            let point = convert(event.locationInWindow, from: nil)
+            if onRowEdit != nil, let row = rows(in: NSRect(origin: point, size: .init(width: 1, height: 1))).first {
+                let item = NSMenuItem(title: MergeCopy.edit, action: #selector(editMergeRow(_:)), keyEquivalent: "")
+                item.target = self
+                item.tag = row
+                menu.insertItem(item, at: 0)
+            }
+            return menu.items.isEmpty ? nil : menu
+        }
         let menu = NSMenu()
         for (title, action) in [("展开全部", #selector(expandAll)), ("展开 20 行", #selector(expandTwenty))] {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
@@ -251,6 +262,7 @@ final class GridTextView: NSTextView {
 
     @objc private func expandAll(_ item: NSMenuItem) { onExpand?(item.tag, nil) }
     @objc private func expandTwenty(_ item: NSMenuItem) { onExpand?(item.tag, 20) }
+    @objc private func editMergeRow(_ item: NSMenuItem) { onRowEdit?(item.tag) }
 
     override func copy(_ sender: Any?) {
         let selections = selectedRanges.map { copyText(in: $0.rangeValue) }.filter { !$0.isEmpty }
