@@ -10,7 +10,7 @@ struct RevisionDetailPane: View {
     var body: some View {
         VStack(spacing: 0) {
             if let version = copy.history.blame.version {
-                BlamePane(history: copy.history, version: version)
+                BlamePane(history: copy.history, version: version, options: app.comparisonOptions)
             } else if let entry = model.layoutEntry {
                 let replacing = model.entry == nil
                 VStack(spacing: 0) {

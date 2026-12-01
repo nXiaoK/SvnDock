@@ -32,6 +32,7 @@ protocol BlameReading: Sendable {
 public final class BlameModel {
     public private(set) var version: HistoryFileVersion?
     public private(set) var content: BlameContent = .loading
+    public private(set) var textID = UUID()
     public var lines: [BlameRow]? {
         if case .text(let rows) = content { rows } else { nil }
     }
@@ -82,6 +83,7 @@ public final class BlameModel {
                     try await reader.readBlame(request)
                 }
                 try Task.checkCancellation()
+                if case .text = result { textID = UUID() }
                 content = result
                 onFinished?(.blame, .success(()))
             } catch {

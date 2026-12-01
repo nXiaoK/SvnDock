@@ -6,6 +6,7 @@ public enum FixtureScenario: String, Sendable {
     case eolNoise = "eol-noise"
     case conflicts, missing, unicode, incoming, history
     case conflictsMixed = "conflicts-mixed"
+    case blameLong = "blame-long"
     case mergeLayout = "merge-layout"
     case mergeEncoding = "merge-encoding"
 }

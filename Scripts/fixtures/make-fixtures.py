@@ -167,6 +167,20 @@ def mixed_conflict(out):
     box.write_expected({"workingCopy": "wc", "path": name, "property": "owner"})
 
 
+def blame_long(out):
+    """A tracked file whose final columns are well outside the initial viewport."""
+    box = Sandbox(out)
+    wc = box.checkout("wc")
+    name = "settings.txt"
+    text = "header\n" + "formatter = " + ("column_" * 62) + "\t行末\nfooter\n"
+    write(os.path.join(wc, name), text)
+    box.svn("add", "-q", name, cwd=wc)
+    box.commit(wc, "add the long settings line")
+    write(os.path.join(wc, name), text.replace("footer", "updated footer"))
+    box.commit(wc, "update the footer")
+    box.write_expected({"workingCopy": "wc", "path": name})
+
+
 def missing(out):
     """Versioned items deleted from disk, a missing scheduled addition and an interrupted-looking tree."""
     box = Sandbox(out)
@@ -416,7 +430,7 @@ def history(out, head=1000):
 
 SCENARIOS = {"eol-noise": eol_noise, "conflicts": conflicts, "conflicts-mixed": mixed_conflict, "missing": missing,
              "unicode": unicode_and_encodings, "incoming": incoming, "history": history, "merge-layout": merge_layout,
-             "merge-encoding": merge_encoding}
+             "merge-encoding": merge_encoding, "blame-long": blame_long}
 
 
 def main():
