@@ -396,6 +396,7 @@ public struct SvnDockScene: Scene {
     private let model: AppModel
     @Environment(\.openWindow) private var openWindow
     @State private var mergeWindows = MergeWindows()
+    @State private var showsFirstRunGuide = false
 
     public init(lifecycle: SvnDockLifecycle) {
         self.lifecycle = lifecycle
@@ -406,6 +407,12 @@ public struct SvnDockScene: Scene {
         Window(WorkspaceCopy.productName, id: "main") {
             MainWindow(model: model, restoresColumns: true)
                 .onAppear { [openWindow] in lifecycle.bindMainWindow { openWindow(id: "main") } }
+                .onChange(of: model.loadState, initial: true) {
+                    if model.claimFirstRunGuide() { showsFirstRunGuide = true }
+                }
+                .sheet(isPresented: $showsFirstRunGuide) {
+                    FirstRunGuide(systemSettings: lifecycle.systemSettings) { showsFirstRunGuide = false }
+                }
                 .onChange(of: model.workingCopies.filter { $0.merge.isPresented }.map(\.id), initial: true) {
                     mergeWindows.synchronize(model.workingCopies)
                 }

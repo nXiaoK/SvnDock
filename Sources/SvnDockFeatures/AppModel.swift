@@ -208,6 +208,14 @@ public final class AppModel {
 
     public func prepareLogsDirectory() async throws -> URL { try await store.prepareLogsDirectory() }
 
+    public func claimFirstRunGuide() -> Bool {
+        guard loadState == .ready, !workspacePreferences.hasSeenFirstRunGuide else { return false }
+        var preferences = workspacePreferences
+        preferences.hasSeenFirstRunGuide = true
+        setWorkspacePreferences(preferences)
+        return true
+    }
+
     public func clearCaches() async throws {
         for copy in workingCopies { try await copy.clearCache() }
     }

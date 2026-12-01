@@ -7,6 +7,12 @@ public struct WorkspacePreferences: Codable, Equatable, Sendable {
     public var badges = FinderBadgeSettings()
     private var savedCommit: CommitPreferences?
     private var savedSVN: SvnPreferences?
+    private var sawInitialGuide: Bool?
+
+    public var hasSeenFirstRunGuide: Bool {
+        get { sawInitialGuide == true }
+        set { sawInitialGuide = newValue ? true : nil }
+    }
 
     public var commit: CommitPreferences {
         get { savedCommit ?? .init() }

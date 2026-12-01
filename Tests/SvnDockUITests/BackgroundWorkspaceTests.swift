@@ -143,6 +143,41 @@ struct BackgroundWorkspaceTests {
     }
 
     @Test(arguments: WindowSnapshot.testDarkModes)
+    func capturesFirstRunGuide(_ dark: Bool) async throws {
+        let fixture = try await Sandbox().fixture(.incoming)
+        let app = try await appWithFixtures([fixture])
+        let login = FakeLoginItems()
+        let finder = FakeFinderExtension()
+        let systems = WorkspaceSystemSettings(loginItems: login, finder: finder)
+        systems.refresh()
+        #expect(app.claimFirstRunGuide())
+        #expect(!app.claimFirstRunGuide())
+        var dismissed = false
+        let guide = FirstRunGuide(systemSettings: systems) { dismissed = true }
+        let snapshot = WindowSnapshot(guide, appearance: dark ? .dark : .light,
+                                      size: .init(width: DesignMetrics.settingsSize.width, height: 282))
+        defer { snapshot.close() }
+        let path = try await snapshot.save("first-run", milestone: "M6")
+        let png = try #require(NSBitmapImageRep(data: Data(contentsOf: path)))
+        #expect(png.pixelsWide == Int(snapshot.window.frame.width * snapshot.window.backingScaleFactor))
+        #expect(snapshot.window.contentView?.subviews.isEmpty == false)
+        #expect(login.requests.isEmpty)
+        #expect(finder.opens == 0)
+        guide.close()
+        #expect(dismissed)
+        #expect(login.requests.isEmpty && finder.opens == 0)
+        guide.enableLogin()
+        #expect(login.requests == [true] && finder.opens == 0)
+        guide.openExtensions()
+        #expect(finder.opens == 1)
+
+        await app.flushDrafts()
+        let reopened = AppModel(paths: fixture.sandbox.paths, svnConfigDirectory: fixture.sandbox.configDirectory)
+        await reopened.start()
+        #expect(!reopened.claimFirstRunGuide())
+    }
+
+    @Test(arguments: WindowSnapshot.testDarkModes)
     func capturesFinderSettings(_ dark: Bool) async throws {
         let fixture = try await BackgroundFixture.make()
         await fixture.app.start()
