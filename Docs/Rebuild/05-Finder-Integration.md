@@ -116,10 +116,12 @@ inbox/<request-id>.json           Finder 发给主 App 的命令
 `command-state.lock`、`consumer-locks/`、`operation-locks/`、`finder-badge-requests/`、`badge-refresh-dirty/`、
 `app-working-copy-metadata-v1.json`、`CommitDrafts/`、`registered-roots.json`（导入成功之后）。
 
-清理前校验每个条目的类型和属主，不跟随符号链接；清理结果记入日志。该逻辑有针对临时目录的测试。
+清理从已校验属主的目录描述符开始，逐项校验类型和属主，不跟随符号链接或跨越其他文件系统。
+清理结果按移除、跳过和失败的数量记入日志。该逻辑有针对临时目录的测试。
 
 清理只在正式标识下执行（M6 切换）。M5 实现并测试这段逻辑，但预览版启动时不调用它：
 清理会删除 0.5.0 仍在使用的登记表和草稿，执行之后无法退回旧版本。
+清理入口还会检查标识和登记表迁移结果。任一条件欠缺时，不访问旧目录。
 
 ## 6. 验收要点（M5）
 
