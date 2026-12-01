@@ -71,7 +71,7 @@ struct MergeWindowContent: View {
     private var confirmationMessage: String {
         switch model.confirmation {
         case .close: "未保存的更改将丢失。"
-        case .removeTreeFile: "此路径的本地文件将从磁盘移除，重新加入仓库的记录也将撤销。"
+        case .removeTreeFile: "此路径的本地文件连同你的修改将从磁盘移除，无法撤销。重新加入仓库的记录也将撤销。"
         case .leaveFreeEditing, nil: "返回按块解决后，将保留原有的块决定。"
         }
     }
