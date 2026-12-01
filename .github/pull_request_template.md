@@ -4,10 +4,9 @@ Describe the problem and the scope of this change.
 
 ## Verification
 
-- [ ] `swift build --disable-sandbox`
-- [ ] `swift test --disable-sandbox`
-- [ ] `swift run --disable-sandbox SvnDockCoreSmoke`
-- [ ] Relevant plist files pass `plutil -lint`
+- [ ] `Scripts/check-source.py`
+- [ ] `Scripts/test.sh`
+- [ ] `Scripts/build.sh` and isolated `--self-check`, if applicable
 - [ ] UI or Finder behavior was verified manually, if applicable
 
 ## Safety and compatibility

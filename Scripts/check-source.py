@@ -79,7 +79,7 @@ def main():
     names = subprocess.check_output(["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"])
     for name in sorted(set(names.split(b"\0")) - {b""}):
         path = Path(os.fsdecode(name))
-        if path.parts[0] in ("Docs", "Legacy") or path.suffix == ".md" or path.is_symlink() or not path.is_file():
+        if path.parts[0] == "Docs" or path.suffix == ".md" or path.is_symlink() or not path.is_file():
             continue
         if path.suffix in (".plist", ".entitlements") and not valid_source_plist(path):
             print(f"{path}: unexpected URL scheme in source plist", file=sys.stderr)

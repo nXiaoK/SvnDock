@@ -19,7 +19,6 @@ App/
   FinderExtension/            Finder Sync 扩展目标（M5）
 project.yml                   XcodeGen：M0 仅应用壳，M5 加入扩展；业务目标链接根包产品
 Scripts/                      build.sh、test.sh、package.sh、fixtures/
-Legacy/                       旧实现，只读参考（M6b 删除）
 Docs/
 ```
 
@@ -327,7 +326,8 @@ BASE 的行尾符全部是同一种 X；工作文件的行尾符全部是另一�
 - 删除：`build-local-signed-app.sh`、`build-release-app.sh`、`package-dist.sh`、`test-app-regressions.sh`、
   `test-finder-regressions.sh`、`check-test-registration.py` 及其辅助脚本；同步更新 `AGENTS.md` 中的脚本名。
 - CI（`.github/workflows/ci.yml`）：使用带 Xcode 27.2 的 runner；触发于 `main`、`rebuild/**` 的 push 和 PR；
-  步骤为 `Scripts/test.sh`、`Scripts/build.sh`、签名校验。发布工作流在 M6b 再调整。
+  步骤为 Release 测试、构建、签名校验和隔离自检。版本标签触发 `.github/workflows/release.yml`，使用同一种 runner
+  执行 `Scripts/test.sh -c release` 和 `Scripts/package.sh`，将 ZIP、校验和与包清单上传到该标签的发行页。
 
 ## 9. 测试
 
