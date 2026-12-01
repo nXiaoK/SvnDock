@@ -15,6 +15,9 @@ struct CompareWindowTests {
         async let conflicts = sandbox.fixture(.conflicts)
         async let unicode = sandbox.fixture(.unicode)
         let fixtures = try await [eolNoise, conflicts, unicode]
+        // Conflicted rows now open the conflict description. Keep the local
+        // changes on these two paths to exercise ordinary comparison.
+        _ = try await fixtures[1].svn(["resolve", "--accept", "working", "--", "assets/logo.bin", "config/app.properties"])
         let app = try await appWithFixtures(fixtures)
         let eol = try #require(app.workingCopies.first)
         let conflicted = try #require(app.workingCopies.dropFirst().first)
@@ -78,7 +81,7 @@ struct CompareWindowTests {
             app.select(conflicted.id)
             try await select("assets/logo.bin", in: conflicted)
             guard case let .binary(base, working) = conflicted.changes.compare.content else {
-                Issue.record("Expected the binary conflict to display file metadata")
+                Issue.record("Expected the modified binary file to display file metadata")
                 return
             }
             #expect(base?.byteCount == 2_048)
