@@ -11,7 +11,7 @@ svndock_isolated /bin/bash -euo pipefail -c '
 
   revision="$(git rev-parse HEAD)"
   build="$(git rev-list --count HEAD)"
-  derived="$PWD/.build/local-app"
+  derived="$PWD/.build/app"
   arch="$(uname -m)"
   # Keep the task runner inside the same sandbox as the xcodebuild process.
   export SWIFTBUILD_LAUNCH_IN_PROCESS=YES DisableExecutionPolicyExceptionRegistration=YES

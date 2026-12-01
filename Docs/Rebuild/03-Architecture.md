@@ -301,7 +301,8 @@ BASE 的行尾符全部是同一种 X；工作文件的行尾符全部是另一�
 
 - 版本号只在 `project.yml` 定义：`MARKETING_VERSION`（重建期间 0.9.x），构建号取 `git rev-list --count HEAD`。
 - `Scripts/build.sh`：`xcodegen generate` 后 `xcodebuild`（Release，`CODE_SIGN_STYLE=Manual`、`CODE_SIGN_IDENTITY=-`、
-  Hardened Runtime）。应用不带 App Group 权利；扩展使用沙盒加
+  Hardened Runtime）。应用产物位于 `.build/app/Build/Products/Release/SvnDock.app`，CI 和打包脚本读取构建的最后一行获取路径。
+  应用不带 App Group 权利；扩展使用沙盒加
   `com.apple.security.temporary-exception.files.home-relative-path.read-write = /Library/Application Support/SvnDock/Shared/`。
   Release 构建不得带 `get-task-allow`。构建在隔离环境中运行，禁止 Launch Services 登记与执行策略例外。
   本地包清单和 Swift 宏均继承脚本的外层沙盒，由脚本关闭工具链的嵌套沙盒。
