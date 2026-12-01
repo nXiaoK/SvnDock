@@ -20,7 +20,11 @@ extension AppModel {
                     })
                 }
                 copy.fileRefresh?.excluding(nested: nested)
-                copy.fileRefresh?.start(source: fileEventSource)
+                if workspacePreferences.refreshesAfterFileChanges {
+                    copy.fileRefresh?.start(source: fileEventSource)
+                } else {
+                    copy.fileRefresh?.stop()
+                }
             }
             if copy.nestedFinderRoots != nested {
                 copy.nestedFinderRoots = nested
@@ -35,7 +39,7 @@ extension AppModel {
         let id = copy.id
         let root = copy.localURL.standardizedFileURL.path
         let nested = copy.nestedFinderRoots
-        let settings = finderBadgeSettings
+        let settings = workspacePreferences.badges
         return copy.badgePublication.start { [weak copy] in
             let opaque = await badgePublisher.publish(scan: scan, id: id, root: root, nested: nested, settings: settings)
             if !Task.isCancelled, let opaque { copy?.fileRefresh?.setOpaque(opaque) }

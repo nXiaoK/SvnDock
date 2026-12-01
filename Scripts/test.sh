@@ -56,6 +56,9 @@ svndock_isolated /bin/bash -euo pipefail -c '
     capturesAndResolvesPropertyConflict
     capturesAndResolvesTreeConflict
     capturesSixFinderBadges
+    capturesMenuBarPanel
+    capturesGeneralSettings
+    capturesFinderSettings
   )
   separate_appearances=(
     capturesMissingSectionAndRevertLight

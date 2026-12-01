@@ -28,15 +28,20 @@ public struct DistributedSharedChanges: SharedChangePosting, SharedChangeObservi
     }
 }
 
-// Notification registration is immutable, and the notification center synchronizes removal.
-private final class SharedChangeObserver: @unchecked Sendable {
-    private let token: any NSObjectProtocol
+// The observer and its continuation are immutable. The notification center synchronizes registration and removal.
+private final class SharedChangeObserver: NSObject, @unchecked Sendable {
+    private let name: Notification.Name
+    private let continuation: AsyncStream<Void>.Continuation
 
     init(name: Notification.Name, continuation: AsyncStream<Void>.Continuation) {
-        token = DistributedNotificationCenter.default().addObserver(forName: name, object: nil, queue: nil) { _ in
-            continuation.yield(())
-        }
+        self.name = name
+        self.continuation = continuation
+        super.init()
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(received(_:)), name: name,
+                                                            object: nil, suspensionBehavior: .deliverImmediately)
     }
 
-    func remove() { DistributedNotificationCenter.default().removeObserver(token) }
+    @objc private func received(_ notification: Notification) { continuation.yield(()) }
+
+    func remove() { DistributedNotificationCenter.default().removeObserver(self, name: name, object: nil) }
 }

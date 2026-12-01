@@ -12,7 +12,7 @@ public final class AppModel {
     public private(set) var selectedID: UUID?
     public private(set) var loadState: LoadState = .loading
     public private(set) var comparisonOptions = ComparisonOptions()
-    public internal(set) var finderBadgeSettings = FinderBadgeSettings()
+    public private(set) var workspacePreferences = WorkspacePreferences()
     public private(set) var columnWidths: WorkspaceColumnWidths?
     public private(set) var isUpdatingAll = false
     public internal(set) var workspaceIssues: [CopyIssue] = []
@@ -39,6 +39,7 @@ public final class AppModel {
     private let makeReader: (RegisteredWorkingCopy, ClassificationCache?) -> any CopyReader
     private let localCommitAuthor: String?
     private let preferencesTask = LatestTask()
+    private let workspacePreferencesTask = LatestTask()
     private let columnWidthsTask = LatestTask()
     private var starting = false
 
@@ -106,6 +107,7 @@ public final class AppModel {
         starting = true
         defer { starting = false }
         do {
+            workspacePreferences = await store.loadWorkspacePreferences()
             let registrations = try await registry.loadOrImport()
             comparisonOptions = await store.loadComparisonOptions()
             columnWidths = await store.loadColumnWidths()
@@ -166,6 +168,17 @@ public final class AppModel {
         preferencesTask.start { [store] in try? await store.saveComparisonOptions(options) }
     }
 
+    public func setWorkspacePreferences(_ preferences: WorkspacePreferences) {
+        let previous = workspacePreferences
+        guard preferences != previous else { return }
+        workspacePreferences = preferences
+        workspacePreferencesTask.start { [store] in try? await store.saveWorkspacePreferences(preferences) }
+        if preferences.refreshesAfterFileChanges != previous.refreshesAfterFileChanges { configureFinderRoots() }
+        if preferences.badges != previous.badges {
+            for copy in workingCopies { publishBadges(for: copy) }
+        }
+    }
+
     public func applicationDidActivate(at date: Date = .now) {
         guard loadState == .ready, !starting else { return }
         for copy in workingCopies { copy.refreshIfStale(at: date) }
@@ -173,7 +186,11 @@ public final class AppModel {
 
     public func flushDrafts() async {
         await registryTask?.value
-        for copy in workingCopies { await copy.flushDraft() }
+        await workspacePreferencesTask.wait()
+        for copy in workingCopies {
+            await copy.flushDraft()
+            await copy.badgePublication.wait()
+        }
         await activity.waitForPersistence()
     }
 

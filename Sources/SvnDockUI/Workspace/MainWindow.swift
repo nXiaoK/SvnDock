@@ -405,7 +405,7 @@ public struct SvnDockScene: Scene {
     public var body: some Scene {
         Window(WorkspaceCopy.productName, id: "main") {
             MainWindow(model: model, restoresColumns: true)
-                .onAppear { lifecycle.bindMainWindow { openWindow(id: "main") } }
+                .onAppear { [openWindow] in lifecycle.bindMainWindow { openWindow(id: "main") } }
                 .onChange(of: model.workingCopies.filter { $0.merge.isPresented }.map(\.id), initial: true) {
                     mergeWindows.synchronize(model.workingCopies)
                 }
@@ -417,5 +417,21 @@ public struct SvnDockScene: Scene {
             SidebarCommands()
             WorkspaceCommands(model: model, mergeWindows: mergeWindows)
         }
+        Settings {
+            WorkspaceSettingsView(model: model, systemSettings: lifecycle.systemSettings)
+        }
+        MenuBarExtra(WorkspaceCopy.productName, systemImage: "square.stack.3d.up", isInserted: menuBarVisible) {
+            MenuBarPanel(model: model, openMainWindow: lifecycle.openMainWindow, quit: lifecycle.quit)
+        }
+        .menuBarExtraStyle(.window)
+    }
+
+    private var menuBarVisible: Binding<Bool> {
+        Binding(get: { model.loadState != .loading && model.workspacePreferences.showsMenuBarIcon }, set: { value in
+            guard model.loadState != .loading else { return }
+            var preferences = model.workspacePreferences
+            preferences.showsMenuBarIcon = value
+            model.setWorkspacePreferences(preferences)
+        })
     }
 }

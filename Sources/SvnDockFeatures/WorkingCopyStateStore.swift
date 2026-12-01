@@ -116,9 +116,21 @@ actor WorkingCopyStateStore {
         try write(widths, to: windowFile)
     }
 
+    func loadWorkspacePreferences() -> WorkspacePreferences {
+        guard let data = try? Data(contentsOf: workspacePreferencesFile),
+              let document = try? JSONDecoder().decode(WorkspacePreferencesDocument.self, from: data),
+              document.schemaVersion == 1 else { return .init() }
+        return document.preferences
+    }
+
+    func saveWorkspacePreferences(_ preferences: WorkspacePreferences) throws {
+        try write(WorkspacePreferencesDocument(schemaVersion: 1, preferences: preferences), to: workspacePreferencesFile)
+    }
+
     private var comparisonFile: URL { paths.state.appendingPathComponent("comparison.json") }
     private var activityFile: URL { paths.state.appendingPathComponent("activity.json") }
     private var windowFile: URL { paths.state.appendingPathComponent("window.json") }
+    private var workspacePreferencesFile: URL { paths.state.appendingPathComponent("workspace.json") }
 
     private func write(_ state: some Encodable, to file: URL) throws {
         try Task.checkCancellation()

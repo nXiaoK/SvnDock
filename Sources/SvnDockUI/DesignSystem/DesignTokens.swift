@@ -56,6 +56,10 @@ enum DesignMetrics {
     static let activityPanelWidth: CGFloat = 460
     static let activityListHeight: CGFloat = 300
     static let activityUnreadSize: CGFloat = 6
+    static let menuBarPanelWidth: CGFloat = 370
+    static let menuBarRowHeight: CGFloat = 32
+    static let menuBarCountWidth: CGFloat = 48
+    static let settingsSize = CGSize(width: 560, height: 320)
     static let badgeSize: CGFloat = 16
     static let checkSize: CGFloat = 14
     static let iconSize: CGFloat = 15
@@ -109,6 +113,7 @@ enum DesignType {
 }
 
 enum DesignColor {
+    static let window = Color(nsColor: .windowBackgroundColor)
     static let canvas = Color(nsColor: .textBackgroundColor)
     static let paneChrome = Color(nsColor: .controlBackgroundColor)
     static let separator = Color(nsColor: .separatorColor)
