@@ -54,7 +54,6 @@ struct HistoryList: NSViewRepresentable {
             let scroll = NSScrollView()
             scroll.borderType = .noBorder
             scroll.hasVerticalScroller = true
-            scroll.scrollerStyle = .overlay
             scroll.autohidesScrollers = true
             scroll.automaticallyAdjustsContentInsets = false
             scroll.backgroundColor = .textBackgroundColor

@@ -17,12 +17,21 @@ public final class WindowSnapshot {
     public enum Appearance: String, CaseIterable {
         case light, dark
 
-        fileprivate var name: NSAppearance.Name {
-            switch self {
-            case .light: .aqua
-            case .dark: .darkAqua
+        fileprivate func name(increasedContrast: Bool) -> NSAppearance.Name {
+            switch (self, increasedContrast) {
+            case (.light, false): .aqua
+            case (.dark, false): .darkAqua
+            case (.light, true): .accessibilityHighContrastAqua
+            case (.dark, true): .accessibilityHighContrastDarkAqua
             }
         }
+    }
+
+    public enum Scrollers {
+        case overlay, always
+
+        fileprivate var preference: String { self == .always ? "Always" : "WhenScrolling" }
+        fileprivate var style: NSScroller.Style { self == .always ? .legacy : .overlay }
     }
 
     public enum CaptureError: Error {
@@ -39,10 +48,12 @@ public final class WindowSnapshot {
 
     public let window: NSWindow
     private let appearance: Appearance
+    private let scrollers: Scrollers
 
     public convenience init(_ content: some View, appearance: Appearance, size: NSSize = .init(width: 1440, height: 900),
-                            orderForCapture: Bool = true) {
-        self.init(appearance: appearance, size: size, orderForCapture: orderForCapture) {
+                            orderForCapture: Bool = true, scrollers: Scrollers = .overlay, increasedContrast: Bool = false) {
+        self.init(appearance: appearance, size: size, orderForCapture: orderForCapture, scrollers: scrollers,
+                  increasedContrast: increasedContrast) {
             let hosting = NSHostingController(rootView: content)
             hosting.sceneBridgingOptions = [.toolbars, .title]
             return hosting
@@ -51,7 +62,7 @@ public final class WindowSnapshot {
 
     public convenience init(nativeContent: NSView, appearance: Appearance,
                             size: NSSize = .init(width: 1440, height: 900)) {
-        self.init(appearance: appearance, size: size, orderForCapture: false) {
+        self.init(appearance: appearance, size: size, orderForCapture: false, scrollers: .overlay, increasedContrast: false) {
             let controller = NSViewController()
             controller.view = nativeContent
             return controller
@@ -59,9 +70,10 @@ public final class WindowSnapshot {
     }
 
     private init(appearance: Appearance, size: NSSize, orderForCapture: Bool,
+                 scrollers: Scrollers, increasedContrast: Bool,
                  makeContent: () -> NSViewController) {
         // Machines without a trackpad reserve room for legacy scrollers. Keep layouts comparable across hosts.
-        UserDefaults.standard.setVolatileDomain(["AppleShowScrollBars": "WhenScrolling"], forName: UserDefaults.argumentDomain)
+        UserDefaults.standard.setVolatileDomain(["AppleShowScrollBars": scrollers.preference], forName: UserDefaults.argumentDomain)
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.accessory)
         // Only capture windows are ordered. Unordered native-layout tests
@@ -76,13 +88,16 @@ public final class WindowSnapshot {
                                      backing: .buffered, defer: !orderForCapture)
         window.isReleasedWhenClosed = false
         window.animationBehavior = .none
-        window.appearance = NSAppearance(named: appearance.name)
+        let appearanceName = appearance.name(increasedContrast: increasedContrast)
+        window.appearance = NSAppearance(named: appearanceName)
         window.toolbarStyle = .unified
         window.contentViewController = makeContent()
+        window.contentView?.appearance = NSAppearance(named: appearanceName)
         window.setFrame(frame, display: orderForCapture)
         if orderForCapture { window.orderFront(nil) }
         self.window = window
         self.appearance = appearance
+        self.scrollers = scrollers
     }
 
     public func close() { window.close() }
@@ -93,6 +108,15 @@ public final class WindowSnapshot {
             DispatchQueue.main.async { continuation.resume() }
         }
         window.contentView?.layoutSubtreeIfNeeded()
+        // AppKit may have cached the scroller style before the host started.
+        if let content = window.contentView, NSScroller.preferredScrollerStyle != scrollers.style {
+            let mismatched = content.descendants(of: NSScrollView.self).filter { $0.scrollerStyle != scrollers.style }
+            for scroll in mismatched {
+                scroll.scrollerStyle = scrollers.style
+                scroll.superview?.needsLayout = true
+            }
+            if !mismatched.isEmpty { content.layoutSubtreeIfNeeded() }
+        }
     }
 
     public func layout() async {

@@ -28,7 +28,7 @@ final class MergeGridControls {
             let frame = result.textView.convert(result.textView.rowFrame(row), to: grid)
             guard frame.minY >= grid.bounds.minY, frame.maxY <= grid.bounds.maxY else { continue }
             retained.insert(block.id)
-            let center = NSRect(x: result.frame.minX, y: frame.minY, width: result.frame.width, height: frame.height)
+            let center = NSRect(x: result.frame.minX, y: frame.minY, width: contentWidth(of: result), height: frame.height)
             let left = NSRect(x: mine.frame.maxX, y: frame.minY, width: result.frame.minX - mine.frame.maxX, height: frame.height)
             let right = NSRect(x: result.frame.maxX, y: frame.minY, width: theirs.frame.minX - result.frame.maxX, height: frame.height)
             switch block.kind {
@@ -128,8 +128,13 @@ final class MergeGridControls {
         }
         native.isHidden = frame.minY < visible.minY || frame.maxY > visible.maxY
         native.frame = NSRect(x: result.frame.minX + DesignMetrics.small, y: frame.minY - visible.minY,
-                              width: max(0, result.frame.width - 2 * DesignMetrics.small), height: frame.height)
+                              width: max(0, contentWidth(of: result) - 2 * DesignMetrics.small), height: frame.height)
         native.editor.update(edit.text) { [weak model] in model?.setBlockText($0) }
+    }
+
+    private func contentWidth(of pane: TextGridPane) -> CGFloat {
+        let scroll = pane.scrollView
+        return scroll.scrollerStyle == .legacy ? pane.gutter.width + scroll.contentSize.width : pane.frame.width
     }
 
     private func position(_ view: NSView, in rect: NSRect, leading: CGFloat? = nil) {

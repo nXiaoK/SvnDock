@@ -65,6 +65,9 @@ svndock_isolated /bin/bash -euo pipefail -c '
     capturesAdditionalSettingsPages
     capturesFirstRunGuide
     capturesAndCopiesLongBlameLines
+    capturesMainModesWithTraditionalScrollers
+    capturesMergeWithTraditionalScrollers
+    capturesSettingsWithTraditionalScrollers
   )
   separate_appearances=(
     capturesMissingSectionAndRevertLight

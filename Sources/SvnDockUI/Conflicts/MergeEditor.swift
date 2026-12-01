@@ -8,7 +8,6 @@ final class MergeEditorScrollView: NSScrollView, NSTextViewDelegate {
 
     init(label: String) {
         super.init(frame: .zero)
-        scrollerStyle = .overlay
         hasVerticalScroller = true
         autohidesScrollers = true
         automaticallyAdjustsContentInsets = false

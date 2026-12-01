@@ -609,7 +609,6 @@ final class TextGridPane: NSView {
         super.init(frame: .zero)
         clipsToBounds = true
         scrollView.borderType = .noBorder
-        scrollView.scrollerStyle = .overlay
         scrollView.autohidesScrollers = true
         scrollView.hasHorizontalScroller = true
         scrollView.hasVerticalScroller = true
@@ -647,6 +646,8 @@ final class TextGridPane: NSView {
         let width = max(0, bounds.width - gutterWidth)
         gutter.frame = NSRect(x: 0, y: 0, width: gutterWidth, height: bounds.height)
         scrollView.frame = NSRect(x: gutterWidth, y: 0, width: width, height: bounds.height)
+        let autohides = scrollView.scrollerStyle == .overlay
+        if scrollView.autohidesScrollers != autohides { scrollView.autohidesScrollers = autohides }
         let viewport = scrollView.contentSize
         textView.sizeDocument(width: textView.wraps ? viewport.width : max(viewport.width, sharedWidth),
                               viewportHeight: viewport.height)
