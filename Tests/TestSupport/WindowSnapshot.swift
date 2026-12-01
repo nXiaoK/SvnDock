@@ -36,6 +36,7 @@ public final class WindowSnapshot {
 
     public enum CaptureError: Error {
         case missingWindowServerSymbol
+        case displayUnavailable
         case windowImageUnavailable
         case attachedSheetUnavailable
         case invalidImageSize(width: Int, height: Int)
@@ -44,6 +45,16 @@ public final class WindowSnapshot {
 
     private final class OffscreenWindow: NSWindow {
         override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+    }
+
+    @MainActor
+    private final class DisplayRefresh: NSObject {
+        let ticks = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+
+        @objc func didRefresh(_ link: CADisplayLink) {
+            link.isPaused = true
+            ticks.continuation.yield(())
+        }
     }
 
     public let window: NSWindow
@@ -145,18 +156,25 @@ public final class WindowSnapshot {
     }
 
     private func captureAfterLayout(_ captured: NSWindow) async throws -> CGImage {
-        // WindowServer might still have the backing image from before a SwiftUI resize.
-        // Let AppKit process another layout turn before treating a stale size as an error.
-        for _ in 0..<20 {
+        // A main-queue turn can finish before WindowServer presents the new frame.
+        // Observe the display directly because the captured window is offscreen.
+        guard let screen = NSScreen.main ?? NSScreen.screens.first else { throw CaptureError.displayUnavailable }
+        let refresh = DisplayRefresh()
+        let link = screen.displayLink(target: refresh, selector: #selector(DisplayRefresh.didRefresh(_:)))
+        link.isPaused = true
+        link.add(to: .main, forMode: .common)
+        defer { link.invalidate() }
+        for _ in 0..<60 {
             await layoutForCapture(captured)
+            link.isPaused = false
+            try await firstEvent(in: refresh.ticks.stream, timeout: .seconds(60))
             do {
                 let image = try image(of: captured)
                 if captured !== window || Self.coversFrame(image) { return image }
             } catch CaptureError.invalidImageSize(_, _) {
-                continue
+                // WindowServer is still showing the backing image from before the resize.
             }
         }
-        await layoutForCapture(captured)
         return try image(of: captured)
     }
 
