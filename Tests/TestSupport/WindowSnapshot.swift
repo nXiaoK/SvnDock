@@ -120,22 +120,20 @@ public final class WindowSnapshot {
     }
 
     public func layout() async {
+        await layoutForCapture(window)
+    }
+
+    private func layoutForCapture(_ captured: NSWindow) async {
         await layoutContent()
-        window.displayIfNeeded()
+        if captured !== window { captured.contentView?.layoutSubtreeIfNeeded() }
+        captured.displayIfNeeded()
         CATransaction.flush()
     }
 
     @discardableResult
     public func save(_ name: String, milestone: String = "M1", includingSheet: Bool = false) async throws -> URL {
-        await layout()
-        var base = try image(of: window)
-        // A window that SwiftUI resized after the layout is captured before its new area is drawn.
-        // Lay out and capture again until the image covers the frame.
-        for _ in 0..<20 where !Self.coversFrame(base) {
-            await layout()
-            base = try image(of: window)
-        }
-        let fitted = try includingSheet ? imageIncludingSheet(base) : base
+        let base = try await captureAfterLayout(window)
+        let fitted = if includingSheet { try await imageIncludingSheet(base) } else { base }
         guard let data = NSBitmapImageRep(cgImage: fitted).representation(using: .png, properties: [:]) else {
             throw CaptureError.pngEncodingFailed
         }
@@ -144,6 +142,22 @@ public final class WindowSnapshot {
         let file = directory.appendingPathComponent(name + "-" + appearance.rawValue + ".png")
         try data.write(to: file, options: .atomic)
         return file
+    }
+
+    private func captureAfterLayout(_ captured: NSWindow) async throws -> CGImage {
+        // WindowServer might still have the backing image from before a SwiftUI resize.
+        // Let AppKit process another layout turn before treating a stale size as an error.
+        for _ in 0..<20 {
+            await layoutForCapture(captured)
+            do {
+                let image = try image(of: captured)
+                if captured !== window || Self.coversFrame(image) { return image }
+            } catch CaptureError.invalidImageSize(_, _) {
+                continue
+            }
+        }
+        await layoutForCapture(captured)
+        return try image(of: captured)
     }
 
     /// Checks that the tint is uniform and ends at the leading edge of the content it spans.
@@ -200,12 +214,9 @@ public final class WindowSnapshot {
         return try fittedToWindow(image, captured)
     }
 
-    private func imageIncludingSheet(_ base: CGImage) throws -> CGImage {
+    private func imageIncludingSheet(_ base: CGImage) async throws -> CGImage {
         guard let sheet = window.attachedSheet, sheet.isVisible else { throw CaptureError.attachedSheetUnavailable }
-        sheet.contentView?.layoutSubtreeIfNeeded()
-        sheet.displayIfNeeded()
-        CATransaction.flush()
-        let overlay = try image(of: sheet)
+        let overlay = try await captureAfterLayout(sheet)
         guard let context = makeContext(width: base.width, height: base.height) else { throw CaptureError.pngEncodingFailed }
         context.draw(base, in: CGRect(x: 0, y: 0, width: base.width, height: base.height))
         let scale = window.backingScaleFactor
