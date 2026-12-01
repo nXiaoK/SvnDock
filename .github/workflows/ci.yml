@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   verify:
-    name: Verify rebuild
+    name: Verify SvnDock
     runs-on: xcode-27
     timeout-minutes: 40
     env:
@@ -30,10 +30,13 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Install Subversion
+      - name: Install build and fixture tools
         run: |
           if ! command -v svnserve >/dev/null; then
             brew install subversion
+          fi
+          if ! command -v xcodegen >/dev/null; then
+            brew install xcodegen
           fi
 
       - name: Check Swift source rules
@@ -42,24 +45,20 @@ jobs:
       - name: Run tests and isolated benchmarks
         run: Scripts/test.sh -c release
 
-      - name: Build the ad-hoc application
+      - name: Build and verify the ad-hoc application
         id: application
         shell: bash
         run: |
-          if ! command -v xcodegen >/dev/null; then
-            brew install xcodegen
-          fi
           Scripts/build.sh | tee "$RUNNER_TEMP/svndock-build.txt"
           printf 'path=%s\n' "$(tail -1 "$RUNNER_TEMP/svndock-build.txt")" >> "$GITHUB_OUTPUT"
 
-      - name: Verify the production app and embedded Finder extension
+      - name: Run the isolated production self-check
         shell: bash
         env:
           SVNDOCK_APP: ${{ steps.application.outputs.path }}
         run: |
           source Scripts/lib/rebuild-environment.sh
           svndock_isolated /bin/bash -euo pipefail -c '
-            python3 Scripts/verify-app.py "$SVNDOCK_APP" "$(git rev-parse HEAD)" "$(uname -m)"
             report="$(cd "$TMPDIR" && "$SVNDOCK_APP/Contents/MacOS/SvnDock" --self-check)"
             printf "%s\n" "$report"
             grep -qx "Finder extension embedded" <<< "$report"
