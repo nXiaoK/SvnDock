@@ -1,5 +1,6 @@
 import AppKit
 import SvnDockFeatures
+import SvnKit
 @testable import SvnDockUI
 import Testing
 import TestSupport
@@ -28,7 +29,12 @@ struct MixedConflictWindowTests {
         try await window.save("conflict-mixed", milestone: "M6")
 
         let statusArguments = ["status", "--xml", "--depth", "empty", "--", path.value]
-        let status = try await fixture.svn(statusArguments).standardOutput
+        func conflictStatus() async throws -> StatusEntry {
+            let xml = try await fixture.svn(statusArguments).standardOutput
+            return try #require(SVNXMLParser.parseStatus(xml, workingCopyURL: fixture.workingCopy).first)
+        }
+        let status = try await conflictStatus()
+        #expect(status.status == .conflicted && status.propertyStatus == .conflicted)
         let file = fixture.workingCopy.appendingPathComponent(path.value)
         let before = try Data(contentsOf: file)
         copy.merge.resolve(with: .theirs)
@@ -36,8 +42,9 @@ struct MixedConflictWindowTests {
         await next.value
         #expect(copy.merge.conflictProgress?.current == 2)
         #expect(copy.counts?.conflicts == 1)
-        #expect(try await fixture.svn(statusArguments).standardOutput == status)
+        #expect(try await conflictStatus() == status)
         #expect(try Data(contentsOf: file) == before)
+        #expect(try await fixture.svn(["propget", "--strict", "owner", path.value]).standardOutputString == "team-local")
         guard case .properties(let properties) = copy.merge.otherConflict else {
             Issue.record("Expected the property conflict after the text decision.")
             return
