@@ -28,6 +28,7 @@ targets:
         excludes: [Info.plist]
     settings:
       base:
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_FILE: App/SvnDock/Info.plist
         GENERATE_INFOPLIST_FILE: NO
         PRODUCT_BUNDLE_IDENTIFIER: $(SVNDOCK_APP_IDENTIFIER)

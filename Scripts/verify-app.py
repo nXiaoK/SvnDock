@@ -59,6 +59,10 @@ def main():
     phase = config["SVNDOCK_IDENTITY_PHASE"]
     subprocess.run(("/usr/bin/codesign", "--verify", "--deep", "--strict", args.app), check=True)
     app = verify_component(args.app, identifier, args.revision, args.arch, {})
+    resources = args.app / "Contents/Resources"
+    require(app.get("CFBundleIconName") == "AppIcon" and app.get("CFBundleIconFile") == "AppIcon"
+            and (resources / "Assets.car").is_file() and (resources / "AppIcon.icns").is_file(),
+            "The production app must bundle and reference the AppIcon resources.")
     require(app.get("CFBundleURLTypes") == [{
         "CFBundleTypeRole": "Viewer",
         "CFBundleURLName": identifier,
