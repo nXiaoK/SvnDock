@@ -51,6 +51,8 @@ final class AlignedTextGridView: NSView {
     var onRowEdit: ((Int) -> Void)?
     var onScroll: ((CompareDisplay.Anchor?, Int) -> Void)?
     var onPresented: ((UUID) -> Void)?
+    /// Main-thread time of the most recent layout installation.
+    private(set) var lastInstallDuration: Duration?
 
     override var isFlipped: Bool { true }
 
@@ -179,11 +181,6 @@ final class AlignedTextGridView: NSView {
         mergeControls?.resolve = { [weak model] block, choice in model?.resolve(block, with: choice) }
         mergeControls?.currentBlock = model.currentBlock
         mergeControls?.model = model
-        onRowClick = { [weak model] in model?.select(row: $0, of: display.id) }
-        onRowEdit = { [weak model] row in
-            if let block = display.blocks(in: row..<(row + 1)).first { model?.editBlock(block.id) }
-        }
-        onExpand = { [weak model] row, _ in model?.expand(row: row, of: display.id) }
         pendingMergeScroll = model.scrollRequest
         let style = Style(fontSize: fontSize, wraps: false, invisibles: false, theme: theme, context: .changes)
         present(.merge(display), style: style)
@@ -222,7 +219,12 @@ final class AlignedTextGridView: NSView {
             }
             return
         }
-        if installed != content.id { hideContent() }
+        // The next layout of the same merge replaces the visible one in place. Hiding it would
+        // blank all three columns after every decision.
+        let continuesMerge: Bool
+        if case .merge(let next) = content, let mergeDisplay { continuesMerge = mergeDisplay.session == next.session }
+        else { continuesMerge = false }
+        if installed != content.id, !continuesMerge { hideContent() }
         pendingID = content.id
         pendingStyle = style
         preparation?.cancel()
@@ -255,6 +257,8 @@ final class AlignedTextGridView: NSView {
     func waitForLayoutPreparation() async { await preparation?.value }
 
     private func install(_ content: Content, prepared: [PreparedGridText]) {
+        let started = ContinuousClock.now
+        defer { lastInstallDuration = started.duration(to: .now) }
         let origin = panes.first?.scrollView.contentView.bounds.origin ?? .zero
         let oldMerge = mergeDisplay
         let oldRow = firstVisibleRow
@@ -274,6 +278,13 @@ final class AlignedTextGridView: NSView {
             mergeDisplay = display
             changes = display.changes
             anchor = nil
+            // Rows are numbered by the layout on screen, so the handlers change with it.
+            let model = mergeControls?.model
+            onRowClick = { [weak model] in model?.select(row: $0, of: display.id) }
+            onRowEdit = { [weak model] row in
+                if let block = display.blocks(in: row..<(row + 1)).first { model?.editBlock(block.id) }
+            }
+            onExpand = { [weak model] row, _ in model?.expand(row: row, of: display.id) }
         }
         let reusesPanes = panes.count == prepared.count && zip(panes, prepared).allSatisfy { pane, column in
             pane.side == column.column.side
