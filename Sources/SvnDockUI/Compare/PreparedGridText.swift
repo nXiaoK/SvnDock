@@ -4,6 +4,13 @@ import SvnDockFeatures
 // An unbound TextKit stack is prepared on one worker and transferred once.
 // After transfer it is attached to its text view and used only on the main actor.
 final class PreparedGridText: @unchecked Sendable {
+    // Fragment text is copied to an immutable attributed string before crossing actors.
+    struct Fragment: @unchecked Sendable {
+        let text: NSAttributedString
+        let ranges: [NSRange]
+        let neededWidth: CGFloat
+    }
+
     static let unlimitedSize = NSSize(width: 10_000_000, height: 20_000_000)
     private static let displaySeparators = CharacterSet(charactersIn: "\u{0}\u{B}\u{C}\u{85}\u{2028}\u{2029}")
 
@@ -22,11 +29,29 @@ final class PreparedGridText: @unchecked Sendable {
     }
 
     init(_ column: CompareDisplay.Column, size: Int, wraps: Bool, invisibles: Bool, theme: GridTheme,
-         font: ComparisonOptions.CodeFont = .system, tabWidth: Int = 4,
-         prepareLayout: Bool = true, hasFollowingRows: Bool = false) {
+         font: ComparisonOptions.CodeFont = .system, tabWidth: Int = 4) {
         self.column = column
         self.wraps = wraps
         self.theme = theme
+        rowHeight = DesignType.codeHeight(size)
+        let fragment = Self.fragment(column, size: size, wraps: wraps, theme: theme, font: font, tabWidth: tabWidth)
+        ranges = fragment.ranges
+        neededWidth = fragment.neededWidth
+        storage = NSTextStorage(attributedString: fragment.text)
+        container = NSTextContainer(containerSize: Self.unlimitedSize)
+        container.lineFragmentPadding = 0
+        let manager = NSLayoutManager()
+        manager.allowsNonContiguousLayout = true
+        manager.backgroundLayoutEnabled = false
+        manager.usesFontLeading = false
+        manager.showsInvisibleCharacters = invisibles
+        manager.addTextContainer(container)
+        storage.addLayoutManager(manager)
+        if !wraps && !Task.isCancelled { manager.ensureLayout(for: container) }
+    }
+
+    static func fragment(_ column: CompareDisplay.Column, size: Int, wraps: Bool = false, theme: GridTheme,
+                         font: ComparisonOptions.CodeFont, tabWidth: Int, hasFollowingRows: Bool = false) -> Fragment {
         let cells = column.cells
         let rowHeight = DesignType.codeHeight(size)
         let codeFont = DesignType.appKitCode(size, family: font)
@@ -104,20 +129,7 @@ final class PreparedGridText: @unchecked Sendable {
             if let style { attributed.addAttribute(.paragraphStyle, value: style, range: ranges[indent.index]) }
         }
 
-        self.ranges = ranges
-        self.rowHeight = rowHeight
-        self.neededWidth = neededWidth
-        storage = NSTextStorage(attributedString: attributed)
-        container = NSTextContainer(containerSize: Self.unlimitedSize)
-        container.lineFragmentPadding = 0
-        let manager = NSLayoutManager()
-        manager.allowsNonContiguousLayout = true
-        manager.backgroundLayoutEnabled = false
-        manager.usesFontLeading = false
-        manager.showsInvisibleCharacters = invisibles
-        manager.addTextContainer(container)
-        storage.addLayoutManager(manager)
-        if prepareLayout && !wraps && !Task.isCancelled { manager.ensureLayout(for: container) }
+        return Fragment(text: NSAttributedString(attributedString: attributed), ranges: ranges, neededWidth: neededWidth)
     }
 
     private static func width(of line: Substring, font: NSFont, tab: CGFloat) -> CGFloat {

@@ -113,7 +113,7 @@ final class GridTextView: NSTextView {
         needsDisplay = true
     }
 
-    func updateMergeRows(_ updates: [MergeDisplay.RowUpdate], text: [PreparedGridText], column: CompareDisplay.Column) {
+    func updateMergeRows(_ updates: [MergeDisplay.RowUpdate], text: [PreparedGridText.Fragment], column: CompareDisplay.Column) {
         let oldRanges = ranges
         let oldLength = storage.length
         var nextRanges: [NSRange] = []
@@ -129,8 +129,8 @@ final class GridTextView: NSTextView {
 
             // Keep the common text at the edges of a block in TextKit. A decision often only
             // removes the controls above otherwise identical source text.
-            let original = storage.string as NSString
-            let replacement = fragment.storage.string as NSString
+            let original = storage.mutableString
+            let replacement = fragment.text.string as NSString
             var prefix = 0
             let common = min(end - start, replacement.length)
             while prefix < common, original.character(at: start + prefix) == replacement.character(at: prefix) {
@@ -152,9 +152,9 @@ final class GridTextView: NSTextView {
             let removed = NSRange(location: start + prefix, length: end - start - prefix - suffix)
             let inserted = NSRange(location: prefix, length: replacement.length - prefix - suffix)
             if removed.length > 0 || inserted.length > 0 {
-                edits.append((removed, fragment.storage.attributedSubstring(from: inserted)))
+                edits.append((removed, fragment.text.attributedSubstring(from: inserted)))
             }
-            offset += fragment.storage.length - (end - start)
+            offset += fragment.text.length - (end - start)
             oldRow = update.before.upperBound
             neededWidth = max(neededWidth, fragment.neededWidth)
         }

@@ -10,6 +10,7 @@ final class MergeGridControls {
     private var marks: [Int: (MergeDisplay.BlockKind, NSView)] = [:]
     private(set) var editor: InlineMergeEditor?
     private var editingSession: UUID?
+    private let resolvedSymbol = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: "已解决") ?? NSImage()
 
     func layout(_ display: MergeDisplay, in grid: AlignedTextGridView) {
         guard grid.panes.count == 3 else { return }
@@ -74,7 +75,7 @@ final class MergeGridControls {
         removeMark(block.id)
         let view: NSView
         if block.kind == .resolved {
-            let check = NSImageView(image: NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: "已解决") ?? NSImage())
+            let check = NSImageView(image: resolvedSymbol)
             check.contentTintColor = .labelColor
             check.imageScaling = .scaleNone
             view = check
@@ -192,6 +193,7 @@ final class MergeActionBar: NSView {
     private let label: NSTextField
     private let choose: (MergeChoice) -> Void
     private let both: NSPopUpButton
+    private var wasCurrent: Bool?
 
     init(ordinal: Int, choose: @escaping (MergeChoice) -> Void, edit: @escaping () -> Void) {
         self.choose = choose
@@ -220,6 +222,8 @@ final class MergeActionBar: NSView {
     required init?(coder: NSCoder) { nil }
 
     func setCurrent(_ current: Bool) {
+        guard current != wasCurrent else { return }
+        wasCurrent = current
         label.font = current ? DesignType.appKitSecondaryHeading : DesignType.appKitSecondary
         label.setAccessibilityValue(current ? "当前冲突" : "")
     }

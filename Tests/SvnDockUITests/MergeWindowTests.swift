@@ -97,6 +97,7 @@ struct MergeWindowTests {
         textViews.first?.setSelectedRange(selected)
         let decisionStart = ContinuousClock.now
         model.resolve(with: .mine)
+        let decisionWork = decisionStart.duration(to: .now)
         await model.waitForLayout()
         let modelElapsed = decisionStart.duration(to: .now)
         let changed = try #require(model.display)
@@ -106,6 +107,7 @@ struct MergeWindowTests {
         await grid.waitForLayoutPreparation()
         let decisionElapsed = decisionStart.duration(to: .now)
         let deciding = try #require(grid.lastInstallDuration)
+        let mainActorWork = decisionWork + deciding
         #expect(panes.first?.scrollView.documentVisibleRect.origin == viewport)
         let kept = try #require(textViews.first)
         #expect((kept.string as NSString).substring(with: kept.selectedRange()) == "local")
@@ -117,11 +119,11 @@ struct MergeWindowTests {
         // control animations and their display-state queries, which are not the product's work.
         if PerformanceBudget.isIsolated {
             #expect(opening <= .milliseconds(50))
-            #expect(deciding <= .milliseconds(8))
+            #expect(mainActorWork <= .milliseconds(8))
         }
         if PerformanceBudget.usesOptimizedBuild { #expect(decisionElapsed <= .milliseconds(20)) }
         print("M6 2,000-line merge: decision to grid \(decisionElapsed), model-ready \(modelElapsed), "
-              + "main-actor install \(deciding), opening \(opening); "
+              + "main-actor work \(mainActorWork), opening \(opening); "
               + "longest main-actor gap \(longestGap)")
         #expect(model.currentBlock != first)
         #expect(model.remainingCount == 19)

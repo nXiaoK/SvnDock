@@ -292,24 +292,24 @@ final class AlignedTextGridView: NSView {
     }
 
     @concurrent private static func prepareMergeRows(_ display: MergeDisplay, updates: [MergeDisplay.RowUpdate],
-                                                     style: Style) async -> [[PreparedGridText]] {
+                                                     style: Style) async -> [[PreparedGridText.Fragment]] {
         makeMergeFragments(display, updates: updates, style: style)
     }
 
     nonisolated private static func makeMergeFragments(_ display: MergeDisplay, updates: [MergeDisplay.RowUpdate],
-                                                      style: Style) -> [[PreparedGridText]] {
+                                                      style: Style) -> [[PreparedGridText.Fragment]] {
         display.columns.map { column in
             updates.map { update in
-                PreparedGridText(column.rows(update.after), size: style.fontSize, wraps: false,
-                                 invisibles: false, theme: style.theme, font: style.font, tabWidth: style.tabWidth,
-                                 prepareLayout: false,
-                                 hasFollowingRows: update.after.upperBound < column.cells.count)
+                PreparedGridText.fragment(column.rows(update.after), size: style.fontSize, theme: style.theme,
+                                          font: style.font, tabWidth: style.tabWidth,
+                                          hasFollowingRows: update.after.upperBound < column.cells.count)
             }
         }
     }
 
     private func installMergeRows(_ next: MergeDisplay, since previous: MergeDisplay, updates: [MergeDisplay.RowUpdate],
-                                  fragments: [[PreparedGridText]], theme: GridTheme, started: ContinuousClock.Instant = .now) {
+                                  fragments: [[PreparedGridText.Fragment]], theme: GridTheme,
+                                  started: ContinuousClock.Instant = .now) {
         defer { lastInstallDuration = started.duration(to: .now) }
         guard let first = panes.first else { return }
         let origin = first.scrollView.documentVisibleRect.origin
@@ -331,7 +331,9 @@ final class AlignedTextGridView: NSView {
         ruler.update(rows: next.rowCount, changes: next.changes, rowHeight: first.textView.rowHeight, theme: theme)
         if let oldBlock = previous.blocks(in: oldRow..<(oldRow + 1)).first {
             let rows = next.blocks[oldBlock.id].rows
-            let row = rows.lowerBound + min(rows.count - 1, oldRow - oldBlock.rows.lowerBound)
+            let line = previous.columns[0].cells[oldRow].line
+            let matching = line.flatMap { number in next.columns[0].cells[rows].firstIndex { $0.line == number } }
+            let row = matching ?? rows.lowerBound + min(rows.count - 1, oldRow - oldBlock.rows.lowerBound)
             move(to: row, fraction: fraction, x: origin.x)
         }
         applyScrollRequest()

@@ -316,7 +316,7 @@ public final class MergeModel {
               document.blocks[block].resolution != choice.resolution else { return }
         document.resolve(block, with: choice.resolution)
         currentBlock = block
-        setDocument(document)
+        setDocument(document, immediateBlock: block)
     }
 
     public func resolveAll(with choice: MergeChoice) {
@@ -409,17 +409,28 @@ public final class MergeModel {
         mode = .blocks
     }
 
-    private func setDocument(_ document: MergeDocument) {
+    private func setDocument(_ document: MergeDocument, immediateBlock: Int? = nil) {
         guard isEditable else { return }
         if let previous = self.document {
             registerUndo(in: blockUndo) { $0.setDocument(previous) }
         }
         self.document = document
-        render()
+        render(immediateBlock: immediateBlock)
     }
 
-    private func render() {
+    private func render(immediateBlock: Int? = nil) {
         guard let document, let input else { return }
+        if let block = immediateBlock, let previous = display,
+           input.mine.lines.count <= 2_500, input.theirs.lines.count <= 2_500,
+           previous.blocks[block].rows.count <= 12 {
+            // A small decision can be published immediately without an extra run-loop turn.
+            renderTask.cancel()
+            let next = MergeDisplay.make(document, mine: input.mine, theirs: input.theirs, session: session,
+                                         expanded: expanded, editing: blockEdit?.block, reusing: previous)
+            display = next
+            layoutDisplay = next
+            return
+        }
         renderTask.start { [weak self, session, expanded, editing = blockEdit?.block, previous = display] in
             let display = await Self.makeDisplay(document, input: input, session: session,
                                                  expanded: expanded, editing: editing, reusing: previous)
