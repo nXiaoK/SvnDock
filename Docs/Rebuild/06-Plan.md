@@ -179,9 +179,11 @@ M0 不打包。
   正式版共用 `~/.subversion`（README 决定 7）。
 - 删除 `Legacy/`；更新 `README.md`、`README.zh-CN.md`、`Docs/Architecture.md`、`CHANGELOG.md`、`ROADMAP.md`、`DESIGN.md`
   （由 02-Product-Design 取代）；清理不再需要的旧文档。
-- 版本 1.0.0；发布工作流改用新脚本；向 `main` 提交合并请求。
+- 版本 1.0.0，由新工作流发布。维护者处理推送、向 `main` 提交合并请求及打包发布。
 
 首次运行引导、设置六页、菜单栏面板及证书指引各生成浅色和深色离屏窗口快照，保存到 `.build/snapshots/M6b/`。
+本机验收包括连续三次 `Scripts/test.sh`、Release 测试、源码检查、构建及隔离的 `--self-check`。
+维护者安装后核对旧登记表合并、备份路径、SVN 登录与证书、Finder 角标和菜单命令，并关闭预览扩展。
 
 ## 8. 旧代码去向
 

@@ -1,31 +1,5 @@
 # Roadmap
 
-SvnDock is developed in small, testable increments. This roadmap describes
-direction, not a release commitment.
+SvnDock 1.0.0 completes the rebuilt workspace, native comparison and merge, SVN operations, history, Finder integration, and production migration from 0.5.0. The [implementation plan](Docs/Rebuild/06-Plan.md) records the milestones and release acceptance.
 
-## Distribution readiness
-
-- Improve release-quality onboarding; the application icon is included.
-- Validate Developer ID signing, App Group provisioning, notarization and
-  stapling in a repeatable release workflow.
-- Retain the existing portable-package checksums and signature verification
-  instructions while validating the trusted distribution path.
-- Validate the local and formal build paths on physical Intel hardware.
-
-## Finder and background operation
-
-- Embed the Agent in the signed application and manage it through
-  `SMAppService`.
-- Validate launch, upgrade, crash recovery and App/Agent handoff behavior using
-  a provisioned App Group.
-- Add automatic repair for stale Finder badge snapshots.
-
-## Working-copy workflows
-
-- Add repository import.
-- Add revision-to-revision diff and richer log details.
-- Improve conflict inspection and recovery guidance.
-- Add optional English UI localization and accessibility review.
-
-Priorities may change based on reproducible bug reports and contributor
-interest.
+The [product specification's deferred work](Docs/Rebuild/02-Product-Design.md#17-本轮不做) lists capabilities beyond 1.0.0, including branch and tag management, repository browsing, in-app certificate trust, and Developer ID signing. The [maintainer decisions](Docs/Rebuild/README.md#维护者已做出的决定) record the SVN CLI boundary and the mixed-conflict limitation.

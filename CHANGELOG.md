@@ -7,6 +7,16 @@ development prereleases. The 0.5.0 section collects changes since the documented
 0.3.0 release; development build tags do not establish separate release history.
 The version remains unreleased until its distribution checks are complete.
 
+## [1.0.0] - Unreleased
+
+- Rebuild the workspace around actual changes, conflicts, and incoming updates across working copies. Separate line-ending-only changes and preserve the repository's line endings when committing.
+- Add aligned diffs, a built-in three-way merge editor, and workflows for binary, property, and tree conflicts.
+- Browse and search revisions, compare revisions, annotate files, reverse a revision, and restore individual files.
+- Replace Finder badges and commands with shared snapshots and event-driven refresh. Add menu bar access, background operation, and a first-run guide.
+- Restore the production app and Finder identities. Merge missing enabled 0.5.0 registrations on first launch and archive the old registry and drafts. Activity shows the backup location.
+- Share command-line SVN configuration, saved logins, and certificate trust. In mixed text and property conflicts, a `.prej` file may appear under unversioned items.
+- Publish the verified ad-hoc ZIP, checksum, and package metadata from version tags.
+
 ## [0.5.0] - Unreleased
 
 ### Changed

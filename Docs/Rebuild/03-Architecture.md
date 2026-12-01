@@ -95,7 +95,7 @@ public actor WorkingCopyEngine {
 - `RelativePath` 包装工作副本内的相对路径，保留 svn 报告的原始拼写（不做 Unicode 规范化、不经 `URL` 转换）。
 - 文件内容与原始补丁的读取结果使用 `Data`；需要展示文件正文时由 `SvnDockFeatures` 使用 `CompareKit.TextDocument` 解码。
 - 所有写用例在获得写车道后**重新读取并校验**相关路径的状态，再执行；校验失败抛出 `SvnError.changedOnDisk`。
-- 旧服务层（`Legacy/SvnDockApp/Store/CoreSvnDockService.swift`）里的业务规则必须移植并带上测试：
+- 旧服务层（Git 历史中的 `Legacy/SvnDockApp/Store/CoreSvnDockService.swift`）的业务规则已移植并带上测试：
   按 `--depth empty` 提交所选节点及其必要的新增上级；显式选择的目录行按 `empty` 深度还原，
   缺失或已删除的目录递归还原；缺失的已纳管项目标记删除；缺失的新增记录清理；`svn:ignore` 经标准输入写入；
   提交说明和支持字符转换的 SVN 内置文本属性带 `--encoding UTF-8`，自定义属性直接传 UTF-8 字节
@@ -182,7 +182,7 @@ public enum CommitVerification: Sendable { case committed(revision: Int), notCom
 ### 3.7 日志
 
 `SvnLog` 协议，默认实现同时写入 `os.Logger`（subsystem `com.svndock.app`，category `svn`）、内存环形缓冲
-（最近 500 条，供活动面板）和滚动日志文件（`~/Library/Logs/SvnDock/svn.log`，单文件 2 MiB，保留 5 个）。
+（最近 500 条，供活动面板）和滚动日志文件（App 数据目录下的 `State/Logs/svn.log`，单文件 2 MiB，保留 5 个）。
 每条记录：调用编号、工作副本编号、子命令与参数（URL 中的用户信息被剥离，文件列表超过 5 个时只记数量）、
 开始时间、耗时、退出码、错误码。测试中日志目录由沙盒注入。
 活动以操作编号关联并发调用，保留命令和脱敏诊断尾部。只收集元数据命令的标准输出尾部，不从 `cat`、
@@ -299,7 +299,7 @@ BASE 的行尾符全部是同一种 X；工作文件的行尾符全部是另一�
 
 ## 8. 构建与打包
 
-- 版本号只在 `project.yml` 定义：`MARKETING_VERSION`（重建期间 0.9.x），构建号取 `git rev-list --count HEAD`。
+- 版本号只在 `project.yml` 定义：`MARKETING_VERSION`（预览期间 0.9.x，正式版从 1.0.0 开始），构建号取 `git rev-list --count HEAD`。
 - `Scripts/build.sh`：`xcodegen generate` 后 `xcodebuild`（Release，`CODE_SIGN_STYLE=Manual`、`CODE_SIGN_IDENTITY=-`、
   Hardened Runtime）。应用产物位于 `.build/app/Build/Products/Release/SvnDock.app`，CI 和打包脚本读取构建的最后一行获取路径。
   应用不带 App Group 权利；扩展使用沙盒加

@@ -7,12 +7,13 @@ body:
       value: |
         Thank you for taking the time to report a problem. Remove credentials,
         private repository URLs, usernames and personal paths from all details.
+        For vulnerabilities, use private reporting in the Security tab.
 
   - type: input
     id: version
     attributes:
       label: SvnDock version or commit
-      placeholder: 0.3.0 or a commit SHA
+      placeholder: 1.0.0 or a commit SHA
     validations:
       required: true
 

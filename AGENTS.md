@@ -1,22 +1,22 @@
 # Project instructions
 
-## Rebuild in progress (branch `rebuild/v1`)
+## Project design and verification
 
-- SvnDock is being rebuilt on `rebuild/v1`. `Docs/Rebuild/README.md` is the
-  source of truth. Read it before making any change and obey its rules R1-R10.
+- Read `Docs/Rebuild/README.md` before changing the app and follow R1-R10.
+  It links the product, architecture, comparison, and Finder specifications.
+  The implementation is in `Sources/` and the application targets are in `App/`.
 - Never run write operations against real working copies and never touch real
   user data: `~/Library/Application Support/SvnDock`, `~/Library/Preferences`,
   `~/.subversion`, Keychain items, `/Applications`, Finder or `pluginkit` state.
   Tests and manual checks use disposable fixtures created by
   `Scripts/fixtures/make-fixtures.py` inside temporary directories.
-- A slice is complete only when the acceptance checks listed for it in
-  `Docs/Rebuild/06-Plan.md` were actually run and passed. UI slices also need
-  the real-window snapshots named there. Report unrun checks as unrun.
-- During the rebuild the packaging and push rules below apply once per
-  milestone instead of once per change: commit every slice locally, push
-  `rebuild/v1` (never `main`) with a normal push when the milestone is done,
-  and package only from milestone M1 onward. Milestone M0 produces no package.
-- `Legacy/` is read-only reference material. No target may compile or import it.
+- Run the applicable acceptance checks in `Docs/Rebuild/06-Plan.md` and capture
+  the specified offscreen window snapshots for UI changes. Report unrun checks.
+- The rebuild remains on `rebuild/v1` until the maintainer integrates it.
+  Archived implementation references can be checked in Git history.
+- Production builds are isolated from Launch Services registration. During
+  automated verification, run the built app only with `--self-check` inside
+  that isolation. Installation and Finder extension activation are manual.
 - Run tests through `Scripts/test.sh` and build through `Scripts/build.sh`.
   When replacing a build or test script, update these names in the same commit.
 
@@ -56,6 +56,7 @@
   `SHA256SUMS` and `package.json`, and verifies the package. Use an isolated
   clean checkout when unrelated changes are present. Preserve existing packages
   and never commit build artifacts.
+- Version tags run the Release tests and package the exact tagged commit in CI.
 - Check the package's architecture, App and any embedded Finder extension signatures, and
   embedded source revision. Verify the ZIP can be extracted with its App
   signature intact. Package the intended committed code only; preserve unrelated
