@@ -296,7 +296,7 @@ BASE 的行尾符全部是同一种 X；工作文件的行尾符全部是另一�
 - 版本号只在 `project.yml` 定义：`MARKETING_VERSION`（重建期间 0.9.x），构建号取 `git rev-list --count HEAD`。
 - `Scripts/build.sh`：`xcodegen generate` 后 `xcodebuild`（Release，`CODE_SIGN_STYLE=Manual`、`CODE_SIGN_IDENTITY=-`、
   Hardened Runtime）。应用不带 App Group 权利；扩展使用沙盒加
-  `com.apple.security.temporary-exception.files.home-relative-path.read-write = /Library/Application Support/SvnDock/`。
+  `com.apple.security.temporary-exception.files.home-relative-path.read-write = /Library/Application Support/SvnDock/Shared/`。
   Release 构建不得带 `get-task-allow`。构建在隔离环境中运行，禁止 Launch Services 登记与执行策略例外。
   本地包清单和 Swift 宏均继承脚本的外层沙盒，由脚本关闭工具链的嵌套沙盒。
   若 Xcode 把唯一受到阻止的登记步骤报告为错误，脚本在核验产物签名和内嵌修订后仍输出构建路径。
@@ -306,6 +306,7 @@ BASE 的行尾符全部是同一种 X；工作文件的行尾符全部是另一�
 - `Scripts/test.sh`：设置 `DEVELOPER_DIR`（Xcode 27.2）后运行普通测试与隔离验证轮次；这是本机和 CI 唯一的测试入口。
 - M0 应用壳的 `--self-check` 打印 App 版本、构建号与检测到的 svn 可执行路径，不启动 svn、窗口或共享存储。
 - 标识分两个阶段。**预览期（M1–M5）**：Bundle ID 为 `com.svndock.app.preview`，显示名称“SvnDock Preview”。
+  App 标识、scheme、分期和显示名称由 `Config/Identity.xcconfig` 统一提供，扩展标识和通知名从 App 标识派生。
   M1–M4 不声明任何 URL scheme，不内嵌 Finder 扩展。M5 的预览版内嵌 Finder 扩展 `com.svndock.app.preview.finder`，
   并声明 URL scheme `svndock-preview`。这些标识都与旧版本不同，系统不会用它们替换维护者已安装的 0.5.0 的扩展，
   也不会抢走 `svndock://`；预览版的扩展由维护者在系统设置里手动启用来试用。

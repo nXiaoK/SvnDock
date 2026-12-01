@@ -6,7 +6,7 @@
 - Finder 扩展保持最小：只读共享文件、画角标、建菜单、投递命令。不运行 svn，不写周期性文件，没有定时器。
 - 只有主 App 一个进程执行 svn，也只有它消费命令。没有 Agent，没有认领、回执、隔离区。
 - 当前分发方式是 ad-hoc 签名：没有 App Group。共享目录是 `~/Library/Application Support/SvnDock/Shared/`，
-  扩展通过沙盒临时例外权利读写其上级目录（与现有做法一致）。定位逻辑集中在 `SvnDockShared.SharedLocation`，
+  扩展通过沙盒临时例外权利只读写 `Shared/`。定位逻辑集中在 `SvnDockShared.SharedLocation`，
   以后换成 App Group 只改这一处。
 
 ## 2. 主 App：后台常驻与刷新
@@ -63,7 +63,7 @@ inbox/<request-id>.json           Finder 发给主 App 的命令
 
 ### 3.3 通知
 
-主 App 在登记表或任一角标快照变化后发送分布式通知 `com.svndock.shared.changed`。
+主 App 在登记表或任一角标快照变化后发送分布式通知，名称为 App Bundle ID 加 `.shared.changed`。
 扩展收到后在后台队列重新读取变化的文件、构建不可变的内存索引，再整体替换；并对 Finder 已请求过角标的路径重新设置角标。
 扩展启动时读取一次。没有轮询。
 
@@ -81,6 +81,7 @@ inbox/<request-id>.json           Finder 发给主 App 的命令
 - 命令只是“把用户带到对的地方”：除“更新”“刷新”“添加”外都不直接执行写操作，而是在主窗口里选中对应的工作副本和路径，
   打开相应界面（提交区、比较、历史、合并窗口、还原确认）。所有执行前校验由功能模型按当前真实状态重新进行。
 - `kind`：`open`、`refresh`、`update`、`commit`、`compare`、`history`、`add`、`revert`、`ignore`、`resolve`。
+  `ignore` 可带 `ignoreBy`（`name` 或 `fileExtension`），省略时按名称。忽略规则由主 App 根据当前状态和路径生成。
 - 选择过大（编码后超过 256 KiB）时扩展不写文件，改为打开 `svndock://open?root=<id>`，由用户在主窗口里选范围。
 
 ## 4. Finder 扩展

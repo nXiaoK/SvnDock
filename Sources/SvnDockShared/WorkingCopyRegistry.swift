@@ -38,16 +38,22 @@ public actor WorkingCopyRegistry {
     }
 
     private let location: SharedLocation
+    private let notifier: (any SharedChangePosting)?
 
-    public init(location: SharedLocation) { self.location = location }
+    public init(location: SharedLocation, notifier: (any SharedChangePosting)? = nil) {
+        self.location = location
+        self.notifier = notifier
+    }
 
-    public func load() throws -> [RegisteredWorkingCopy] {
-        try read(location.registryFile).map(Self.decode) ?? []
+    public func load() throws -> [RegisteredWorkingCopy] { try Self.readPublished(at: location) }
+
+    public static func readPublished(at location: SharedLocation) throws -> [RegisteredWorkingCopy] {
+        try SharedFiles.read(location.registryFile).map(decode) ?? []
     }
 
     public func loadOrImport() throws -> [RegisteredWorkingCopy] {
-        if let data = try read(location.registryFile) { return Self.decode(data) }
-        guard let data = try read(location.legacyRegistryFile),
+        if let data = try SharedFiles.read(location.registryFile) { return Self.decode(data) }
+        guard let data = try SharedFiles.read(location.legacyRegistryFile),
               let document = try? JSONDecoder().decode(LegacyDocument.self, from: data),
               document.schemaVersion == 1 else { return [] }
         let imported = document.roots.filter { $0.enabled != false }.enumerated().map { order, root in
@@ -63,17 +69,11 @@ public actor WorkingCopyRegistry {
     public func save(_ entries: [RegisteredWorkingCopy]) throws {
         try Task.checkCancellation()
         guard Self.valid(entries) else { throw Error.invalidEntries }
-        try FileManager.default.createDirectory(at: location.directory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let data = try encoder.encode(Document(schemaVersion: 2, workingCopies: Self.ordered(entries)))
-        try data.write(to: location.registryFile, options: .atomic)
-    }
-
-    private func read(_ file: URL) throws -> Data? {
-        do { return try Data(contentsOf: file) }
-        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return nil }
+        try location.write(data, to: location.registryFile)
+        notifier?.postChange()
     }
 
     private static func decode(_ data: Data) -> [RegisteredWorkingCopy] {

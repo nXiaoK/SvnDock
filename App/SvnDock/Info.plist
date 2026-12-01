@@ -24,5 +24,11 @@
     <string>$(MACOSX_DEPLOYMENT_TARGET)</string>
     <key>SvnDockSourceRevision</key>
     <string>$(SVNDOCK_SOURCE_REVISION)</string>
+    <key>SvnDockAppIdentifier</key>
+    <string>$(SVNDOCK_APP_IDENTIFIER)</string>
+    <key>SvnDockURLScheme</key>
+    <string>$(SVNDOCK_URL_SCHEME)</string>
+    <key>SvnDockIdentityPhase</key>
+    <string>$(SVNDOCK_IDENTITY_PHASE)</string>
 </dict>
 </plist>

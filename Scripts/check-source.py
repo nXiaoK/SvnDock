@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Check the rebuild's forbidden Swift patterns in shipping source."""
+"""Check Swift source rules and prevent use of the installed app's identity."""
+import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 # Preserve line numbers while removing comments and string literal contents.
@@ -11,6 +13,14 @@ FORBIDDEN = re.compile(
     r"\bDispatchQueue\s*\.\s*main\s*\.\s*asyncAfter\b|\btry\s*!|\bfatalError\s*\("
 )
 TOKENS = re.compile(r"\b(?:for|while|repeat)\b|\bTask\s*\.\s*sleep\b|[{}]")
+OFFICIAL_SCHEME = "svn" + "dock"
+OFFICIAL_APP_ID = ".".join(("com", OFFICIAL_SCHEME, "app"))
+OFFICIAL_IDENTITY = re.compile(
+    rf"(?<![\w.-]){re.escape(OFFICIAL_APP_ID)}(?!\.preview\b|[\w-])|"
+    rf"(?<![\w.-])(?i:{OFFICIAL_SCHEME}):(?:\\?/)|"
+    rf"""["']{OFFICIAL_SCHEME}["']|>\s*{OFFICIAL_SCHEME}\s*<|(?:[:=]|^\s*-)\s*{OFFICIAL_SCHEME}\s*\r?$""",
+    re.MULTILINE,
+)
 
 
 def violations(source):
@@ -47,6 +57,16 @@ def main():
             for offset, pattern in violations(source):
                 print(f"{path}:{source.count(chr(10), 0, offset) + 1}: {pattern}", file=sys.stderr)
                 failed = True
+    names = subprocess.check_output(["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"])
+    for name in sorted(set(names.split(b"\0")) - {b""}):
+        path = Path(os.fsdecode(name))
+        if path.parts[0] in ("Docs", "Legacy") or path.is_symlink() or not path.is_file():
+            continue
+        source = path.read_bytes().decode("utf-8", errors="replace")
+        for match in OFFICIAL_IDENTITY.finditer(source):
+            print(f"{path}:{source.count(chr(10), 0, match.start()) + 1}: production identity in preview source",
+                  file=sys.stderr)
+            failed = True
     return int(failed)
 
 

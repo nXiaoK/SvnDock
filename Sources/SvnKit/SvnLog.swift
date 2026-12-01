@@ -31,11 +31,11 @@ public actor DefaultSvnLog: SvnLog {
     private let encoder = JSONEncoder()
     private var recent: [SvnLogEntry] = []
 
-    public init(directory: URL, subsystem: String = "com.svndock.app") {
+    public init(directory: URL, subsystem: String = Bundle.main.bundleIdentifier ?? "SvnDock") {
         self.init(directory: directory, maximumFileSize: 2 * 1024 * 1024, subsystem: subsystem)
     }
 
-    init(directory: URL, maximumFileSize: UInt64, subsystem: String = "com.svndock.app") {
+    init(directory: URL, maximumFileSize: UInt64, subsystem: String = Bundle.main.bundleIdentifier ?? "SvnDock") {
         self.directory = directory
         self.maximumFileSize = maximumFileSize
         logger = Logger(subsystem: subsystem, category: "svn")
