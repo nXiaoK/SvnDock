@@ -32,6 +32,7 @@ struct WorkspaceSettingsView: View {
 
     let model: AppModel
     let systemSettings: WorkspaceSystemSettings
+    private let checkForSoftwareUpdates: (@MainActor () -> Void)?
     private let openDirectory: @MainActor (URL) -> Bool
     @State private var page: Page
     @State private var executablePath = ""
@@ -43,9 +44,11 @@ struct WorkspaceSettingsView: View {
     @State private var maintenanceStatus: String?
 
     init(model: AppModel, systemSettings: WorkspaceSystemSettings, initialPage: Page = .general,
+         checkForSoftwareUpdates: (@MainActor () -> Void)? = nil,
          openDirectory: @escaping @MainActor (URL) -> Bool = { NSWorkspace.shared.open($0) }) {
         self.model = model
         self.systemSettings = systemSettings
+        self.checkForSoftwareUpdates = checkForSoftwareUpdates
         self.openDirectory = openDirectory
         _page = State(initialValue: initialPage)
     }
@@ -117,6 +120,12 @@ struct WorkspaceSettingsView: View {
             Section("刷新") {
                 Toggle("文件变化后自动刷新", isOn: setting(\.refreshesAfterFileChanges))
                     .accessibilityIdentifier("file-event-refresh")
+            }
+            if let checkForSoftwareUpdates {
+                Section {
+                    Button(SoftwareUpdateView.checkTitle, action: checkForSoftwareUpdates)
+                        .accessibilityIdentifier("check-for-software-updates")
+                }
             }
         }
         .formStyle(.grouped)

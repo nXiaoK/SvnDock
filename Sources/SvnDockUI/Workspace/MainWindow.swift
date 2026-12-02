@@ -437,15 +437,26 @@ public struct SvnDockScene: Scene {
         .commands {
             SidebarCommands()
             WorkspaceCommands(model: model, mergeWindows: mergeWindows)
+            CommandGroup(after: .appInfo) {
+                Button(SoftwareUpdateView.checkTitle, action: showSoftwareUpdate)
+            }
         }
         Settings {
-            WorkspaceSettingsView(model: model, systemSettings: lifecycle.systemSettings)
+            WorkspaceSettingsView(model: model, systemSettings: lifecycle.systemSettings,
+                                  checkForSoftwareUpdates: showSoftwareUpdate)
         }
         MenuBarExtra(WorkspaceCopy.productName, systemImage: "square.stack.3d.up", isInserted: menuBarVisible) {
             MenuBarPanel(model: model, openMainWindow: lifecycle.openMainWindow, quit: lifecycle.quit)
         }
         .menuBarExtraStyle(.window)
+        Window("软件更新", id: SoftwareUpdateView.windowID) {
+            SoftwareUpdateView()
+        }
+        .windowResizability(.contentSize)
+        .defaultPosition(.center)
     }
+
+    private func showSoftwareUpdate() { openWindow(id: SoftwareUpdateView.windowID) }
 
     private var menuBarVisible: Binding<Bool> {
         Binding(get: { model.loadState != .loading && model.workspacePreferences.showsMenuBarIcon }, set: { value in

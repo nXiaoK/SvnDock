@@ -332,6 +332,9 @@ BASE 的行尾符全部是同一种 X；工作文件的行尾符全部是另一�
 - CI（`.github/workflows/ci.yml`）：使用带 Xcode 27.2 的 runner；触发于 `main`、`rebuild/**` 的 push 和 PR；
   步骤为 Release 测试、构建、签名校验和隔离自检。版本标签触发 `.github/workflows/release.yml`，使用同一种 runner
   执行 `Scripts/test.sh -c release` 和 `Scripts/package.sh`，将 ZIP、校验和与包清单上传到该标签的发行页。
+- 应用更新由 `SvnDockFeatures` 通过 `nXiaoK/SvnDock` 的公开 GitHub Releases 最新版链接按需查询，请求不包含 SVN 地址、路径或凭据。
+  使用正式版标签和 `package.json` 判断版本、架构和最低系统版本，使用该标签下的 `SHA256SUMS` 核对 ZIP。网络会话仅接受 GitHub 的 HTTPS 发行服务。
+  压缩包由系统保存面板交付给用户。应用的安装和替换遵循现有的 ad-hoc 分发流程。
 
 ## 9. 测试
 

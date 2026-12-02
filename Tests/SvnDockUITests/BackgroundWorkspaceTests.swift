@@ -195,7 +195,8 @@ struct BackgroundWorkspaceTests {
 
     private func captureSettings(_ page: WorkspaceSettingsView.Page, fixture: BackgroundFixture, systems: WorkspaceSystemSettings,
                                  dark: Bool, name: String) async throws -> SnapshotRaster {
-        let snapshot = WindowSnapshot(WorkspaceSettingsView(model: fixture.app, systemSettings: systems, initialPage: page),
+        let snapshot = WindowSnapshot(WorkspaceSettingsView(model: fixture.app, systemSettings: systems, initialPage: page,
+                                                            checkForSoftwareUpdates: {}),
                                       appearance: dark ? .dark : .light, size: DesignMetrics.settingsSize)
         defer { snapshot.close() }
         return try await verifySnapshot(snapshot, name: name)
