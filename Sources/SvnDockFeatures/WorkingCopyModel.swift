@@ -43,6 +43,7 @@ public final class WorkingCopyModel: Identifiable {
     public private(set) var shownCommitSummary: CommitSummary?
     public private(set) var finderPreviewPaths: [ChangePath] = []
     public internal(set) var localConfirmation: LocalCopyConfirmation?
+    public internal(set) var ignoreRulesEditor: CopyIgnoreRulesEditor?
     public internal(set) var historyConfirmation: HistoryWriteConfirmation?
     public internal(set) var historyWriteNotice: HistoryWriteNotice?
     public var lineEndingPreview: CommitLineEndingPreview {
@@ -58,6 +59,7 @@ public final class WorkingCopyModel: Identifiable {
     private let committer: (any Committing)?
     private let updater: (any Updating)?
     let localEditor: (any LocalCopyEditing)?
+    let ignoreRules: (any IgnoreRulesEditing)?
     let historyWriter: (any HistoryWriting)?
     let conflictWriter: (any ConflictWriting)?
     let upgrader: (any UpgradingWorkingCopy)?
@@ -118,6 +120,7 @@ public final class WorkingCopyModel: Identifiable {
         committer = reader as? any Committing
         updater = reader as? any Updating
         localEditor = reader as? any LocalCopyEditing
+        ignoreRules = reader as? any IgnoreRulesEditing
         historyWriter = reader as? any HistoryWriting
         conflictWriter = reader as? any ConflictWriting
         upgrader = reader as? any UpgradingWorkingCopy
@@ -690,6 +693,7 @@ public final class WorkingCopyModel: Identifiable {
         badgePublication.cancel()
         history.stop()
         localConfirmation = nil
+        ignoreRulesEditor = nil
         historyConfirmation = nil
         hunkUndo = nil
         await saveTask.wait()

@@ -177,10 +177,11 @@ extension SvnClient {
     }
 
     public func properties(of paths: [RelativePath], in copy: WorkingCopy,
-                           names: Set<String>? = nil) async throws(SvnError) -> [SVNPropertyListEntry] {
+                           names: Set<String>? = nil, allowingBinaryValues: Bool = false) async throws(SvnError)
+        -> [SVNPropertyListEntry] {
         guard !paths.isEmpty else { return [] }
         let result = try await run(.properties(paths: paths.map(\.value)), in: copy, paths: paths)
-        return try result.parse { try SVNXMLParser.parseProperties($0, including: names) }
+        return try result.parse { try SVNXMLParser.parseProperties($0, including: names, allowingBinaryValues: allowingBinaryValues) }
     }
 
     func comparisonProperties(of path: RelativePath, in copy: WorkingCopy, atBase: Bool,

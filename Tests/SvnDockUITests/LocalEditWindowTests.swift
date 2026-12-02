@@ -13,6 +13,65 @@ struct LocalEditWindowTests {
     @Test func capturesHoveredRevertAndUndoLight() async throws { try await captureHoveredRevert(dark: false) }
     @Test func capturesHoveredRevertAndUndoDark() async throws { try await captureHoveredRevert(dark: true) }
 
+    @Test func capturesIgnoreAddedConfirmation() async throws {
+        let fixture = try await Sandbox().fixture(.eolNoise, small: true)
+        _ = try await fixture.svn(["add", "module-00/notes"])
+        let app = try await appWithFixtures([fixture])
+        let copy = try #require(app.selected)
+        let directory = ChangePath("module-00/notes")
+        let child = ChangePath(directory.value + "/todo-0.txt")
+        copy.changes.setSelection([directory, child])
+        await copy.changes.compare.waitForContent()
+        for dark in WindowSnapshot.testDarkModes {
+            let window = WindowSnapshot(MainWindow(model: app), appearance: dark ? .dark : .light)
+            defer { window.close() }
+            await window.layout()
+            let outline = try #require(window.window.contentView?.descendants(of: ChangesOutlineTable.self).first)
+            let row = try #require((0..<outline.numberOfRows).first {
+                (outline.item(atRow: $0) as? ChangeOutlineNode)?.id == .path(directory)
+            })
+            #expect(outline.selectedRowIndexes.count == 2)
+            let menu = try #require(outline.rowMenu?(row))
+            let ignore = try #require(menu.item(withTitle: "忽略")?.submenu?.item(withTitle: "所选项目"))
+            #expect(ignore.isEnabled)
+            let action = try #require(ignore.action)
+            #expect(NSApp.sendAction(action, to: ignore.target, from: ignore))
+            let request = try #require(copy.localConfirmation)
+            #expect(request.action == .ignoreItem && request.includesAdditions && request.itemCount > 1)
+            #expect(LocalEditCopy.warning(request.action, includesAdditions: true).contains("保留在磁盘"))
+            try await window.save("ignore-added-confirm", milestone: "M2", includingSheet: true)
+            copy.cancelLocalConfirmation()
+            await window.layout()
+        }
+    }
+
+    @Test func capturesProjectIgnoreRulesEditor() async throws {
+        let fixture = try await Sandbox().fixture(.eolNoise, small: true)
+        let rules = "*.log\nnode_modules\n"
+        _ = try await fixture.svn(["propset", "svn:global-ignores", rules, "."])
+        let app = try await appWithFixtures([fixture])
+        let copy = try #require(app.selected)
+        for dark in WindowSnapshot.testDarkModes {
+            let window = WindowSnapshot(MainWindow(model: app), appearance: dark ? .dark : .light)
+            defer { window.close() }
+            await window.layout()
+            copy.openIgnoreRules()
+            let editor = try #require(copy.ignoreRulesEditor)
+            let loaded = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            withObservationTracking { _ = editor.content } onChange: { loaded.continuation.yield(()) }
+            _ = try await firstEvent(in: loaded.stream)
+            guard case .loaded(let text) = editor.content else { Issue.record("Project rules did not load"); return }
+            #expect(text == rules)
+            try await window.save("ignore-rules-editor", milestone: "M2", includingSheet: true)
+            let sheet = try #require(window.window.attachedSheet)
+            let field = try #require(sheet.contentView?.descendants(of: NSTextView.self).first)
+            #expect(field.string == rules)
+            #expect(field.isEditable && field.frame.height >= 36)
+            copy.dismissIgnoreRules()
+            await window.layout()
+        }
+    }
+
     private func captureMissing(dark: Bool) async throws {
         let fixture = try await Sandbox().fixture(.missing)
         let app = try await appWithFixtures([fixture])

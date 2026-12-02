@@ -416,26 +416,24 @@ public struct SVNCommandBuilder: Sendable {
                 escapePegRevision: true
             ))
 
-        case let .setIgnore(path, patterns):
-            guard !patterns.isEmpty else {
-                throw SVNCommandBuilderError.pathsRequired("propset svn:ignore")
-            }
+        case let .setIgnore(path, patterns, property):
             for pattern in patterns {
-                guard !pattern.isEmpty,
-                      !pattern.contains("\0"),
-                      !pattern.contains("\n"),
-                      !pattern.contains("\r") else {
+                guard !pattern.isEmpty, !pattern.utf8.contains(where: { $0 == 0 || $0 == 10 || $0 == 13 }) else {
                     throw SVNCommandBuilderError.invalidIgnorePattern(pattern)
                 }
             }
-            arguments = ["propset", "svn:ignore", "--file", "/dev/stdin", "--encoding", "UTF-8"]
-            standardInput = Data((patterns.joined(separator: "\n") + "\n").utf8)
+            let command = patterns.isEmpty ? "propdel" : "propset"
+            arguments = [command, property.rawValue]
+            if !patterns.isEmpty {
+                arguments += ["--file", "/dev/stdin", "--encoding", "UTF-8"]
+                standardInput = Data((patterns.joined(separator: "\n") + "\n").utf8)
+            }
             appendCommonOptions(to: &arguments)
             arguments.append("--")
             arguments.append(contentsOf: try requiredSafePaths(
                 [path],
                 root: root,
-                command: "propset svn:ignore",
+                command: "\(command) \(property.rawValue)",
                 escapePegRevision: true
             ))
         }

@@ -79,12 +79,14 @@ extension WorkingCopyModel {
         return Set(paths.filter { path in
             guard let target = changes.localTarget(at: path) else { return false }
             switch action {
-            case .add, .ignoreItem:
+            case .add:
                 return target.row.status == .unversioned
+            case .ignoreItem:
+                return target.canIgnore
             case .ignoreExtension:
-                return target.row.status == .unversioned && !target.row.isDirectory && path.hasFileExtension
+                return target.canIgnore && !target.row.isDirectory && path.hasFileExtension
             case .ignoreDirectory:
-                return target.row.status == .unversioned && target.row.isDirectory
+                return target.canIgnore && target.row.isDirectory
             case .revert:
                 return [.modified, .deleted, .added, .replaced].contains(target.row.status)
             case .markDeleted, .restoreMissing:
@@ -115,11 +117,20 @@ extension WorkingCopyModel {
             }
             request = .revert(.init(paths: relative, expected: Dictionary(uniqueKeysWithValues: expected)))
         case .restoreLineEndings: request = .restoreLineEndings(relative)
-        case .ignoreItem, .ignoreDirectory: request = .ignore(relative.map { .init(path: $0, scope: .item) })
-        case .ignoreExtension: request = .ignore(relative.map { .init(path: $0, scope: .fileExtension) })
+        case .ignoreItem, .ignoreDirectory, .ignoreExtension:
+            let scope: IgnoreRule.Scope = action == .ignoreExtension ? .fileExtension : .item
+            request = .ignore(zip(targets, relative).map { path, key in
+                .init(path: key, scope: scope, cancelsAddition: changes.localTarget(at: path)?.localStatus == .added)
+            })
         case .cleanup: return nil
         }
-        if action.requiresConfirmation || confirm {
+        let ignoresPendingAdditions: Bool
+        if case .ignore(let rules) = request {
+            ignoresPendingAdditions = rules.contains(where: \.cancelsAddition)
+        } else {
+            ignoresPendingAdditions = false
+        }
+        if action.requiresConfirmation || confirm || ignoresPendingAdditions {
             let includesAdditions = selected.contains { changes.localTarget(at: $0)?.localStatus == .added }
             localConfirmation = .init(action: action, itemCount: changes.affectedLocalCount(selected),
                                       includesAdditions: includesAdditions, request: request)
@@ -204,6 +215,10 @@ extension WorkingCopyModel {
             await self.resumeIssue(issue)?.value
         }
     }
+}
+
+private extension CompareTarget {
+    var canIgnore: Bool { row.status == .unversioned || (row.status == .added && !isCopied) }
 }
 
 private extension ChangePath {

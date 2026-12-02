@@ -54,6 +54,9 @@ struct MainWindow: View {
                                       confirm: { copy.confirmLocal(request) }, dismiss: copy.cancelLocalConfirmation)
             }
         }
+        .sheet(item: ignoreRulesEditor) { editor in
+            if let copy = model.selected { IgnoreRulesSheet(copy: copy, editor: editor) }
+        }
         .sheet(item: historyConfirmation) { request in
             if let copy = model.selected {
                 CopyConfirmationSheet(title: HistoryWriteCopy.title(request.kind), explanation: HistoryWriteCopy.explanation(request),
@@ -310,6 +313,10 @@ struct MainWindow: View {
 
     private var localConfirmation: Binding<LocalCopyConfirmation?> {
         Binding(get: { model.selected?.localConfirmation }, set: { if $0 == nil { model.selected?.cancelLocalConfirmation() } })
+    }
+
+    private var ignoreRulesEditor: Binding<CopyIgnoreRulesEditor?> {
+        Binding(get: { model.selected?.ignoreRulesEditor }, set: { if $0 == nil { model.selected?.dismissIgnoreRules() } })
     }
 
     private var historyConfirmation: Binding<HistoryWriteConfirmation?> {

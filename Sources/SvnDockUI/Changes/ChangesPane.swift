@@ -61,6 +61,8 @@ struct ChangesPane: View {
                 Text("树形").tag(ChangeViewStyle.tree)
             }
             Toggle("显示已忽略", isOn: Binding(get: { model.showIgnored }, set: model.setShowIgnored))
+            Button(IgnoreRulesSheet.projectTitle) { copy.openIgnoreRules() }
+                .disabled(!copy.canEditIgnoreRules)
             Picker("排序", selection: Binding(get: { model.sort }, set: { model.setSort($0) })) {
                 Text("按路径").tag(ChangeSortOrder.path)
                 Text("按文件名").tag(ChangeSortOrder.name)

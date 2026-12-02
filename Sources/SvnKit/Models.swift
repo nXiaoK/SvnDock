@@ -448,7 +448,7 @@ public enum SVNOperationKind: Codable, Hashable, Sendable {
     case resolve(paths: [String], accept: SVNConflictChoice)
     case markResolvedWorking(path: String)
     case properties(paths: [String])
-    case setIgnore(path: String, patterns: [String])
+    case setIgnore(path: String, patterns: [String], property: IgnoreProperty = .directory)
 
     public var mutatesWorkingCopy: Bool {
         switch self {

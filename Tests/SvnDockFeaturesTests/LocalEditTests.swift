@@ -70,6 +70,56 @@ struct LocalEditTests {
         #expect(Set(result.split(whereSeparator: \.isNewline)) == ["*.cache", "scratch", "ignored-folder"])
     }
 
+    @Test func ignoresSelectedPendingFilesAndDirectoryWithoutRemovingTheirContent() async throws {
+        let fixture = try await Sandbox().fixture(.eolNoise, small: true)
+        let project = ChangePath("fixture-project")
+        let cache = ChangePath(project.value + "/local artifacts")
+        let payload = ChangePath(cache.value + "/cache.data")
+        let log = ChangePath(project.value + "/src/generated[1]@file.log")
+        let retained = ChangePath(project.value + "/src/keep.log")
+        let content = Data("fixture content\n".utf8)
+        for path in [payload, log, retained] {
+            let file = fixture.workingCopy.appendingPathComponent(path.value)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try content.write(to: file)
+        }
+        let app = try await writeFixtureApp([fixture])
+        let copy = try #require(app.selected)
+        await copy.performLocal(.add, at: [project])?.value
+        copy.changes.setShowIgnored(true)
+        await copy.refresh()
+        #expect(copy.localTargets(.ignoreItem, at: [cache, log, payload]) == [cache, log, payload])
+        #expect(copy.localTargets(.ignoreExtension, at: [cache, log]) == [log])
+
+        copy.performLocal(.ignoreItem, at: [cache, log])
+        let confirmation = try #require(copy.localConfirmation)
+        #expect(confirmation.includesAdditions)
+        #expect(confirmation.itemCount == 3)
+        copy.cancelLocalConfirmation()
+        #expect(copy.changes.outline.commitScope.paths.isSuperset(of: [cache, log, payload, retained]))
+
+        // Selecting a directory and its descendant only needs the parent rule.
+        copy.performLocal(.ignoreItem, at: [cache, payload, log])
+        await copy.confirmLocal(try #require(copy.localConfirmation))?.value
+        let ignored = Set(copy.changes.sections.first { $0.kind == .ignored }?.rows.map(\.path) ?? [])
+        #expect(ignored == [cache, log])
+        #expect(copy.issues.isEmpty)
+        #expect(copy.changes.outline.commitScope.paths.isDisjoint(with: [cache, log, payload]))
+        #expect(copy.changes.outline.commitScope.paths.contains(retained))
+        #expect(try bytes([payload, log, retained], in: fixture) == [content, content, content])
+
+        copy.openIgnoreRules(parentOf: log)
+        let editor = try #require(copy.ignoreRulesEditor)
+        await copy.loadIgnoreRules(editor)
+        guard case .loaded(let text) = editor.content else { Issue.record("Parent rules did not load"); return }
+        #expect(text == "generated[[]1]@file.log\n")
+        await copy.saveIgnoreRules("", for: editor, cancelPendingAdditions: false)?.value
+        #expect(copy.ignoreRulesEditor == nil)
+        #expect(copy.changes.sections.first { $0.kind == .unversioned }?.rows.contains { $0.path == log } == true)
+        #expect(copy.changes.sections.first { $0.kind == .ignored }?.rows.map(\.path) == [cache])
+        #expect(try bytes([log], in: fixture) == [content])
+    }
+
     @Test func revertsOnlySelectedFilesAndRevalidatesNoiseBeforeRestoringLineEndings() async throws {
         struct Expected: Decodable { let contentChanged: [String] }
         let fixture = try await Sandbox().fixture(.eolNoise)

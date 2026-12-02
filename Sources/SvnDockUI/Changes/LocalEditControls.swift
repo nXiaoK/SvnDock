@@ -2,16 +2,16 @@ import SwiftUI
 import SvnDockFeatures
 
 enum LocalEditCopy {
-    static func title(_ action: LocalCopyAction) -> String {
+    static func title(_ action: LocalCopyAction, multiple: Bool = false) -> String {
         switch action {
         case .add: "添加"
         case .revert: "还原…"
         case .markDeleted: "标记为删除…"
         case .restoreMissing: "从磁盘恢复…"
         case .clearMissingAddition: "清理缺失的新增记录…"
-        case .ignoreItem: "此项目"
-        case .ignoreExtension: "此扩展名"
-        case .ignoreDirectory: "所在目录"
+        case .ignoreItem: multiple ? "所选项目" : "此项目"
+        case .ignoreExtension: multiple ? "所选扩展名" : "此扩展名"
+        case .ignoreDirectory: multiple ? "所选文件夹" : "整个文件夹"
         case .restoreLineEndings: "恢复为仓库换行符…"
         case .cleanup: "清理工作副本"
         }
@@ -38,11 +38,15 @@ enum LocalEditCopy {
         case .restoreLineEndings:
             "将重新确认所选文件只有换行符不同，再恢复仓库换行符。被替换的本地换行符无法撤销。"
         case .ignoreItem, .ignoreDirectory:
-            "将把所选项目的名称添加到父目录的 SVN 忽略属性。"
+            additionNotice(includesAdditions) + "将把所选项目的名称添加到父目录的 SVN 忽略规则。"
         case .ignoreExtension:
-            "将把所选文件的扩展名规则添加到父目录的 SVN 忽略属性。"
+            additionNotice(includesAdditions) + "将把所选文件的扩展名规则添加到父目录的 SVN 忽略规则。"
         default: ""
         }
+    }
+
+    private static func additionNotice(_ includesAdditions: Bool) -> String {
+        includesAdditions ? "将取消所选新增项目及其子项的添加安排，文件保留在磁盘上。" : ""
     }
 }
 
@@ -79,7 +83,7 @@ struct LocalIgnoreMenu: View {
     var body: some View {
         Menu("忽略") {
             ForEach([LocalCopyAction.ignoreItem, .ignoreExtension, .ignoreDirectory], id: \.self) { action in
-                Button(LocalEditCopy.title(action)) { copy.performLocal(action, at: paths) }
+                Button(LocalEditCopy.title(action, multiple: paths.count > 1)) { copy.performLocal(action, at: paths) }
                     .disabled(copy.localTargets(action, at: paths).isEmpty)
             }
         }

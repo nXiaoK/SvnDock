@@ -141,11 +141,18 @@ public struct IgnoreRule: Sendable {
     public enum Scope: Sendable { case item, fileExtension, containingDirectory }
     public let path: RelativePath
     public let scope: Scope
+    public let cancelsAddition: Bool
 
-    public init(path: RelativePath, scope: Scope) {
+    public init(path: RelativePath, scope: Scope, cancelsAddition: Bool = false) {
         self.path = path
         self.scope = scope
+        self.cancelsAddition = cancelsAddition
     }
+}
+
+public enum IgnoreProperty: String, Codable, Hashable, Sendable {
+    case directory = "svn:ignore"
+    case inherited = "svn:global-ignores"
 }
 
 public struct ConflictResolution: Sendable {

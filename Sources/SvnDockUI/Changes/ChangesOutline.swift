@@ -416,6 +416,9 @@ struct ChangesOutline: NSViewRepresentable {
                 item.submenu = ignore
                 menu.addItem(item)
             }
+            if paths.count == 1, copy.canEditParentIgnoreRules(of: path) {
+                menu.addItem(menuItem(IgnoreRulesSheet.parentTitle, action: #selector(editParentIgnoreRules(_:)), value: path))
+            }
             if !menu.items.isEmpty { menu.addItem(.separator()) }
             menu.addItem(menuItem("复制相对路径", action: #selector(copyPaths(_:)),
                                   value: paths.map(\.value).sorted().joined(separator: "\n")))
@@ -438,7 +441,7 @@ struct ChangesOutline: NSViewRepresentable {
         }
 
         private func localItem(_ action: LocalCopyAction, paths: Set<ChangePath>) -> NSMenuItem {
-            menuItem(LocalEditCopy.title(action), action: #selector(performLocal(_:)),
+            menuItem(LocalEditCopy.title(action, multiple: paths.count > 1), action: #selector(performLocal(_:)),
                      value: LocalMenuRequest(action: action, paths: paths))
         }
 
@@ -446,6 +449,10 @@ struct ChangesOutline: NSViewRepresentable {
             if let request = item.representedObject as? LocalMenuRequest {
                 copy.performLocal(request.action, at: request.paths)
             }
+        }
+
+        @objc private func editParentIgnoreRules(_ item: NSMenuItem) {
+            if let path = item.representedObject as? ChangePath { copy.openIgnoreRules(parentOf: path) }
         }
 
         @objc private func togglePaths(_ item: NSMenuItem) {

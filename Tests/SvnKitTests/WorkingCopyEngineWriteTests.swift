@@ -83,6 +83,91 @@ struct WorkingCopyEngineWriteTests {
         await withSvnError(.changedOnDisk) { try await engine.revert(.init(paths: [docs])) }
     }
 
+    @Test func inheritedIgnoreRulesApplyAtEveryDepthAndCanCancelOnlyPlainAdditions() async throws {
+        let fixture = try await Sandbox().fixture(.unicode)
+        let engine = try makeWriteEngine(fixture)
+        let project = try RelativePath("project")
+        let log = try RelativePath("project/src/cache1.log")
+        let plain = try RelativePath("project/src/a.tmp")
+        let multibyte = try RelativePath("project/src/测试.tmp")
+        let generated = try RelativePath("project/src/build output")
+        let payload = try RelativePath(generated.value + "/keep.data")
+        let tracked = try RelativePath("at@sign.txt")
+        let copied = try RelativePath("project/src/copied.log")
+        let content = Data("local fixture content\n".utf8)
+        for path in [log, plain, multibyte, payload, tracked] {
+            let url = fixture.file(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try content.write(to: url)
+        }
+        try await engine.add([project])
+        _ = try await fixture.svn(["copy", "--", "at@sign.txt@", copied.value])
+
+        let property = IgnoreProperty.inherited
+        #expect(try await engine.ignoreRules(in: .root, property: property) == nil)
+        _ = try await fixture.svn(["propset", property.rawValue, "external.tmp", "."])
+        let rules = "cache[0-9].log\r\ncopied.log\r\n?.tmp\r\nbuild output\r\nat@sign.txt"
+        await withSvnError(.changedOnDisk) {
+            try await engine.saveIgnoreRules(rules, replacing: nil, in: .root, property: property, cancelPendingAdditions: true)
+        }
+        #expect(try await engine.ignoreRules(in: .root, property: property) == "external.tmp\n")
+        #expect(try await engine.status().entries.first { $0.relativePath == log }?.status == .added)
+
+        try await engine.saveIgnoreRules(rules, replacing: "external.tmp\n", in: .root, property: property,
+                                         cancelPendingAdditions: false)
+        #expect(try await engine.status().entries.first { $0.relativePath == log }?.status == .added)
+        let nextProject = try RelativePath("next-project")
+        let nextLog = try RelativePath("next-project/nested/cache2.log")
+        try FileManager.default.createDirectory(at: fixture.file(nextLog).deletingLastPathComponent(), withIntermediateDirectories: true)
+        try content.write(to: fixture.file(nextLog))
+        try await engine.add([nextProject])
+
+        let saved = "cache[0-9].log\ncopied.log\n?.tmp\nbuild output\nat@sign.txt\n"
+        #expect(try await engine.ignoreRules(in: .root, property: property) == saved)
+        try await engine.saveIgnoreRules(saved, replacing: saved, in: .root, property: property, cancelPendingAdditions: true)
+        let entries = try await engine.status(includeIgnored: true).entries
+        for path in [log, plain, generated, nextLog] {
+            #expect(entries.first { $0.relativePath == path }?.status == .ignored)
+        }
+        #expect(entries.first { $0.relativePath == multibyte }?.status == .added)
+        #expect(entries.first { $0.relativePath == copied }?.isCopied == true)
+        #expect(entries.first { $0.relativePath == tracked }?.status == .modified)
+        for path in [log, plain, multibyte, payload, tracked, copied, nextLog] {
+            #expect(try Data(contentsOf: fixture.file(path)) == content)
+        }
+        let commit = await engine.commit(.init(paths: [.root], message: "fixture ignore rules", author: "fixture"))
+        guard case .committed(let revision) = commit else { Issue.record("Root ignore rules did not commit: \(commit)"); return }
+        let detail = try await engine.revision(revision)
+        #expect(detail.entry.changedPaths.map(\.path) == ["/"])
+
+        try await engine.saveIgnoreRules("", replacing: saved, in: .root, property: property, cancelPendingAdditions: false)
+        #expect(try await engine.ignoreRules(in: .root, property: property) == nil)
+        #expect(try await engine.status().entries.first { $0.relativePath == generated }?.status == .unversioned)
+    }
+
+    @Test func ignoringAPendingDirectoryWithACopyLeavesAllSelectedAdditionsIntact() async throws {
+        let fixture = try await Sandbox().fixture(.unicode)
+        let engine = try makeWriteEngine(fixture)
+        let directory = try RelativePath("added-directory")
+        let other = try RelativePath("other.txt")
+        let copied = try RelativePath(directory.value + "/copy.txt")
+        try FileManager.default.createDirectory(at: fixture.file(directory), withIntermediateDirectories: false)
+        try Data("other\n".utf8).write(to: fixture.file(other))
+        try await engine.add([directory, other])
+        _ = try await fixture.svn(["copy", "--", "at@sign.txt@", copied.value])
+        let bytes = try Data(contentsOf: fixture.file(copied))
+
+        await withSvnError(.changedOnDisk) {
+            try await engine.ignore([directory, other].map { .init(path: $0, scope: .item, cancelsAddition: true) })
+        }
+        #expect(try await engine.ignoreRules(in: .root, property: .directory) == nil)
+        let entries = try await engine.status().entries
+        for path in [directory, other, copied] {
+            #expect(entries.first { $0.relativePath == path }?.status == .added)
+        }
+        #expect(try Data(contentsOf: fixture.file(copied)) == bytes)
+    }
+
     @Test func checkoutUpdateAndReverseMergeReportChangedItems() async throws {
         let fixture = try await Sandbox().fixture(.incoming)
         let log = DefaultSvnLog(directory: fixture.sandbox.paths.logs)

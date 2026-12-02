@@ -57,9 +57,9 @@ extension WorkingCopyEngine {
         try await withWrite { root in
             let targets = Self.topLevel(paths)
             try self.checkBoundary(targets)
-            let status = try await self.unversionedWriteTargets(targets)
+            let status = try await self.localWriteStatuses(targets)
             for target in targets {
-                guard status.contains(target), let parent = target.parent else {
+                guard status[target]?.status == .unversioned, let parent = target.parent else {
                     throw SvnError(kind: .changedOnDisk, paths: [target])
                 }
                 try await self.validateEnclosingVersionedDirectory(parent, root: root)
@@ -156,42 +156,6 @@ extension WorkingCopyEngine {
         }
     }
 
-    public func ignore(_ rule: IgnoreRule) async throws {
-        try await ignore([rule])
-    }
-
-    public func ignore(_ rules: [IgnoreRule]) async throws {
-        guard !rules.isEmpty else { return }
-        try await withWrite { root in
-            let scopes = try rules.map { rule in
-                guard let scope = Self.ignoreScope(rule) else { throw SvnError(kind: .changedOnDisk, paths: [rule.path]) }
-                return scope
-            }
-            let targets = Array(Set(scopes.map(\.target)))
-            try self.checkBoundary(targets)
-            let paths = Set(rules.map(\.path))
-            let statuses = try await self.unversionedWriteTargets(Array(paths.union(targets)))
-            let stale = targets.filter { !statuses.contains($0) }
-            guard stale.isEmpty else { throw SvnError(kind: .changedOnDisk, paths: stale) }
-            let groups = Dictionary(grouping: scopes, by: \.parent)
-            let parents = groups.keys.sorted { $0.value.utf8.lexicographicallyPrecedes($1.value.utf8) }
-            _ = try await self.validatedInfos(parents, root: root)
-            for parent in parents {
-                guard let entries = groups[parent] else { continue }
-                let props = try await self.client.properties(of: [parent], in: self.copy, names: ["svn:ignore"])
-                let previous = props.first?.value(forProperty: "svn:ignore") ?? ""
-                let existing = previous.components(separatedBy: .newlines).filter { !$0.isEmpty }
-                var seen = Set(existing)
-                let additions = entries.map(\.pattern).filter { seen.insert($0).inserted }
-                if !additions.isEmpty {
-                    try self.checkBoundary([parent] + entries.map(\.target))
-                    _ = try await self.client.run(.setIgnore(path: parent.value, patterns: existing + additions),
-                                                  in: self.copy, paths: [parent])
-                }
-            }
-        }
-    }
-
     func withWrite<Value: Sendable>(_ operation: @Sendable (SVNInfo) async throws -> Value) async throws -> Value {
         do {
             return try await lane.withWrite {
@@ -222,10 +186,10 @@ extension WorkingCopyEngine {
         return result
     }
 
-    private func unversionedWriteTargets(_ paths: [RelativePath]) async throws -> Set<RelativePath> {
+    func localWriteStatuses(_ paths: [RelativePath]) async throws -> [RelativePath: StatusEntry] {
         let targets = Set(paths)
         var artifacts: Set<RelativePath> = []
-        var unversioned: Set<RelativePath> = []
+        var statuses: [RelativePath: StatusEntry] = [:]
         for (index, batch) in Self.targetBatches(paths).enumerated() {
             // The first status invocation also finds the victims. Explicit targets still cover
             // files inside unversioned directories, which a root scan does not descend into.
@@ -233,13 +197,13 @@ extension WorkingCopyEngine {
             let snapshot = try await client.status(in: copy, options: .init(
                 includeIgnored: true, ignoreExternals: true, depth: index == 0 ? nil : .empty, paths: arguments))
             if index == 0 { artifacts = try await conflictArtifactPaths(in: snapshot.entries) }
-            for entry in snapshot.entries where entry.status == .unversioned {
-                if let path = entry.relativePath, targets.contains(path) { unversioned.insert(path) }
+            for entry in snapshot.entries {
+                if let path = entry.relativePath, targets.contains(path) { statuses[path] = entry }
             }
         }
         let rejected = targets.intersection(artifacts)
         guard rejected.isEmpty else { throw SvnError(kind: .changedOnDisk, paths: Array(rejected)) }
-        return unversioned
+        return statuses
     }
 
     func validatedInfos(_ paths: [RelativePath], root: SVNInfo) async throws -> [RelativePath: SVNInfo] {
@@ -305,7 +269,7 @@ extension WorkingCopyEngine {
         entry.isTreeConflicted || entry.status == .conflicted || entry.propertyStatus == .conflicted
     }
 
-    private static func topLevel(_ paths: [RelativePath]) -> [RelativePath] {
+    static func topLevel(_ paths: [RelativePath]) -> [RelativePath] {
         let unique = Set(paths)
         return unique.filter { !hasAncestor($0, in: unique) }.sorted { $0.value < $1.value }
     }
@@ -317,37 +281,5 @@ extension WorkingCopyEngine {
             ancestor = current.parent
         }
         return false
-    }
-
-    private static func ignoreScope(_ rule: IgnoreRule) -> (target: RelativePath, parent: RelativePath, pattern: String)? {
-        let target: RelativePath
-        let isExtension: Bool
-        switch rule.scope {
-        case .item:
-            target = rule.path
-            isExtension = false
-        case .fileExtension:
-            target = rule.path
-            isExtension = true
-        case .containingDirectory:
-            guard let parent = rule.path.parent else { return nil }
-            target = parent
-            isExtension = false
-        }
-        guard let parent = target.parent, let leaf = target.value.split(separator: "/").last else { return nil }
-        var literal = String(leaf)
-        if isExtension {
-            guard let dot = literal.lastIndex(of: "."), dot != literal.startIndex else { return nil }
-            literal = String(literal[dot...])
-            guard literal.count > 1 else { return nil }
-        }
-        let quoted = literal.map { character -> String in
-            switch character {
-            case "[", "*", "?": "[\(character)]"
-            case "\\": "\\\\"
-            default: String(character)
-            }
-        }.joined()
-        return (target, parent, isExtension ? "*" + quoted : quoted)
     }
 }

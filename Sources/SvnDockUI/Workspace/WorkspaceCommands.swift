@@ -137,6 +137,8 @@ struct WorkspaceCommands: Commands {
             }
             if let copy = model.selected, let changes {
                 LocalIgnoreMenu(copy: copy, paths: changes.selection)
+                Button(IgnoreRulesSheet.projectTitle) { copy.openIgnoreRules() }
+                    .disabled(!copy.canEditIgnoreRules)
                 if changes.selection.count == 1, let path = changes.selection.first, changes.isConflicted(path) {
                     Button(ConflictCopy.resolve, action: copy.openConflictResolution)
                         .keyboardShortcut(WorkspaceShortcut.resolve)
