@@ -340,6 +340,19 @@ public final class HistoryModel {
         blame.close()
     }
 
+    func repositoryRelocated(reload: Bool) {
+        stop()
+        failedPage = nil
+        countedIncoming = nil
+        nextBeforeRevision = nil
+        if reload {
+            refresh()
+            updateDetail()
+        } else {
+            didLoad = false
+        }
+    }
+
     private func load(_ request: HistoryPageRequest) -> Task<Void, Never>? {
         guard let reader else { return nil }
         isLoading = true

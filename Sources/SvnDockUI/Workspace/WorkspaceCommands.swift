@@ -92,7 +92,7 @@ struct WorkspaceCommands: Commands {
             Button(LocalEditCopy.title(.cleanup)) { model.selected?.performLocal(.cleanup) }
                 .disabled(model.selected?.canCleanup != true)
             if let copy = model.selected {
-                CopyLocationActions(copy: copy, includeLocalPath: true)
+                CopyLocationActions(model: model, copy: copy, includeLocalPath: true)
                 Button(WorkspaceCopy.rename) { model.presentManagementSheet(.rename(copy.id)) }
                     .disabled(!model.canManageCopies)
                 Button(WorkspaceCopy.stopManaging) { model.presentManagementSheet(.stopManaging(copy.id)) }

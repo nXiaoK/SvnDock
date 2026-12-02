@@ -189,8 +189,18 @@ extension WorkingCopyEngine {
         return LineEndingJournal(directory: journalDirectory, workingCopyID: copy.id, repositoryUUID: uuid, root: copy.localPath)
     }
 
-    private static func repositoryPath(_ item: URL, in root: URL) throws -> RelativePath {
+    static func repositoryPath(_ item: URL, in root: URL) throws -> RelativePath {
         try RelativePath(SVNRepositoryPath.validate(SVNRepositoryPath.path(for: item.absoluteString, in: root)))
+    }
+
+    func relocateCommitVerification(from source: URL, to destination: URL) {
+        pendingCommits = pendingCommits.mapValues { pending in
+            let plan = pending.verification
+            guard Self.sameRepositoryURL(plan.repository, source) else { return pending }
+            return .init(verification: .init(repository: destination, previousHead: plan.previousHead,
+                                             paths: plan.paths, author: plan.author),
+                         error: pending.error, confirmedRevision: pending.confirmedRevision)
+        }
     }
 
     private static func committedRevision(in output: String) -> Int? {

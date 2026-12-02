@@ -10,6 +10,28 @@ struct CopyManagementWindowTests {
     @Test func capturesWelcomeAndCheckoutLight() async throws { try await capture(.light) }
     @Test func capturesWelcomeAndCheckoutDark() async throws { try await capture(.dark) }
 
+    @Test(arguments: WindowSnapshot.testDarkModes)
+    func capturesRelocateRepositorySheet(_ dark: Bool) async throws {
+        let fixture = try await Sandbox().fixture(.unicode)
+        let model = try await appWithFixtures([fixture])
+        let copy = try #require(model.selected)
+        let address = try #require(copy.info?.repositoryURL?.absoluteString)
+        let window = WindowSnapshot(MainWindow(model: model), appearance: dark ? .dark : .light)
+        defer { window.close() }
+        await window.layout()
+        model.presentManagementSheet(.relocate(copy.id))
+        #expect(model.managementSheet == .relocate(copy.id))
+        try await window.save("relocate-sheet", milestone: "M2", includingSheet: true)
+        let sheet = try #require(window.window.attachedSheet)
+        let field = try #require(sheet.contentView?.descendants(of: NSTextField.self).first { $0.isEditable })
+        #expect(field.stringValue == address)
+        #expect(field.frame.width >= DesignMetrics.contentIdeal)
+        let sameAddress = try #require(CopyRelocationRequest(repositoryAddress: field.stringValue))
+        #expect(!copy.canRelocateRepository(to: sameAddress))
+        model.dismissManagementSheet()
+        await window.layout()
+    }
+
     private func capture(_ appearance: WindowSnapshot.Appearance) async throws {
         let fixture = try await Sandbox().fixture(.unicode)
         let sandbox = fixture.sandbox

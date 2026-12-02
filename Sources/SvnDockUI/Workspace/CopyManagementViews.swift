@@ -149,3 +149,60 @@ struct RenameCopySheet: View {
 
     private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 }
+
+struct RelocateCopySheet: View {
+    let model: AppModel
+    let copy: WorkingCopyModel
+    @State private var address: String
+    @FocusState private var addressFocused: Bool
+
+    init(model: AppModel, copy: WorkingCopyModel) {
+        self.model = model
+        self.copy = copy
+        _address = State(initialValue: copy.info?.repositoryURL?.absoluteString ?? "")
+    }
+
+    private var request: CopyRelocationRequest? { CopyRelocationRequest(repositoryAddress: address) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DesignMetrics.normal) {
+            Text(WorkspaceCopy.relocateTitle).font(DesignType.windowTitle).accessibilityAddTraits(.isHeader)
+            Text(copy.name).font(DesignType.secondary).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: DesignMetrics.tight) {
+                Text("当前地址")
+                Text(copy.info?.repositoryURL?.absoluteString ?? "—")
+                    .font(DesignType.code).foregroundStyle(.secondary).textSelection(.enabled)
+                    .lineLimit(2).truncationMode(.middle)
+            }
+            VStack(alignment: .leading, spacing: DesignMetrics.tight) {
+                Text("新地址")
+                TextField("新地址", text: $address, prompt: Text("https://svn.example.test/project"))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled()
+                    .focused($addressFocused)
+                    .accessibilityIdentifier("relocate-repository")
+                if !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, request == nil {
+                    Text("请输入完整的 SVN 仓库地址。").font(DesignType.secondary).foregroundStyle(.secondary)
+                }
+            }
+            Text("填写仓库根地址或当前检出目录的新地址。本地改动和提交草稿会保留。")
+                .font(DesignType.secondary).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: DesignMetrics.small) {
+                Spacer()
+                Button("取消", action: model.dismissManagementSheet).keyboardShortcut(.cancelAction)
+                Button("修改地址") {
+                    if let request, model.relocateCopy(copy.id, to: request) != nil { model.dismissManagementSheet() }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(request.map(copy.canRelocateRepository(to:)) != true)
+            }
+        }
+        .font(DesignType.body)
+        .padding(DesignMetrics.large)
+        .frame(width: DesignMetrics.contentMaximum)
+        .accessibilityIdentifier("relocate-sheet")
+        .onAppear { addressFocused = true }
+    }
+}

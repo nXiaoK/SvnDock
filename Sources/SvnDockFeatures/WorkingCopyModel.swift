@@ -60,6 +60,7 @@ public final class WorkingCopyModel: Identifiable {
     private let updater: (any Updating)?
     let localEditor: (any LocalCopyEditing)?
     let ignoreRules: (any IgnoreRulesEditing)?
+    let relocator: (any RepositoryRelocating)?
     let historyWriter: (any HistoryWriting)?
     let conflictWriter: (any ConflictWriting)?
     let upgrader: (any UpgradingWorkingCopy)?
@@ -121,6 +122,7 @@ public final class WorkingCopyModel: Identifiable {
         updater = reader as? any Updating
         localEditor = reader as? any LocalCopyEditing
         ignoreRules = reader as? any IgnoreRulesEditing
+        relocator = reader as? any RepositoryRelocating
         historyWriter = reader as? any HistoryWriting
         conflictWriter = reader as? any ConflictWriting
         upgrader = reader as? any UpgradingWorkingCopy
@@ -195,6 +197,14 @@ public final class WorkingCopyModel: Identifiable {
         guard isManaged else { return }
         changes.refresh()
         if mode == .history { history.refresh() }
+    }
+
+    func didRelocateRepository() {
+        incomingTask.cancel()
+        isCheckingServer = false
+        incoming = nil
+        history.repositoryRelocated(reload: selected && mode == .history)
+        saveState()
     }
 
     @discardableResult
@@ -354,6 +364,7 @@ public final class WorkingCopyModel: Identifiable {
         case .history: return history.canRetryPage
         case .blame: return history.blame.canRetry
         case .revisionDetail, .revisionRange, .historyComparison, .revisionPatch: return history.detail.canRetry(issue.action)
+        case .relocate: return canRelocateRepository && failedLocalEdit?.issue == issue.id
         case .reverseRevision, .restoreHistoryFile: return operation == nil && failedLocalEdit?.issue == issue.id
         case .registerCopy, .checkout, .stopManaging, .resolveConflict, .finderCommand, .archiveLegacyData: return false
         default: return true
@@ -387,10 +398,11 @@ public final class WorkingCopyModel: Identifiable {
             if let receivePatch { changes.compare.copyPatch(receivePatch) }
             return nil
         case .add, .revert, .markDeleted, .restoreMissing, .clearMissingAddition, .ignore, .restoreLineEndings,
-             .cleanup, .revertHunk, .undoHunk, .upgrade, .reverseRevision, .restoreHistoryFile:
+             .cleanup, .revertHunk, .undoHunk, .upgrade, .reverseRevision, .restoreHistoryFile, .relocate:
             if let localEdit {
-                let isHistoryWrite = issue.action == .reverseRevision || issue.action == .restoreHistoryFile
-                return runLocal(issue.action, path: issue.path, retryAuthentication: isHistoryWrite, perform: localEdit)
+                let retryAuthentication = [.reverseRevision, .restoreHistoryFile, .relocate].contains(issue.action)
+                return runLocal(issue.action, path: issue.path, retryAuthentication: retryAuthentication,
+                                recoveryRepository: issue.recoveryRepository, perform: localEdit)
             }
             return changes.refresh()
         case .registerCopy, .checkout, .stopManaging, .resolveConflict, .finderCommand, .archiveLegacyData:
@@ -634,7 +646,8 @@ public final class WorkingCopyModel: Identifiable {
     }
 
     @discardableResult
-    func operationFinished(_ action: ActivityAction, path: ChangePath? = nil, result: Result<Void, any Error>) -> CopyIssue? {
+    func operationFinished(_ action: ActivityAction, path: ChangePath? = nil, recoveryRepository: URL? = nil,
+                           result: Result<Void, any Error>) -> CopyIssue? {
         guard isManaged else { return nil }
         switch result {
         case .success:
@@ -644,7 +657,7 @@ public final class WorkingCopyModel: Identifiable {
             return nil
         case .failure(let error):
             guard let issue = CopyIssue(error: error, action: action, path: path,
-                                        conflictCount: counts?.conflicts ?? 0) else { return nil }
+                                        conflictCount: counts?.conflicts ?? 0, recoveryRepository: recoveryRepository) else { return nil }
             for previous in issues where previous.action == action && previous.path == path && previous.reason != .lineEndingRecovery {
                 dismissIssue(previous)
             }

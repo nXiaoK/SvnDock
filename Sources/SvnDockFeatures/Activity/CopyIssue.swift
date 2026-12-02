@@ -7,6 +7,7 @@ public struct CopyIssue: Identifiable, Sendable {
         case workingCopyLocked, hookRejected, lockedByOther, workingCopyUnavailable, fileUnavailable
         case changedOnDisk, cannotEncodeHunk, lineEndingRecovery, executableMissing, unsupportedVersion, workingCopyFormat, other
         case registrationNotWorkingCopy, checkoutLocation(CheckoutLocation)
+        case relocationRepositoryMismatch, relocationPathMismatch
     }
 
     public enum CheckoutLocation: Sendable, Equatable { case invalid, parentMissing, notEmpty, changed, cannotPublish }
@@ -25,6 +26,7 @@ public struct CopyIssue: Identifiable, Sendable {
     public let authenticationRealm: String?
     public let hookOutput: String?
     public let lockOwner: String?
+    let recoveryRepository: URL?
 
     public var recovery: Recovery? {
         switch reason {
@@ -34,7 +36,8 @@ public struct CopyIssue: Identifiable, Sendable {
         case .forbidden: .switchAccount
         case .untrustedCertificate: .certificateHelp
         case .network, .timeout, .workingCopyUnavailable, .fileUnavailable, .changedOnDisk: .retry
-        case .lineEndingRecovery, .cannotEncodeHunk, .registrationNotWorkingCopy, .checkoutLocation: nil
+        case .lineEndingRecovery, .cannotEncodeHunk, .registrationNotWorkingCopy, .checkoutLocation,
+             .relocationRepositoryMismatch, .relocationPathMismatch: nil
         case .workingCopyLocked: .cleanupAndRetry
         case .hookRejected: .editAndRetry
         case .lockedByOther: nil
@@ -57,11 +60,14 @@ public struct CopyIssue: Identifiable, Sendable {
         authenticationRealm = nil
         hookOutput = nil
         lockOwner = nil
+        recoveryRepository = nil
     }
 
-    init?(error: any Error, action: ActivityAction, path: ChangePath? = nil, conflictCount: Int = 0) {
+    init?(error: any Error, action: ActivityAction, path: ChangePath? = nil, conflictCount: Int = 0,
+          recoveryRepository: URL? = nil) {
         guard !Task.isCancelled, !(error is CancellationError) else { return nil }
         self.action = action
+        self.recoveryRepository = recoveryRepository
         let svnError = error as? SvnError
         self.path = path ?? (svnError?.kind == .conflicted ? svnError?.paths.first.map { ChangePath($0.value) } : nil)
         authenticationRealm = svnError?.authenticationRealm
@@ -84,6 +90,8 @@ public struct CopyIssue: Identifiable, Sendable {
             case .notAWorkingCopy: reason = .workingCopyUnavailable
             case .pathNotFound: reason = .fileUnavailable
             case .changedOnDisk: reason = .changedOnDisk
+            case .relocationRepositoryMismatch: reason = .relocationRepositoryMismatch
+            case .relocationPathMismatch: reason = .relocationPathMismatch
             case .executableMissing: reason = .executableMissing
             case .unsupportedVersion: reason = .unsupportedVersion
             case .workingCopyFormatUnsupported: reason = .workingCopyFormat

@@ -22,7 +22,7 @@ public struct CopyCheckoutRequest: Sendable {
 }
 
 public enum CopyManagementSheet: Identifiable, Hashable {
-    case checkout, rename(UUID), stopManaging(UUID)
+    case checkout, relocate(UUID), rename(UUID), stopManaging(UUID)
 
     public var id: Self { self }
 }
@@ -53,6 +53,8 @@ extension AppModel {
         guard canManageCopies else { return }
         switch sheet {
         case .checkout: guard canCheckout else { return }
+        case .relocate(let id):
+            guard workingCopies.contains(where: { $0.id == id && $0.canRelocateRepository }) else { return }
         case .rename(let id): guard workingCopies.contains(where: { $0.id == id }) else { return }
         case .stopManaging(let id): guard workingCopies.contains(where: { $0.id == id && $0.canStopManaging }) else { return }
         }

@@ -81,6 +81,7 @@ public actor WorkingCopyEngine {
     public func commit(_ request: CommitRequest, events: @Sendable (TransferEvent) -> Void) async -> CommitOutcome
     public func verifyUncertainCommit(_ request: CommitRequest, since base: Int) async -> CommitVerification
     public func update(to revision: RevisionSpec, events: @Sendable (TransferEvent) -> Void) async throws -> UpdateResult
+    public func relocate(to address: URL, expecting currentAddress: URL? = nil) async throws
     public func add(_ paths: [RelativePath]) async throws
     public func scheduleDelete(_ paths: [RelativePath]) async throws
     public func revert(_ plan: RevertPlan) async throws
@@ -169,6 +170,9 @@ public enum CommitVerification: Sendable { case committed(revision: Int), notCom
 
 ### 3.6 凭据
 
+- 仓库地址迁移在工作副本写车道执行。通过本地信息读取原仓库 UUID 和检出目录，通过新地址检查 UUID 与仓库相对路径，
+  再以两个仓库根地址执行 `svn relocate --ignore-externals`。从磁盘核对迁移结果后更新已验证的 URL 身份。
+  迁移的网络调用和登录恢复按新地址选择凭据。
 - 默认不传任何凭据，也不指定 `--config-dir`。正式版与命令行共用 `~/.subversion`，沿用缓存的登录、证书、
   auto-props、全局忽略和代理设置。证书指引同样使用默认配置。
 - 登录：`svn info <仓库根> --username <u> --password-from-stdin --non-interactive`。

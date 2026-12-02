@@ -5,6 +5,7 @@ public struct SvnError: Error, Sendable {
         case outOfDate, conflicted, authenticationRequired, authenticationFailed, forbidden
         case certificateUntrusted, network, timeout, workingCopyLocked, hookRejected
         case lockedByOther, notAWorkingCopy, pathNotFound, changedOnDisk
+        case relocationRepositoryMismatch, relocationPathMismatch
         case executableMissing, unsupportedVersion, workingCopyFormatUnsupported, cancelled, other
     }
 

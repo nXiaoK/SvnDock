@@ -10,6 +10,8 @@ enum WorkspaceCopy {
     static let add = "添加已有工作副本…"
     static let checkout = "从仓库检出…"
     static let checkoutTitle = "从仓库检出"
+    static let relocateTitle = "修改仓库地址"
+    static let relocate = "修改仓库地址…"
     static let renameTitle = "重命名显示名称"
     static let rename = "重命名显示名称…"
     static let stopManaging = "停止管理…"
@@ -52,6 +54,7 @@ enum WorkspaceCopy {
 }
 
 struct CopyLocationActions: View {
+    let model: AppModel
     let copy: WorkingCopyModel
     var includeLocalPath = false
 
@@ -72,6 +75,8 @@ struct CopyLocationActions: View {
             if let url = copy.info?.repositoryURL { WorkspaceCopy.copyToPasteboard(url.absoluteString) }
         }
         .disabled(copy.info?.repositoryURL == nil)
+        Button(WorkspaceCopy.relocate) { model.presentManagementSheet(.relocate(copy.id)) }
+            .disabled(!model.canManageCopies || !copy.canRelocateRepository)
     }
 
 }

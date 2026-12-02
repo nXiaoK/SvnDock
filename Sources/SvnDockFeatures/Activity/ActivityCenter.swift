@@ -8,7 +8,7 @@ public enum ActivityAction: String, Codable, Sendable {
     case revisionDetail, revisionRange, historyComparison, revisionPatch, blame
     case reverseRevision, restoreHistoryFile
     case add, revert, markDeleted, restoreMissing, clearMissingAddition, ignore, restoreLineEndings, cleanup, revertHunk, undoHunk
-    case registerCopy, checkout, stopManaging, upgrade, finderCommand, archiveLegacyData
+    case registerCopy, checkout, relocate, stopManaging, upgrade, finderCommand, archiveLegacyData
 }
 public enum ActivityStage: Equatable, Sendable {
     case readingStatus, classifying, checkingServer, readingFile, comparing, readingPatch, readingHistory, readingBlame

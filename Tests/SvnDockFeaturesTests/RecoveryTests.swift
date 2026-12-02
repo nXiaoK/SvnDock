@@ -7,6 +7,62 @@ import TestSupport
 
 @MainActor
 struct RecoveryTests {
+    @Test func relocatesAfterSigningInAtTheNewAddressAndRetainsTheDraft() async throws {
+        let fixture = try await Sandbox().fixture(.incoming)
+        let app = try await writeFixtureApp([fixture])
+        let copy = try #require(app.selected)
+        let original = try #require(copy.info?.repositoryURL)
+        let edited = ChangePath("docs/page1.md")
+        let bytes = try Data(contentsOf: copy.localURL.appendingPathComponent(edited.value))
+        copy.changes.setCommitMessage("fixture migration draft")
+        await copy.changes.setIncluded(false, for: [edited])?.value
+        await copy.checkServer().value
+        #expect(copy.incoming != nil)
+        copy.setMode(.history)
+        await copy.history.waitForPage()
+        copy.history.setSelection([1])
+        await copy.history.detail.waitForDetail()
+        #expect(copy.history.detail.entry?.repository == original)
+
+        try await fixture.withSvnserve { repository in
+            let request = try #require(CopyRelocationRequest(repositoryAddress: repository.absoluteString))
+            let write = try #require(app.relocateCopy(copy.id, to: request))
+            #expect(!copy.canRelocateRepository)
+            await write.value
+            #expect(copy.info?.repositoryURL == original)
+            #expect(copy.issues.first?.action == .relocate)
+            #expect(copy.issues.first?.reason == .authentication)
+            let prompt = try #require(app.credentials.prompt)
+            #expect(prompt.server == "127.0.0.1:\(try #require(repository.port))")
+            let login = try #require(app.credentials.submit(username: "fixture", password: "fixture-password", remember: false))
+            await login.value
+            await copy.history.waitForPage()
+            await copy.history.detail.waitForDetail()
+            #expect(app.credentials.prompt == nil)
+            #expect(copy.issues.isEmpty)
+            #expect(copy.info?.repositoryURL == repository)
+            #expect(copy.history.selection == [1])
+            #expect(copy.history.detail.entry?.repository == repository)
+            #expect(copy.incoming == nil)
+            #expect(copy.changes.commitMessage == "fixture migration draft")
+            #expect(!copy.changes.outline.commitScope.paths.contains(edited))
+            #expect(try Data(contentsOf: copy.localURL.appendingPathComponent(edited.value)) == bytes)
+            let record = try #require(app.activity.records.first { $0.action == .relocate && $0.result == .succeeded })
+            #expect(record.commands.contains { $0.command == "relocate" })
+            await copy.checkServer().value
+            #expect(copy.incoming != nil)
+            #expect(copy.issues.isEmpty)
+
+            copy.setMode(.changes)
+            await app.flushDrafts()
+            let reopened = AppModel(paths: fixture.sandbox.paths, svnConfigDirectory: fixture.sandbox.configDirectory)
+            await reopened.start()
+            #expect(reopened.selectedID == copy.id)
+            #expect(reopened.selected?.info?.repositoryURL == repository)
+            #expect(reopened.selected?.changes.commitMessage == "fixture migration draft")
+        }
+    }
+
     @Test func authenticationAutomaticallyRetriesCheckoutAndServerChecksWithoutPersistingThePassword() async throws {
         let fixture = try await Sandbox().fixture(.incoming)
         let sandbox = fixture.sandbox

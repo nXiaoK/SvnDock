@@ -19,6 +19,13 @@ extension SvnClient {
                                       progress: { events(.progress($0)) })
     }
 
+    func relocate(from source: URL, to destination: URL, in copy: WorkingCopy) async throws(SvnError) {
+        let credentials = await session.credential(for: destination)
+        let arguments = ["relocate", "--ignore-externals", "--", source.absoluteString, destination.absoluteString, "."]
+        _ = try await execute(invocation(arguments, directory: copy.localPath), workingCopyID: copy.id,
+                              network: !destination.isFileURL, credentials: credentials)
+    }
+
     func update(to revision: RevisionSpec, in copy: WorkingCopy, credentials: SvnCredentials?,
                 events: @escaping @Sendable (TransferEvent) -> Void) async throws(SvnError) -> UpdateResult {
         if case let .number(value) = revision, value < 0 { throw SvnError(kind: .other, detail: "invalid update revision") }

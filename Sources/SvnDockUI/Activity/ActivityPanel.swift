@@ -197,6 +197,7 @@ enum ActivityCopy {
         case .undoHunk: "撤销还原此块"
         case .registerCopy: "添加工作副本"
         case .checkout: "检出"
+        case .relocate: WorkspaceCopy.relocateTitle
         case .stopManaging: "停止管理"
         case .upgrade: "升级工作副本"
         case .finderCommand: "已丢弃 Finder 命令"
@@ -338,7 +339,7 @@ struct DiagnosticFile: FileDocument {
     private struct Command: Codable, Sendable {
         enum Name: String, Codable, Sendable {
             case add, blame, cat, checkout, cleanup, commit, delete, diff, info, log
-            case propdel, proplist, propset, resolve, resolved, revert, status, update, upgrade, version
+            case propdel, proplist, propset, relocate, resolve, resolved, revert, status, update, upgrade, version
         }
 
         let command: Name

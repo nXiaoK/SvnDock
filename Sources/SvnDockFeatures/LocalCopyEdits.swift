@@ -180,6 +180,7 @@ extension WorkingCopyModel {
 
     @discardableResult
     func runLocal(_ action: ActivityAction, path: ChangePath? = nil, retryAuthentication: Bool = false,
+                  recoveryRepository: URL? = nil,
                   perform: @escaping @MainActor () async throws -> Void) -> Task<Void, Never>? {
         startWrite(action) {
             guard let progress = self.operation else { return }
@@ -193,10 +194,13 @@ extension WorkingCopyModel {
                     return (.succeeded, nil)
                 } catch {
                     await self.changes.refresh().value
-                    if let issue = self.operationFinished(action, path: path, result: .failure(error)) {
+                    if let issue = self.operationFinished(action, path: path, recoveryRepository: recoveryRepository,
+                                                          result: .failure(error)) {
                         let needsCleanup = issue.reason == .workingCopyLocked && action != .cleanup
                         let needsLogin = retryAuthentication && (issue.reason == .authentication || issue.reason == .forbidden)
-                        if needsCleanup || needsLogin { self.failedLocalEdit = (issue.id, perform) }
+                        let canRetryDestination = recoveryRepository != nil
+                            && [.retry, .settings, .upgradeWorkingCopy].contains(issue.recovery)
+                        if needsCleanup || needsLogin || canRetryDestination { self.failedLocalEdit = (issue.id, perform) }
                     }
                     let cancelled = error is CancellationError || (error as? SvnError)?.kind == .cancelled
                     return (cancelled ? .cancelled : .failed, nil)

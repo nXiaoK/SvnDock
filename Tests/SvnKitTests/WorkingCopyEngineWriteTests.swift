@@ -187,6 +187,59 @@ struct WorkingCopyEngineWriteTests {
         #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("docs/page5.md").path))
     }
 
+    @Test func relocatesABranchAfterTheOldAddressIsGoneAndPreservesLocalChanges() async throws {
+        let fixture = try await Sandbox().fixture(.incoming)
+        let branchName = "fixture branch"
+        let originalBranch = fixture.repository.appendingPathComponent(branchName)
+        let docs = fixture.repository.appendingPathComponent("docs")
+        _ = try await fixture.svn(["copy", "-m", "fixture branch", "--", docs.absoluteString + "@2", originalBranch.absoluteString])
+        let runner = RelocationCompletionProbe()
+        let client = try makeClient(fixture.sandbox, log: DefaultSvnLog(directory: fixture.sandbox.paths.logs), runner: runner)
+        let destination = fixture.sandbox.root.appendingPathComponent("branch-copy")
+        let localRoot = try await WorkingCopyEngine.checkout(.init(repository: originalBranch, destination: destination),
+                                                             client: client)
+        let engine = WorkingCopyEngine(root: localRoot, id: UUID(), client: client)
+        let source = try await engine.info()
+        let file = try RelativePath("page0.md")
+        let added = try RelativePath("pending.txt")
+        let bytes = Data("local fixture edit\n".utf8)
+        try bytes.write(to: localRoot.appendingPathComponent(file.value))
+        try bytes.write(to: localRoot.appendingPathComponent(added.value))
+        try await engine.add([added])
+
+        let moved = fixture.root.appendingPathComponent("relocated repo@fixture")
+        try FileManager.default.moveItem(at: fixture.repository, to: moved)
+        #expect(!FileManager.default.fileExists(atPath: fixture.repository.path))
+        let foreign = try await Sandbox().fixture(.history, small: true)
+        await withSvnError(.relocationRepositoryMismatch) { try await engine.relocate(to: foreign.repository) }
+        await withSvnError(.relocationPathMismatch) { try await engine.relocate(to: moved.appendingPathComponent("docs")) }
+        #expect(try await engine.info().url == source.url)
+
+        try await engine.relocate(to: moved)
+        let newAddress = try #require(try await engine.info().url)
+        #expect(newAddress.path == moved.appendingPathComponent(branchName).path)
+        #expect(try await engine.info().revision == source.revision)
+        let final = fixture.root.appendingPathComponent("final repo")
+        try FileManager.default.moveItem(at: moved, to: final)
+        await runner.interruptNextRelocation()
+        try await engine.relocate(to: final.appendingPathComponent(branchName), expecting: newAddress)
+        #expect(await runner.didInterrupt)
+        #expect(try await engine.info().url?.path == final.appendingPathComponent(branchName).path)
+        #expect(try await engine.info().repositoryUUID == source.repositoryUUID)
+
+        let entries = try await engine.status().entries
+        #expect(entries.first { $0.relativePath == file }?.status == .modified)
+        #expect(entries.first { $0.relativePath == added }?.status == .added)
+        for path in [file, added] {
+            #expect(try Data(contentsOf: localRoot.appendingPathComponent(path.value)) == bytes)
+        }
+        #expect(try await engine.update(to: .head).revision == source.revision)
+        let outcome = await engine.commit(.init(paths: [file, added], message: "fixture relocated commit", author: "fixture"))
+        guard case .committed(let revision) = outcome else { Issue.record("Relocated commit failed: \(outcome)"); return }
+        #expect(try await engine.revision(revision).entry.changedPaths.map(\.path).sorted() ==
+            ["/\(branchName)/page0.md", "/\(branchName)/pending.txt"])
+    }
+
     @Test func hunkWritesAndUndoValidateExpectedBytesAndPreserveMetadata() async throws {
         let fixture = try await Sandbox().fixture(.unicode)
         let engine = try makeWriteEngine(fixture)
@@ -336,6 +389,23 @@ struct WorkingCopyEngineWriteTests {
         #expect(command.arguments.contains("--password-from-stdin"))
         #expect(command.arguments.contains("<private file>"))
         #expect(!command.arguments.contains("fixture-password"))
+    }
+}
+
+private actor RelocationCompletionProbe: ProcessRunning {
+    private var interrupt = false
+    private(set) var didInterrupt = false
+
+    func interruptNextRelocation() { interrupt = true }
+
+    func run(_ invocation: ProcessInvocation) async throws -> ProcessResult {
+        let result = try await ProcessRunner().run(invocation)
+        if invocation.arguments.first == "relocate", result.succeeded, interrupt {
+            interrupt = false
+            didInterrupt = true
+            throw CancellationError()
+        }
+        return result
     }
 }
 

@@ -187,6 +187,7 @@ extension AppModel {
     }
 
     private func endpoint(for issue: CopyIssue, copy: WorkingCopyModel?) -> URL? {
+        if let repository = issue.recoveryRepository, RepositoryDisplay.server(repository) != nil { return repository }
         let target = copy?.info?.repositoryRootURL ?? copy?.info?.repositoryURL ?? workspaceRetries[issue.id]?.repository
         guard let endpoint = RepositoryDisplay.withoutUserInfo(target), RepositoryDisplay.server(endpoint) != nil else { return nil }
         return endpoint

@@ -74,7 +74,7 @@ struct WorkingCopySidebar: View {
             copy.setMode(.history)
         }
         Divider()
-        CopyLocationActions(copy: copy, includeLocalPath: true)
+        CopyLocationActions(model: model, copy: copy, includeLocalPath: true)
         Divider()
         Button(WorkspaceCopy.rename) { model.presentManagementSheet(.rename(copy.id)) }
             .disabled(!model.canManageCopies)

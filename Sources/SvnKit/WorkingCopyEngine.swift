@@ -277,6 +277,28 @@ public actor WorkingCopyEngine {
     }
 
     func validateRoot() async throws -> SVNInfo {
+        let (info, current) = try await readRootIdentity()
+        if let identity, identity != current { throw SvnError(kind: .changedOnDisk) }
+        identity = current
+        return info
+    }
+
+    func confirmRelocation(from source: URL, to destination: URL, checkout: URL) async throws -> Bool {
+        let (info, current) = try await readRootIdentity()
+        guard let identity, identity.device == current.device, identity.inode == current.inode,
+              identity.repositoryUUID == current.repositoryUUID, let repository = info.repositoryRootURL else {
+            throw SvnError(kind: .changedOnDisk)
+        }
+        if identity == current, Self.sameRepositoryURL(repository, source) { return false }
+        guard Self.sameRepositoryURL(repository, destination), Self.sameRepositoryURL(current.url, checkout) else {
+            throw SvnError(kind: .changedOnDisk)
+        }
+        self.identity = current
+        relocateCommitVerification(from: source, to: repository)
+        return true
+    }
+
+    private func readRootIdentity() async throws -> (SVNInfo, Identity) {
         let root = copy.localPath
         guard root.isFileURL, root.path.hasPrefix("/") else { throw SvnError(kind: .notAWorkingCopy) }
         let physical = Self.physicalPath(root)
@@ -293,10 +315,7 @@ public actor WorkingCopyEngine {
               lstat(physical, &metadata) == 0, metadata.st_mode & S_IFMT == S_IFDIR else {
             throw SvnError(kind: .notAWorkingCopy)
         }
-        let current = Identity(device: metadata.st_dev, inode: metadata.st_ino, repositoryUUID: repositoryUUID, url: url)
-        if let identity, identity != current { throw SvnError(kind: .changedOnDisk) }
-        identity = current
-        return info
+        return (info, Identity(device: metadata.st_dev, inode: metadata.st_ino, repositoryUUID: repositoryUUID, url: url))
     }
 
     static func physicalPath(_ url: URL) -> String {

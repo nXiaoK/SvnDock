@@ -123,6 +123,10 @@ struct MainWindow: View {
         switch sheet {
         case .checkout:
             CheckoutSheet(model: model)
+        case .relocate(let id):
+            if let copy = model.workingCopies.first(where: { $0.id == id }) {
+                RelocateCopySheet(model: model, copy: copy)
+            }
         case .rename(let id):
             if let copy = model.workingCopies.first(where: { $0.id == id }) {
                 RenameCopySheet(model: model, copy: copy)
@@ -249,7 +253,7 @@ struct MainWindow: View {
                     Button(WorkspaceCopy.updateRevision) { revisionCopy = copy }.disabled(!copy.canUpdate)
                     Button(LocalEditCopy.title(.cleanup)) { copy.performLocal(.cleanup) }.disabled(!copy.canCleanup)
                     Divider()
-                    CopyLocationActions(copy: copy)
+                    CopyLocationActions(model: model, copy: copy)
                 }
             } label: {
                 DesignIcon("ellipsis", label: WorkspaceCopy.more)
