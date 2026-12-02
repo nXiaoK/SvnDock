@@ -134,6 +134,11 @@ public final class WindowSnapshot {
         await layoutForCapture(window)
     }
 
+    public func displayAttachedSheet() async throws -> NSWindow {
+        _ = try await captureAfterLayout(window)
+        return try await captureAttachedSheet().window
+    }
+
     private func layoutForCapture(_ captured: NSWindow) async {
         await layoutContent()
         if captured !== window { captured.contentView?.layoutSubtreeIfNeeded() }
@@ -232,9 +237,13 @@ public final class WindowSnapshot {
         return try fittedToWindow(image, captured)
     }
 
-    private func imageIncludingSheet(_ base: CGImage) async throws -> CGImage {
+    private func captureAttachedSheet() async throws -> (window: NSWindow, image: CGImage) {
         guard let sheet = window.attachedSheet, sheet.isVisible else { throw CaptureError.attachedSheetUnavailable }
-        let overlay = try await captureAfterLayout(sheet)
+        return (sheet, try await captureAfterLayout(sheet))
+    }
+
+    private func imageIncludingSheet(_ base: CGImage) async throws -> CGImage {
+        let (sheet, overlay) = try await captureAttachedSheet()
         guard let context = makeContext(width: base.width, height: base.height) else { throw CaptureError.pngEncodingFailed }
         context.draw(base, in: CGRect(x: 0, y: 0, width: base.width, height: base.height))
         let scale = window.backingScaleFactor

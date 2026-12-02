@@ -22,8 +22,7 @@ struct CopyManagementWindowTests {
         defer { window.close() }
         await window.layout()
         model.presentManagementSheet(.checkout)
-        await window.layout()
-        let (sheet, repository, destination) = try checkoutFields(in: window)
+        let (sheet, repository, destination) = try await checkoutFields(in: window)
         #expect(destination.stringValue.isEmpty)
 
         try replaceText(in: repository, with: "https://svn.example.test/svn/example", in: sheet)
@@ -48,8 +47,7 @@ struct CopyManagementWindowTests {
         preferences.defaultCheckoutDirectory = nil
         model.setWorkspacePreferences(preferences)
         model.presentManagementSheet(.checkout)
-        await window.layout()
-        let (newSheet, reopenedRepository, reopenedDestination) = try checkoutFields(in: window)
+        let (newSheet, reopenedRepository, reopenedDestination) = try await checkoutFields(in: window)
         try replaceText(in: reopenedRepository, with: "https://svn.example.test/svn/demo", in: newSheet)
         await window.layout()
         #expect(reopenedDestination.stringValue.isEmpty)
@@ -58,12 +56,14 @@ struct CopyManagementWindowTests {
         await window.layout()
     }
 
-    private func checkoutFields(in window: WindowSnapshot) throws -> (NSWindow, NSTextField, NSTextField) {
-        let sheet = try #require(window.window.attachedSheet)
-        let fields = try #require(sheet.contentView?.descendants(of: NSTextField.self).filter(\.isEditable))
-        let repository = try #require(fields.first { $0.placeholderString == "https://svn.example.test/project" })
-        let destination = try #require(fields.first { $0.placeholderString == "输入绝对路径" })
-        return (sheet, repository, destination)
+    private func checkoutFields(in window: WindowSnapshot) async throws -> (NSWindow, NSTextField, NSTextField) {
+        let sheet = try await window.displayAttachedSheet()
+        let content = try #require(sheet.contentView)
+        // The visible rows are stable even when SwiftUI does not expose its prompts to AppKit.
+        let fields = content.descendants(of: NSTextField.self).filter { $0.isEditable && !$0.isHiddenOrHasHiddenAncestor }
+            .sorted { $0.convert($0.bounds, to: nil).midY > $1.convert($1.bounds, to: nil).midY }
+        try #require(fields.count == 3)
+        return (sheet, fields[0], fields[1])
     }
 
     private func replaceText(in field: NSTextField, with text: String, in sheet: NSWindow) throws {
