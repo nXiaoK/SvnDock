@@ -11,6 +11,68 @@ struct CopyManagementWindowTests {
     @Test func capturesWelcomeAndCheckoutDark() async throws { try await capture(.dark) }
 
     @Test(arguments: WindowSnapshot.testDarkModes)
+    func capturesCheckoutWithDefaultDirectory(_ dark: Bool) async throws {
+        let fixture = try await Sandbox().fixture(.unicode)
+        let model = try await appWithFixtures([fixture])
+        let directory = URL(fileURLWithPath: "/Users/fixture/SVN Projects", isDirectory: true)
+        var preferences = model.workspacePreferences
+        preferences.defaultCheckoutDirectory = directory
+        model.setWorkspacePreferences(preferences)
+        let window = WindowSnapshot(MainWindow(model: model), appearance: dark ? .dark : .light)
+        defer { window.close() }
+        await window.layout()
+        model.presentManagementSheet(.checkout)
+        await window.layout()
+        let (sheet, repository, destination) = try checkoutFields(in: window)
+        #expect(destination.stringValue.isEmpty)
+
+        try replaceText(in: repository, with: "https://svn.example.test/svn/example", in: sheet)
+        await window.layout()
+        #expect(destination.stringValue == directory.path + "/example")
+        try replaceText(in: repository, with: "https://svn.example.test/svn/demo", in: sheet)
+        try await window.save("checkout-default-directory", milestone: "M2", includingSheet: true)
+        #expect(destination.stringValue == directory.path + "/demo")
+
+        let manual = directory.path + "/manual"
+        try replaceText(in: destination, with: manual, in: sheet)
+        try replaceText(in: repository, with: "https://svn.example.test/svn/other", in: sheet)
+        await window.layout()
+        #expect(destination.stringValue == manual)
+        try replaceText(in: destination, with: "", in: sheet)
+        try #require(sheet.makeFirstResponder(repository))
+        await window.layout()
+        #expect(destination.stringValue == directory.path + "/other")
+
+        model.dismissManagementSheet()
+        await window.layout()
+        preferences.defaultCheckoutDirectory = nil
+        model.setWorkspacePreferences(preferences)
+        model.presentManagementSheet(.checkout)
+        await window.layout()
+        let (newSheet, reopenedRepository, reopenedDestination) = try checkoutFields(in: window)
+        try replaceText(in: reopenedRepository, with: "https://svn.example.test/svn/demo", in: newSheet)
+        await window.layout()
+        #expect(reopenedDestination.stringValue.isEmpty)
+        model.dismissManagementSheet()
+        await model.flushDrafts()
+        await window.layout()
+    }
+
+    private func checkoutFields(in window: WindowSnapshot) throws -> (NSWindow, NSTextField, NSTextField) {
+        let sheet = try #require(window.window.attachedSheet)
+        let fields = try #require(sheet.contentView?.descendants(of: NSTextField.self).filter(\.isEditable))
+        let repository = try #require(fields.first { $0.placeholderString == "https://svn.example.test/project" })
+        let destination = try #require(fields.first { $0.placeholderString == "输入绝对路径" })
+        return (sheet, repository, destination)
+    }
+
+    private func replaceText(in field: NSTextField, with text: String, in sheet: NSWindow) throws {
+        try #require(sheet.makeFirstResponder(field))
+        let editor = try #require(field.currentEditor() as? NSTextView)
+        editor.insertText(text, replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
+    }
+
+    @Test(arguments: WindowSnapshot.testDarkModes)
     func capturesRelocateRepositorySheet(_ dark: Bool) async throws {
         let fixture = try await Sandbox().fixture(.unicode)
         let model = try await appWithFixtures([fixture])

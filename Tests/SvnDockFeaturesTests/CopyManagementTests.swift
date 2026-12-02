@@ -73,6 +73,58 @@ struct CopyManagementTests {
         #expect(copy.update() == nil)
     }
 
+    @Test func checksOutUnderTheSavedDefaultDirectoryAndPreservesAnExistingCopy() async throws {
+        let fixture = try await Sandbox().fixture(.incoming)
+        let sandbox = fixture.sandbox
+        let directory = sandbox.root.appendingPathComponent("Projects to check out", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        let app = AppModel(paths: sandbox.paths, svnConfigDirectory: sandbox.configDirectory)
+        await app.start()
+        #expect(app.workspacePreferences.defaultCheckoutDirectory == nil)
+        var preferences = app.workspacePreferences
+        preferences.defaultCheckoutDirectory = directory
+        app.setWorkspacePreferences(preferences)
+        await app.flushDrafts()
+
+        let reopened = AppModel(paths: sandbox.paths, svnConfigDirectory: sandbox.configDirectory)
+        await reopened.start()
+        #expect(reopened.workspacePreferences.defaultCheckoutDirectory == directory)
+        let address = fixture.repository.appendingPathComponent("docs", isDirectory: true).absoluteString
+        let destination = directory.appendingPathComponent("docs", isDirectory: true)
+        let request = try #require(CopyCheckoutRequest(repositoryAddress: address, destinationPath: nil,
+                                                      defaultDirectory: reopened.workspacePreferences.defaultCheckoutDirectory))
+        #expect(!FileManager.default.fileExists(atPath: destination.path))
+        let checkout = try #require(reopened.checkout(request))
+        await checkout.value
+        #expect(reopened.selected?.localURL == destination)
+        let page = destination.appendingPathComponent("page0.md")
+        let data = try Data(contentsOf: page)
+        #expect(String(decoding: data, as: UTF8.self).contains("line changed upstream"))
+
+        let duplicate = try #require(reopened.checkout(request))
+        await duplicate.value
+        #expect(reopened.workspaceIssues.first?.reason == .checkoutLocation(.notEmpty))
+        #expect(reopened.workingCopies.count == 1)
+        #expect(try Data(contentsOf: page) == data)
+    }
+
+    @Test func suggestsOnlyASingleDecodedFolderName() throws {
+        let sandbox = try Sandbox()
+        let parent = sandbox.root
+        let prefix = "https://svn.example.test/svn"
+        #expect(CopyCheckoutRequest.suggestedDestination(for: prefix + "/demo/", in: parent)?.path == parent.path + "/demo")
+        let encodedAddress = prefix + "/%E6%B5%8B%E8%AF%95%20demo%20/"
+        let request = try #require(CopyCheckoutRequest(repositoryAddress: encodedAddress, destinationPath: nil,
+                                                      defaultDirectory: parent))
+        #expect(request.request.destination.path == parent.path + "/测试 demo ")
+        #expect(CopyCheckoutRequest.suggestedDestination(for: encodedAddress, in: parent) == request.request.destination)
+
+        for address in ["https://svn.example.test/", prefix + "/%2e%2e", prefix + "/other%2Fdemo",
+                        prefix + "/demo%00", "invalid-address"] {
+            #expect(CopyCheckoutRequest.suggestedDestination(for: address, in: parent) == nil)
+        }
+    }
+
     @Test func stoppingCheckoutFromActivityCancelsTheTransferAndRemovesTheStagingDirectory() async throws {
         let fixture = try await Sandbox().fixture(.unicode)
         let sandbox = fixture.sandbox

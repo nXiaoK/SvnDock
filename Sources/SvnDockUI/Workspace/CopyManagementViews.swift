@@ -37,16 +37,26 @@ struct WelcomePane: View {
 struct CheckoutSheet: View {
     let model: AppModel
     @State private var address = ""
-    @State private var destination = ""
+    @State private var destinationOverride: String?
     @State private var revisionText = ""
     @State private var depth: CopyCheckoutRequest.Depth = .infinity
     @State private var choosingDirectory = false
     @FocusState private var hasAddressFocus: Bool
 
+    private var defaultDirectory: URL? { model.workspacePreferences.defaultCheckoutDirectory }
+
+    private var destination: Binding<String> {
+        let suggestedPath = defaultDirectory.flatMap { CopyCheckoutRequest.suggestedDestination(for: address, in: $0) }?.path
+        return Binding(get: { destinationOverride ?? suggestedPath ?? "" }, set: {
+            destinationOverride = $0.isEmpty ? nil : $0
+        })
+    }
+
     private var revision: Int? { UpdateRevisionSheet.revision(revisionText) }
     private var request: CopyCheckoutRequest? {
         guard revisionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || revision != nil else { return nil }
-        return CopyCheckoutRequest(repositoryAddress: address, destinationPath: destination, revision: revision, depth: depth)
+        return CopyCheckoutRequest(repositoryAddress: address, destinationPath: destinationOverride,
+                                   defaultDirectory: defaultDirectory, revision: revision, depth: depth)
     }
 
     var body: some View {
@@ -61,9 +71,11 @@ struct CheckoutSheet: View {
                 }
                 GridRow {
                     Text("本地位置")
+                    let destination = self.destination
                     HStack(spacing: DesignMetrics.small) {
-                        TextField("本地位置", text: $destination, prompt: Text("输入绝对路径"))
+                        TextField("本地位置", text: destination, prompt: Text("输入绝对路径"))
                             .labelsHidden().accessibilityIdentifier("checkout-location")
+                            .help(destination.wrappedValue)
                         Button("选择…") { choosingDirectory = true }
                     }
                 }
@@ -102,7 +114,7 @@ struct CheckoutSheet: View {
         .accessibilityIdentifier("checkout-sheet")
         .onAppear { hasAddressFocus = true }
         .fileImporter(isPresented: $choosingDirectory, allowedContentTypes: [.folder]) { result in
-            if case let .success(url) = result { destination = url.path }
+            if case let .success(url) = result { destinationOverride = url.path }
         }
     }
 

@@ -46,6 +46,7 @@ svndock_isolated /bin/bash -euo pipefail -c '
     capturesIncomingAndUpdateResult
     capturesIgnoreAddedConfirmation
     capturesProjectIgnoreRulesEditor
+    capturesCheckoutWithDefaultDirectory
     capturesRelocateRepositorySheet
     capturesHistoryListWithNativePagination
     capturesHistorySearchAndDirectJump

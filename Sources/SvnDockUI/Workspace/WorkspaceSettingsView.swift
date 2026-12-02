@@ -36,6 +36,7 @@ struct WorkspaceSettingsView: View {
     @State private var page: Page
     @State private var executablePath = ""
     @State private var choosingExecutable = false
+    @State private var choosingCheckoutDirectory = false
     @State private var exporting = false
     @State private var confirmingClear = false
     @State private var clearing = false
@@ -190,7 +191,24 @@ struct WorkspaceSettingsView: View {
     }
 
     private var svn: some View {
-        Form {
+        let defaultDirectory = setting(\.defaultCheckoutDirectory)
+        return Form {
+            Section {
+                LabeledContent("默认检出目录") {
+                    HStack(spacing: DesignMetrics.small) {
+                        let path = defaultDirectory.wrappedValue?.path ?? "未设置"
+                        Text(path).lineLimit(1).truncationMode(.middle).textSelection(.enabled).help(path)
+                        Button("选择文件夹…") { choosingCheckoutDirectory = true }
+                            .fileImporter(isPresented: $choosingCheckoutDirectory, allowedContentTypes: [.folder]) { result in
+                                if case let .success(url) = result { defaultDirectory.wrappedValue = url.standardizedFileURL }
+                            }
+                        Button("清除") { defaultDirectory.wrappedValue = nil }
+                            .accessibilityLabel("清除默认检出目录")
+                            .disabled(defaultDirectory.wrappedValue == nil)
+                    }
+                }
+                .accessibilityIdentifier("settings-default-checkout-directory")
+            }
             Section("SVN 可执行文件") {
                 TextField("可执行文件路径", text: $executablePath, prompt: Text("自动检测"))
                     .onSubmit(applyExecutablePath)

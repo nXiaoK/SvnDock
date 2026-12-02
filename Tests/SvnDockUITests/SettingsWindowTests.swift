@@ -12,6 +12,10 @@ struct SettingsWindowTests {
     func capturesAdditionalSettingsPages(_ dark: Bool) async throws {
         let fixture = try await Sandbox().fixture(.incoming)
         let app = try await appWithFixtures([fixture])
+        var preferences = app.workspacePreferences
+        preferences.defaultCheckoutDirectory = URL(fileURLWithPath: "/Users/fixture/SVN Projects", isDirectory: true)
+        app.setWorkspacePreferences(preferences)
+        await app.flushDrafts()
         let page = SettingsPageSelection()
         let view = SettingsSnapshotHost(model: app, systems: .init(), selection: page)
         let snapshot = WindowSnapshot(view, appearance: dark ? .dark : .light, size: DesignMetrics.settingsSize)

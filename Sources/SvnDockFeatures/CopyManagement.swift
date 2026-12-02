@@ -9,15 +9,37 @@ public struct CopyCheckoutRequest: Sendable {
 
     let request: CheckoutRequest
 
-    public init?(repositoryAddress: String, destinationPath: String, revision: Int? = nil, depth: Depth = .infinity) {
-        let path = destinationPath.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard path.hasPrefix("/"), !path.contains("\0"),
-              let repository = try? SVNCheckout.repositoryURL(from: repositoryAddress),
+    public init?(repositoryAddress: String, destinationPath: String?, defaultDirectory: URL? = nil,
+                 revision: Int? = nil, depth: Depth = .infinity) {
+        guard let repository = try? SVNCheckout.repositoryURL(from: repositoryAddress),
               let svnDepth = SVNDepth(rawValue: depth.rawValue), revision.map({ $0 >= 0 }) != false else { return nil }
-        let destination = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+        let destination: URL
+        if let destinationPath {
+            let path = destinationPath.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard path.hasPrefix("/"), !path.contains("\0") else { return nil }
+            destination = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+        } else if let defaultDirectory, let suggestion = Self.suggestedDestination(for: repository, in: defaultDirectory) {
+            destination = suggestion
+        } else {
+            return nil
+        }
         guard destination.path != "/" else { return nil }
         request = CheckoutRequest(repository: repository, destination: destination,
                                   revision: revision.map(RevisionSpec.number) ?? .head, depth: svnDepth)
+    }
+
+    public static func suggestedDestination(for repositoryAddress: String, in directory: URL) -> URL? {
+        guard let repository = try? SVNCheckout.repositoryURL(from: repositoryAddress) else { return nil }
+        return suggestedDestination(for: repository, in: directory)
+    }
+
+    private static func suggestedDestination(for repository: URL, in directory: URL) -> URL? {
+        guard directory.isFileURL, directory.path.hasPrefix("/"), !directory.path.contains("\0"),
+              let name = URLComponents(url: repository, resolvingAgainstBaseURL: false)?.percentEncodedPath
+                .split(separator: "/").last?.removingPercentEncoding,
+              name != ".", name != "..", !name.contains("/"),
+              name.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+        return directory.standardizedFileURL.appendingPathComponent(name, isDirectory: true)
     }
 }
 

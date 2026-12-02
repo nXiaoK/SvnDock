@@ -5,6 +5,7 @@ public struct WorkspacePreferences: Codable, Equatable, Sendable {
     public var showsMenuBarIcon = true
     public var refreshesAfterFileChanges = true
     public var badges = FinderBadgeSettings()
+    public var defaultCheckoutDirectory: URL?
     private var savedCommit: CommitPreferences?
     private var savedSVN: SvnPreferences?
     private var sawInitialGuide: Bool?
