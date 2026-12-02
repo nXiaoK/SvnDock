@@ -85,6 +85,8 @@ svndock_isolated /bin/bash -euo pipefail -c '
     capturesHoveredRevertAndUndoDark
     capturesWelcomeAndCheckoutLight
     capturesWelcomeAndCheckoutDark
+    opensTheDefaultCheckoutDirectoryPicker
+    savesOnlyTheConfirmedDefaultCheckoutDirectory
     capturesLoginLight
     capturesLoginDark
     capturesRecoveryBannersLight

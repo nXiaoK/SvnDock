@@ -3,6 +3,8 @@ import SwiftUI
 import SvnDockFeatures
 import UniformTypeIdentifiers
 
+typealias CheckoutDirectoryPresenter = @MainActor (NSWindow, URL?, @escaping @MainActor (URL) -> Void) -> Void
+
 struct WorkspaceSettingsView: View {
     enum Page: String, CaseIterable {
         case general, compare, commit, finder, svn, advanced
@@ -33,11 +35,11 @@ struct WorkspaceSettingsView: View {
     let model: AppModel
     let systemSettings: WorkspaceSystemSettings
     private let checkForSoftwareUpdates: (@MainActor () -> Void)?
+    private let presentCheckoutDirectory: CheckoutDirectoryPresenter
     private let openDirectory: @MainActor (URL) -> Bool
     @State private var page: Page
     @State private var executablePath = ""
     @State private var choosingExecutable = false
-    @State private var choosingCheckoutDirectory = false
     @State private var exporting = false
     @State private var confirmingClear = false
     @State private var clearing = false
@@ -45,10 +47,12 @@ struct WorkspaceSettingsView: View {
 
     init(model: AppModel, systemSettings: WorkspaceSystemSettings, initialPage: Page = .general,
          checkForSoftwareUpdates: (@MainActor () -> Void)? = nil,
+         presentCheckoutDirectory: @escaping CheckoutDirectoryPresenter = CheckoutDirectoryButton.presentNativePanel,
          openDirectory: @escaping @MainActor (URL) -> Bool = { NSWorkspace.shared.open($0) }) {
         self.model = model
         self.systemSettings = systemSettings
         self.checkForSoftwareUpdates = checkForSoftwareUpdates
+        self.presentCheckoutDirectory = presentCheckoutDirectory
         self.openDirectory = openDirectory
         _page = State(initialValue: initialPage)
     }
@@ -207,10 +211,7 @@ struct WorkspaceSettingsView: View {
                     HStack(spacing: DesignMetrics.small) {
                         let path = defaultDirectory.wrappedValue?.path ?? "未设置"
                         Text(path).lineLimit(1).truncationMode(.middle).textSelection(.enabled).help(path)
-                        Button("选择文件夹…") { choosingCheckoutDirectory = true }
-                            .fileImporter(isPresented: $choosingCheckoutDirectory, allowedContentTypes: [.folder]) { result in
-                                if case let .success(url) = result { defaultDirectory.wrappedValue = url.standardizedFileURL }
-                            }
+                        CheckoutDirectoryButton(directory: defaultDirectory, present: presentCheckoutDirectory).fixedSize()
                         Button("清除") { defaultDirectory.wrappedValue = nil }
                             .accessibilityLabel("清除默认检出目录")
                             .disabled(defaultDirectory.wrappedValue == nil)
@@ -330,5 +331,50 @@ struct WorkspaceSettingsView: View {
     private func instruction(_ text: String) -> some View {
         Text(text).font(DesignType.secondary).foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct CheckoutDirectoryButton: NSViewRepresentable {
+    @Binding var directory: URL?
+    let present: CheckoutDirectoryPresenter
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton(title: "选择文件夹…", target: context.coordinator,
+                              action: #selector(Coordinator.chooseDirectory(_:)))
+        button.bezelStyle = .rounded
+        button.setAccessibilityIdentifier("choose-default-checkout-directory")
+        return button
+    }
+
+    func updateNSView(_ button: NSButton, context: Context) { context.coordinator.control = self }
+
+    func makeCoordinator() -> Coordinator { Coordinator(control: self) }
+
+    static func presentNativePanel(in window: NSWindow, startingAt directory: URL?,
+                                   onSelection: @escaping @MainActor (URL) -> Void) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = directory
+        panel.prompt = "选择"
+        panel.beginSheetModal(for: window) { response in
+            if response == .OK, let url = panel.url { onSelection(url) }
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        var control: CheckoutDirectoryButton
+
+        init(control: CheckoutDirectoryButton) { self.control = control }
+
+        @objc func chooseDirectory(_ sender: NSButton) {
+            guard let window = sender.window, window.attachedSheet == nil else { return }
+            let directory = control.$directory
+            control.present(window, directory.wrappedValue) { url in
+                directory.wrappedValue = url.standardizedFileURL
+            }
+        }
     }
 }

@@ -8,6 +8,73 @@ import TestSupport
 
 @MainActor
 struct SettingsWindowTests {
+    @Test func opensTheDefaultCheckoutDirectoryPicker() async throws {
+        let fixture = try await Sandbox().fixture(.incoming)
+        let app = try await appWithFixtures([fixture])
+        var preferences = app.workspacePreferences
+        preferences.defaultCheckoutDirectory = fixture.root
+        app.setWorkspacePreferences(preferences)
+        let snapshot = WindowSnapshot(WorkspaceSettingsView(model: app, systemSettings: .init(), initialPage: .svn),
+                                      appearance: .light, size: DesignMetrics.settingsSize)
+        defer { snapshot.close() }
+        await snapshot.layout()
+        try clickChooseFolder(in: snapshot.window)
+        let panel = try #require(snapshot.window.attachedSheet as? NSOpenPanel)
+        defer { snapshot.window.endSheet(panel, returnCode: .cancel) }
+        #expect(panel.canChooseDirectories && !panel.canChooseFiles && !panel.allowsMultipleSelection)
+        #expect(panel.directoryURL?.resolvingSymlinksInPath() == fixture.root.resolvingSymlinksInPath())
+    }
+
+    @Test func savesOnlyTheConfirmedDefaultCheckoutDirectory() async throws {
+        let fixture = try await Sandbox().fixture(.incoming)
+        let sandbox = fixture.sandbox
+        let previous = fixture.root
+        let chosen = sandbox.root.appendingPathComponent("Checkout Projects", isDirectory: true)
+        try FileManager.default.createDirectory(at: chosen, withIntermediateDirectories: false)
+        let app = try await appWithFixtures([fixture])
+        var preferences = app.workspacePreferences
+        preferences.defaultCheckoutDirectory = previous
+        app.setWorkspacePreferences(preferences)
+        let view = WorkspaceSettingsView(model: app, systemSettings: .init(), initialPage: .svn,
+                                         presentCheckoutDirectory: { window, initialDirectory, select in
+            #expect(initialDirectory == previous)
+            let sheet = NSPanel(contentRect: .init(x: 0, y: 0, width: 350, height: 180),
+                                styleMask: [.titled], backing: .buffered, defer: false)
+            window.beginSheet(sheet) { response in
+                if response == .OK { select(chosen) }
+            }
+        })
+        let snapshot = WindowSnapshot(view, appearance: .light, size: DesignMetrics.settingsSize)
+        defer { snapshot.close() }
+        await snapshot.layout()
+        try clickChooseFolder(in: snapshot.window)
+        let cancelled = try #require(snapshot.window.attachedSheet)
+        snapshot.window.endSheet(cancelled, returnCode: .cancel)
+        await snapshot.layout()
+        #expect(app.workspacePreferences.defaultCheckoutDirectory == previous)
+        try clickChooseFolder(in: snapshot.window)
+        let confirmed = try #require(snapshot.window.attachedSheet)
+        snapshot.window.endSheet(confirmed, returnCode: .OK)
+        await snapshot.layout()
+        #expect(app.workspacePreferences.defaultCheckoutDirectory == chosen.standardizedFileURL)
+        await app.flushDrafts()
+        let reopened = AppModel(paths: sandbox.paths, svnConfigDirectory: sandbox.configDirectory)
+        await reopened.start()
+        let saved = try #require(reopened.workspacePreferences.defaultCheckoutDirectory)
+        #expect(saved == chosen.standardizedFileURL)
+        #expect(CopyCheckoutRequest.suggestedDestination(for: "https://svn.example.test/svn/demo", in: saved)?.path
+                == chosen.appendingPathComponent("demo", isDirectory: true).path)
+    }
+
+    private func clickChooseFolder(in window: NSWindow) throws {
+        let content = try #require(window.contentView)
+        let button = try #require(content.descendants(of: NSButton.self).first {
+            $0.accessibilityIdentifier() == "choose-default-checkout-directory"
+        })
+        let action = try #require(button.action)
+        try #require(button.isEnabled && NSApp.sendAction(action, to: button.target, from: button))
+    }
+
     @Test(arguments: WindowSnapshot.testDarkModes)
     func capturesAdditionalSettingsPages(_ dark: Bool) async throws {
         let fixture = try await Sandbox().fixture(.incoming)
