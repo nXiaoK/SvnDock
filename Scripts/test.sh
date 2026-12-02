@@ -138,10 +138,19 @@ svndock_isolated /bin/bash -euo pipefail -c '
   }
 
   run_isolated_test() {
-    local test="$1" name="${1##*/}"
+    local test="$1" name="${1##*/}" status
     shift
-    local output="$TMPDIR/svndock-$name${SVNDOCK_TEST_APPEARANCE:+-$SVNDOCK_TEST_APPEARANCE}.txt"
-    run_serial_tests "$test" "$@" | tee "$output" && verify_report "$name" "$output"
+    local label="$name${SVNDOCK_TEST_APPEARANCE:+-$SVNDOCK_TEST_APPEARANCE}"
+    local output="$TMPDIR/svndock-$label.txt"
+    if run_serial_tests "$test" "$@" | tee "$output"; then
+      if verify_report "$name" "$output"; then return 0; fi
+      echo "No passing test report for $label." >&2
+      return 1
+    else
+      status=$?
+      echo "Test host for $label exited with status $status." >&2
+      return "$status"
+    fi
   }
 
   # A pause caused by the code under test repeats in every fresh process. Scheduling noise on a
@@ -193,7 +202,8 @@ svndock_isolated /bin/bash -euo pipefail -c '
   }
 
   for test in "${window_snapshots[@]}"; do
-    if [[ -x "$test_helper" ]]; then
+    # Hosts that exercise the native merge editors take turns in the WindowServer session.
+    if [[ -x "$test_helper" && "$test" != capturesInlineMergeEditor && "$test" != capturesFreeMergeEditor ]]; then
       run_snapshot_pair "$test" "$@"
     else
       for appearance in light dark; do
