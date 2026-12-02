@@ -7,6 +7,13 @@ development prereleases. The 0.5.0 section collects changes since the documented
 0.3.0 release; development build tags do not establish separate release history.
 The version remains unreleased until its distribution checks are complete.
 
+## [1.0.2] - 2026-12-02
+
+- Edit project and directory SVN ignore rules. Ignore scheduled additions while keeping their files on disk.
+- Relocate a working copy to a new URL for the same repository while keeping local edits and commit drafts.
+- Choose a default checkout directory with the native folder picker in Settings. The checkout form suggests a subfolder based on the repository URL.
+- Check for updates from GitHub Releases and download a SHA-256-verified ZIP for manual installation.
+
 ## [1.0.1] - 2026-12-01
 
 - Add a new macOS app icon with a branching revision mark and standard and Retina sizes.
