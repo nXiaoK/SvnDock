@@ -109,4 +109,24 @@ struct ChangeGroupTests {
         let legacy = try JSONDecoder().decode(ChangesOptions.self, from: legacyJSON)
         #expect(legacy.groups.isEmpty)
     }
+
+    @Test func commitOnlyDefaultChangesIncludesFilteredDefaultFiles() async throws {
+        let fixture = try await Sandbox().fixture(.eolNoise, small: true)
+        let app = try await writeFixtureApp([fixture])
+        let copy = try #require(app.selected)
+        let changes = copy.changes
+
+        let realPaths = (changes.sections.first { $0.kind == .changes }?.rows ?? []).map(\.path)
+        #expect(realPaths.count >= 3)
+        let groupedPath = realPaths[0]
+        let defaultPaths = Set(realPaths.dropFirst())
+
+        _ = try #require(changes.createGroup(named: "分组一", initialPaths: [groupedPath]))
+        // Filter down to a single default file so other default files are hidden in the outline.
+        changes.setFilter(realPaths[1].name)
+        try await Task.sleep(for: .milliseconds(250))
+
+        await changes.commitOnlyDefaultChanges()?.value
+        #expect(changes.outline.commitScope.paths == defaultPaths)
+    }
 }

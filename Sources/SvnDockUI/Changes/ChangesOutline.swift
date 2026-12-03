@@ -508,13 +508,12 @@ struct ChangesOutline: NSViewRepresentable {
                 menu.addItem(menuItem("删除分组", action: #selector(deleteGroup(_:)), value: id))
                 return menu
             }
-            if case let .section(.changes, count, _) = item.content, !model.groups.isEmpty {
+            if case .section(.changes, _, _) = item.content, !model.groups.isEmpty {
                 let menu = NSMenu()
                 menu.autoenablesItems = false
-                var paths: Set<ChangePath> = []
-                item.collectPaths(into: &paths)
-                let commitOnly = menuItem("仅提交默认变更", action: #selector(onlyPaths(_:)), value: paths)
-                commitOnly.isEnabled = checksEnabled && count > 0
+                let commitOnly = NSMenuItem(title: "仅提交默认变更", action: #selector(commitOnlyDefaultChanges(_:)), keyEquivalent: "")
+                commitOnly.target = self
+                commitOnly.isEnabled = checksEnabled && !model.committableDefaultPaths().isEmpty
                 menu.addItem(commitOnly)
                 return menu
             }
@@ -594,6 +593,10 @@ struct ChangesOutline: NSViewRepresentable {
 
         @objc private func commitOnlyGroup(_ item: NSMenuItem) {
             if let id = item.representedObject as? UUID { model.commitOnlyGroup(id) }
+        }
+
+        @objc private func commitOnlyDefaultChanges(_ item: NSMenuItem) {
+            model.commitOnlyDefaultChanges()
         }
 
         @objc private func renameGroup(_ item: NSMenuItem) {

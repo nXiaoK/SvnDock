@@ -340,6 +340,24 @@ public final class ChangesModel {
         return onlyCommitPaths(paths)
     }
 
+    public func committableDefaultPaths() -> Set<ChangePath> {
+        guard let data else { return [] }
+        let grouped = options.groups.reduce(into: Set<ChangePath>()) { $0.formUnion($1.paths) }
+        let defaultPaths = data.sections
+            .filter { $0.kind == .changes }
+            .flatMap(\.rows)
+            .map(\.path)
+            .filter { !grouped.contains($0) }
+        return data.commitCandidates.eligible(Set(defaultPaths))
+    }
+
+    @discardableResult
+    public func commitOnlyDefaultChanges() -> Task<Void, Never>? {
+        let paths = committableDefaultPaths()
+        guard !paths.isEmpty else { return nil }
+        return onlyCommitPaths(paths)
+    }
+
     public func setFilter(_ filter: String) {
         guard filter != options.filter else { return }
         options.filter = filter
