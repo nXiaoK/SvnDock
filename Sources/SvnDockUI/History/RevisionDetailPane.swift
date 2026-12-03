@@ -64,11 +64,18 @@ struct RevisionDetailPane: View {
     private func revisionHeader(_ row: RevisionRow, message text: String) -> some View {
         return VStack(alignment: .leading, spacing: DesignMetrics.small) {
             HStack(spacing: DesignMetrics.small) {
-                Text(DesignFormat.revision(row.number)).font(DesignType.revision)
+                Text(DesignFormat.revision(row.number))
+                    .font(theme.isNative ? DesignType.revision : theme.eyebrowFont)
+                    .tracking(theme.usesMonoEyebrow ? 0.5 : 0)
                     .accessibilityAddTraits(.isHeader).fixedSize()
                 Text(Self.byline(row)).font(DesignType.secondary).foregroundStyle(.secondary)
                     .lineLimit(1).help(Self.byline(row))
                 Spacer(minLength: 0)
+                if !theme.isNative {
+                    Button("更新到 \(DesignFormat.revision(row.number))") { updateRevision = row.number }
+                        .buttonStyle(.themedPrimary)
+                        .disabled(!copy.canUpdate).fixedSize()
+                }
                 Button(model.usesWorkingCopy ? "返回修订比较" : "与工作副本比较", action: model.toggleWorkingCopyComparison)
                     .disabled(!model.canCompareWorkingCopy).fixedSize()
                 Button(HistoryWriteCopy.reverse, action: copy.requestReverseRevision)
@@ -96,7 +103,7 @@ struct RevisionDetailPane: View {
         }
         .padding(DesignMetrics.normal)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .bottom) { Divider() }
+        .overlay(alignment: .bottom) { Rectangle().fill(theme.line).frame(height: 1) }
     }
 
     private func rangeHeader(_ range: RevisionRange) -> some View {

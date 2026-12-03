@@ -261,7 +261,18 @@ private struct WindowBackground: NSViewRepresentable {
 /// Table rows that paint theme-aligned selection and dividers instead of harsh solid blocks.
 class ThemedRowView: NSTableRowView {
     var theme = DesignTheme.native {
-        didSet { if theme != oldValue { needsDisplay = true } }
+        didSet {
+            guard theme != oldValue else { return }
+            needsDisplay = true
+            let style = interiorBackgroundStyle
+            for column in 0..<numberOfColumns {
+                (view(atColumn: column) as? NSTableCellView)?.backgroundStyle = style
+            }
+        }
+    }
+
+    override var interiorBackgroundStyle: NSView.BackgroundStyle {
+        theme.usesSoftSelection ? .normal : super.interiorBackgroundStyle
     }
 
     override func drawBackground(in dirtyRect: NSRect) {
@@ -304,6 +315,7 @@ extension NSTableView {
 /// Sculpted keyboard shortcut keycap matching the Raycast / Linear / Vercel design language.
 struct Keycap: View {
     @Environment(\.svndockTheme) private var theme
+    @Environment(\.isEnabled) private var isEnabled
     let keys: String
     var onAccent = false
 
@@ -312,15 +324,17 @@ struct Keycap: View {
         self.onAccent = onAccent
     }
 
+    private var usesAccentChrome: Bool { onAccent && isEnabled }
+
     var body: some View {
         Text(keys)
             .font(.system(size: 10.5, weight: .medium))
-            .foregroundStyle(onAccent ? theme.onAccent.opacity(0.85) : .secondary)
+            .foregroundStyle(usesAccentChrome ? theme.onAccent.opacity(0.85) : .secondary)
             .padding(.horizontal, 5)
             .frame(minWidth: 18, minHeight: 18)
             .background(background, in: .rect(cornerRadius: 4))
             .overlay {
-                if !onAccent {
+                if !usesAccentChrome {
                     RoundedRectangle(cornerRadius: 4)
                         .strokeBorder(theme.line, lineWidth: 1)
                 }
@@ -329,7 +343,7 @@ struct Keycap: View {
     }
 
     private var background: Color {
-        if onAccent {
+        if usesAccentChrome {
             return theme.kind == .linear ? .white.opacity(0.18) : Color.gray.opacity(0.24)
         }
         return theme.kind == .raycast ? theme.surface4 : theme.surface3
