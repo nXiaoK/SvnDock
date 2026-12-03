@@ -322,6 +322,12 @@ public final class ChangesModel {
         return standalone
     }
 
+    public func refreshStandaloneCompare(_ standalone: CompareModel, for path: ChangePath) {
+        let target = data?.comparisonTargets[path]
+        let conflict = target?.row.status == .conflict
+        standalone.show(conflict ? nil : target, paths: data?.changedPaths ?? [], rescan: true)
+    }
+
     private func updateComparison(rescan: Bool = false) {
         guard comparisonActive else { return }
         let target = selection.count == 1 ? selection.first.flatMap { data?.comparisonTargets[$0] } : nil

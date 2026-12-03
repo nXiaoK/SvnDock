@@ -56,6 +56,7 @@ final class DiffInspectorWindows {
     func openWorkingCopyFile(_ path: ChangePath, in copy: WorkingCopyModel, app: AppModel) {
         let key = Key.workingCopyFile(copyID: copy.id, path: path)
         if let existing = windows[key] {
+            existing.onReopen?()
             existing.window.makeKeyAndOrderFront(nil)
             return
         }
@@ -64,7 +65,9 @@ final class DiffInspectorWindows {
         let title = "\(fileName) — \(copy.name)"
         let content = StandaloneFileCompareWindowView(copy: copy, app: app, compare: compare,
                                                       context: .changes, historyFile: nil)
-        present(key: key, title: title, rootView: content)
+        present(key: key, title: title, rootView: content, onReopen: { [weak copy] in
+            copy?.changes.refreshStandaloneCompare(compare, for: path)
+        })
     }
 
     func closeWindows(for copyID: UUID) {
@@ -85,9 +88,10 @@ final class DiffInspectorWindows {
         for controller in all { controller.dismiss() }
     }
 
-    private func present<Content: View>(key: Key, title: String, rootView: Content) {
+    private func present<Content: View>(key: Key, title: String, rootView: Content, onReopen: (() -> Void)? = nil) {
         let offset = CGFloat(windows.count % 8) * 24
-        let controller = DiffInspectorWindowController(title: title, cascadeOffset: offset, rootView: rootView) { [weak self] in
+        let controller = DiffInspectorWindowController(title: title, cascadeOffset: offset, rootView: rootView,
+                                                       onReopen: onReopen) { [weak self] in
             self?.windows.removeValue(forKey: key)
         }
         windows[key] = controller
@@ -98,9 +102,12 @@ final class DiffInspectorWindows {
 @MainActor
 private final class DiffInspectorWindowController: NSObject, NSWindowDelegate {
     let window: NSWindow
+    let onReopen: (() -> Void)?
     private let onClose: () -> Void
 
-    init<Content: View>(title: String, cascadeOffset: CGFloat, rootView: Content, onClose: @escaping () -> Void) {
+    init<Content: View>(title: String, cascadeOffset: CGFloat, rootView: Content,
+                        onReopen: (() -> Void)? = nil, onClose: @escaping () -> Void) {
+        self.onReopen = onReopen
         self.onClose = onClose
         let hosting = NSHostingController(rootView: rootView)
         window = NSWindow(contentRect: .init(origin: .zero, size: DiffInspectorWindows.defaultSize),
