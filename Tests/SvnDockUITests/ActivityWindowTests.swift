@@ -47,4 +47,31 @@ struct ActivityWindowTests {
         #expect(copy.issues.isEmpty)
         #expect(app.activity.records.first?.result == .succeeded)
     }
+
+    @Test func finishedOperationsLeaveTheRunningGroupOfAnOpenPanel() async throws {
+        let fixture = try await Sandbox().fixture(.unicode)
+        let app = try await appWithFixtures([fixture])
+        let copy = try #require(app.selected)
+        app.activity.setPanelPresented(true)
+        let window = WindowSnapshot(ActivityPanel(center: app.activity), appearance: .light)
+        defer { window.close() }
+        await window.layout()
+        let scope = app.activity.scope(copyID: copy.id, name: copy.name)
+        var ids: [UUID] = []
+        for _ in 0..<4 {
+            ids.append(await scope.begin(.refresh, .classifying, nil, {}))
+            await window.layout()
+        }
+        #expect(spinners(in: window) == 4)
+        for id in ids {
+            await scope.finish(id, .succeeded, nil)
+            await window.layout()
+        }
+        #expect(app.activity.running.isEmpty)
+        #expect(spinners(in: window) == 0)
+    }
+
+    private func spinners(in window: WindowSnapshot) -> Int {
+        window.window.contentView?.descendants(of: NSProgressIndicator.self).count ?? 0
+    }
 }

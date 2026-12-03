@@ -51,11 +51,12 @@ struct ActivityPanel: View {
                 LazyVStack(alignment: .leading, spacing: DesignMetrics.normal) {
                     if !center.running.isEmpty {
                         groupTitle("正在执行")
-                        ForEach(center.running) { progress($0) }
+                        // A finished operation keeps its ID as a record; distinct row IDs stop the lazy stack reusing its progress row.
+                        ForEach(center.running, id: \.runningRowID) { progress($0) }
                     }
                     if !center.records.isEmpty {
                         groupTitle("最近记录")
-                        ForEach(center.records) { record($0) }
+                        ForEach(center.records, id: \.recordRowID) { record($0) }
                     } else if center.running.isEmpty {
                         Text("没有活动记录").font(DesignType.body).foregroundStyle(.secondary)
                     }
@@ -377,4 +378,16 @@ struct DiagnosticFile: FileDocument {
             errorCodes = entry.errorCodes
         }
     }
+}
+
+private enum ActivityRowID: Hashable {
+    case running(UUID), record(UUID)
+}
+
+private extension ActivityProgress {
+    var runningRowID: ActivityRowID { .running(id) }
+}
+
+private extension ActivityRecord {
+    var recordRowID: ActivityRowID { .record(id) }
 }
