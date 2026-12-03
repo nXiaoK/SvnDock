@@ -12,11 +12,15 @@ struct ChangesOutline: NSViewRepresentable {
     let sectionReveal: ChangeSectionReveal?
     var checksEnabled = true
     var onFocusChanged: (Bool) -> Void = { _ in }
+    var onCreateGroup: (Set<ChangePath>) -> Void = { _ in }
+    var onRenameGroup: (ChangeGroup) -> Void = { _ in }
     var onOpenFile: (ChangePath) -> Void = { _ in }
     @UsesIncreasedContrast private var increasedContrast
     @Environment(\.svndockTheme) private var theme
 
-    func makeCoordinator() -> Coordinator { Coordinator(copy: copy, onOpenFile: onOpenFile) }
+    func makeCoordinator() -> Coordinator {
+        Coordinator(copy: copy, onCreateGroup: onCreateGroup, onRenameGroup: onRenameGroup, onOpenFile: onOpenFile)
+    }
 
     func makeNSView(context: Context) -> NSScrollView { context.coordinator.makeScrollView() }
 
@@ -35,10 +39,13 @@ struct ChangesOutline: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
         private typealias Item = ChangeOutlineNode
+        static let dragType = NSPasteboard.PasteboardType("com.svndock.change-paths")
 
         private let copy: WorkingCopyModel
         var onOpenFile: (ChangePath) -> Void
         private var model: ChangesModel { copy.changes }
+        private let onCreateGroup: (Set<ChangePath>) -> Void
+        private let onRenameGroup: (ChangeGroup) -> Void
         private weak var scroll: NSScrollView?
         private weak var outline: ChangesOutlineTable?
         private var theme = DesignTheme.native
@@ -58,8 +65,13 @@ struct ChangesOutline: NSViewRepresentable {
         private(set) var cellWork: Duration = .zero
         private(set) var createdCells = 0
 
-        init(copy: WorkingCopyModel, onOpenFile: @escaping (ChangePath) -> Void = { _ in }) {
+        init(copy: WorkingCopyModel,
+             onCreateGroup: @escaping (Set<ChangePath>) -> Void = { _ in },
+             onRenameGroup: @escaping (ChangeGroup) -> Void = { _ in },
+             onOpenFile: @escaping (ChangePath) -> Void = { _ in }) {
             self.copy = copy
+            self.onCreateGroup = onCreateGroup
+            self.onRenameGroup = onRenameGroup
             self.onOpenFile = onOpenFile
         }
 
@@ -85,6 +97,8 @@ struct ChangesOutline: NSViewRepresentable {
             table.autoresizesOutlineColumn = false
             table.dataSource = self
             table.delegate = self
+            table.registerForDraggedTypes([Self.dragType])
+            table.setDraggingSourceOperationMask(.move, forLocal: true)
             table.target = self
             table.doubleAction = #selector(didDoubleClick)
             table.rowMenu = { [weak self] row in self?.makeMenu(for: row) }
@@ -217,7 +231,7 @@ struct ChangesOutline: NSViewRepresentable {
                 appliedSelection = selection
                 appliedExpansion = expansion
             }
-            if projection.filter.isEmpty, let sectionReveal, let item = presentation?.node(.section(sectionReveal.section)),
+            if projection.filter.isEmpty, let sectionReveal, let item = presentation?.node(sectionReveal.node),
                outline.row(forItem: item) >= 0 {
                 restoreScroll(.init(node: item.id, offset: 0))
                 model.rememberScroll(anchor)
@@ -247,6 +261,8 @@ struct ChangesOutline: NSViewRepresentable {
                         open = true
                     } else if case let .section(section, count, _) = item.content {
                         open = section.opensByDefault(count: count)
+                    } else if case .group = item.content {
+                        open = true
                     } else {
                         open = visibleAncestors.contains(item.id)
                     }
@@ -340,10 +356,81 @@ struct ChangesOutline: NSViewRepresentable {
             } else {
                 actions = []
             }
+            let commitGroupOnly: (() -> Void)?
+            if checksEnabled, !model.outline.provisional, case let .group(id, _, count, _) = item.content, count > 0 {
+                commitGroupOnly = { [weak self] in self?.model.commitOnlyGroup(id) }
+            } else {
+                commitGroupOnly = nil
+            }
             return OutlineCellContent(content: item.content, phase: phase, selected: selected, flat: flat,
                                       toggle: toggle, quickActions: actions,
                                       resolveInOrder: { [weak copy] in copy?.resolveConflictsInOrder() },
+                                      commitGroupOnly: commitGroupOnly,
                                       increasedContrast: increasedContrast, theme: theme)
+        }
+
+        // MARK: - Drag and drop between groups
+
+        func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> (any NSPasteboardWriting)? {
+            guard let node = item as? Item, case let .path(path) = node.id, model.canMoveToGroup(path) else { return nil }
+            let pasteboardItem = NSPasteboardItem()
+            pasteboardItem.setString(path.value, forType: Self.dragType)
+            return pasteboardItem
+        }
+
+        func outlineView(_ outlineView: NSOutlineView, validateDrop info: any NSDraggingInfo,
+                         proposedItem item: Any?, proposedChildIndex index: Int) -> NSDragOperation {
+            guard !draggedPaths(from: info.draggingPasteboard).isEmpty,
+                  let target = dropTarget(for: item as? Item) else { return [] }
+            outlineView.setDropItem(target.root, dropChildIndex: NSOutlineViewDropOnItemIndex)
+            return .move
+        }
+
+        func outlineView(_ outlineView: NSOutlineView, acceptDrop info: any NSDraggingInfo,
+                         item: Any?, childIndex index: Int) -> Bool {
+            let paths = draggedPaths(from: info.draggingPasteboard)
+            guard !paths.isEmpty, let target = dropTarget(for: item as? Item) else { return false }
+            model.movePaths(paths, toGroup: target.groupID)
+            return true
+        }
+
+        private func draggedPaths(from pasteboard: NSPasteboard) -> Set<ChangePath> {
+            guard let items = pasteboard.pasteboardItems else { return [] }
+            var paths: Set<ChangePath> = []
+            for item in items {
+                if let value = item.string(forType: Self.dragType), !value.isEmpty {
+                    paths.insert(ChangePath(value))
+                }
+            }
+            return paths
+        }
+
+        private func dropTarget(for item: Item?) -> (groupID: UUID?, root: Item)? {
+            guard let item, let presentation else { return nil }
+            var currentID: ChangeNodeID? = item.id
+            while let id = currentID {
+                switch id {
+                case let .group(groupID):
+                    guard let root = presentation.node(.group(groupID)) else { return nil }
+                    return (groupID, root)
+                case let .groupFolder(groupID, _):
+                    guard let root = presentation.node(.group(groupID)) else { return nil }
+                    return (groupID, root)
+                case .section(.changes):
+                    guard let root = presentation.node(.section(.changes)) else { return nil }
+                    return (nil, root)
+                case .section:
+                    return nil
+                case .folder(.changes, _):
+                    guard let root = presentation.node(.section(.changes)) else { return nil }
+                    return (nil, root)
+                case .folder:
+                    return nil
+                case .path:
+                    currentID = presentation.parent(of: id)
+                }
+            }
+            return nil
         }
 
         private func isRequiredLeaf(_ item: Item) -> Bool {
@@ -432,7 +519,28 @@ struct ChangesOutline: NSViewRepresentable {
         }
 
         private func makeMenu(for row: Int) -> NSMenu? {
-            guard let outline, let item = outline.item(atRow: row) as? Item, case let .path(path) = item.id else { return nil }
+            guard let outline, let item = outline.item(atRow: row) as? Item else { return nil }
+            if case let .group(id, _, count, _) = item.content {
+                let menu = NSMenu()
+                menu.autoenablesItems = false
+                let commitOnly = menuItem("仅提交此分组", action: #selector(commitOnlyGroup(_:)), value: id)
+                commitOnly.isEnabled = checksEnabled && count > 0
+                menu.addItem(commitOnly)
+                menu.addItem(.separator())
+                menu.addItem(menuItem("重命名分组…", action: #selector(renameGroup(_:)), value: id))
+                menu.addItem(menuItem("删除分组", action: #selector(deleteGroup(_:)), value: id))
+                return menu
+            }
+            if case .section(.changes, _, _) = item.content, !model.groups.isEmpty {
+                let menu = NSMenu()
+                menu.autoenablesItems = false
+                let commitOnly = NSMenuItem(title: "仅提交默认变更", action: #selector(commitOnlyDefaultChanges(_:)), keyEquivalent: "")
+                commitOnly.target = self
+                commitOnly.isEnabled = checksEnabled && !model.committableDefaultPaths().isEmpty
+                menu.addItem(commitOnly)
+                return menu
+            }
+            guard case let .path(path) = item.id else { return nil }
             let paths = outline.selectedRowIndexes.contains(row) ? model.selection : [path]
             let menu = NSMenu()
             if paths.count == 1, model.isConflicted(path) {
@@ -443,6 +551,25 @@ struct ChangesOutline: NSViewRepresentable {
             if let includes = model.toggleIncludes(paths) {
                 menu.addItem(menuItem(includes ? "勾选" : "取消勾选", action: #selector(togglePaths(_:)), value: paths))
                 menu.addItem(menuItem("仅提交所选…", action: #selector(onlyPaths(_:)), value: paths))
+            }
+            let movable = paths.filter(model.canMoveToGroup)
+            if !movable.isEmpty {
+                let moveSubmenu = NSMenu(title: "移动到分组")
+                moveSubmenu.addItem(menuItem("默认变更", action: #selector(moveToGroup(_:)),
+                                             value: MoveGroupRequest(paths: movable, groupID: nil)))
+                if !model.groups.isEmpty {
+                    moveSubmenu.addItem(.separator())
+                    for group in model.groups {
+                        moveSubmenu.addItem(menuItem(group.name, action: #selector(moveToGroup(_:)),
+                                                     value: MoveGroupRequest(paths: movable, groupID: group.id)))
+                    }
+                }
+                moveSubmenu.addItem(.separator())
+                moveSubmenu.addItem(menuItem("新建分组并移入…", action: #selector(createGroupWithPaths(_:)),
+                                             value: movable))
+                let moveItem = NSMenuItem(title: "移动到分组", action: nil, keyEquivalent: "")
+                moveItem.submenu = moveSubmenu
+                menu.addItem(moveItem)
             }
             let local: [LocalCopyAction] = [.revert, .add, .markDeleted, .restoreMissing, .clearMissingAddition, .restoreLineEndings]
             for action in local where !copy.localTargets(action, at: paths).isEmpty {
@@ -482,6 +609,41 @@ struct ChangesOutline: NSViewRepresentable {
         private struct LocalMenuRequest {
             let action: LocalCopyAction
             let paths: Set<ChangePath>
+        }
+
+        private struct MoveGroupRequest {
+            let paths: Set<ChangePath>
+            let groupID: UUID?
+        }
+
+        @objc private func commitOnlyGroup(_ item: NSMenuItem) {
+            if let id = item.representedObject as? UUID { model.commitOnlyGroup(id) }
+        }
+
+        @objc private func commitOnlyDefaultChanges(_ item: NSMenuItem) {
+            model.commitOnlyDefaultChanges()
+        }
+
+        @objc private func renameGroup(_ item: NSMenuItem) {
+            guard let id = item.representedObject as? UUID,
+                  let group = model.groups.first(where: { $0.id == id }) else { return }
+            onRenameGroup(group)
+        }
+
+        @objc private func deleteGroup(_ item: NSMenuItem) {
+            if let id = item.representedObject as? UUID { model.deleteGroup(id) }
+        }
+
+        @objc private func moveToGroup(_ item: NSMenuItem) {
+            if let request = item.representedObject as? MoveGroupRequest {
+                model.movePaths(request.paths, toGroup: request.groupID)
+            }
+        }
+
+        @objc private func createGroupWithPaths(_ item: NSMenuItem) {
+            if let paths = item.representedObject as? Set<ChangePath> {
+                onCreateGroup(paths)
+            }
         }
 
         private func localItem(_ action: LocalCopyAction, paths: Set<ChangePath>) -> NSMenuItem {

@@ -173,7 +173,9 @@ struct SoftwareUpdateTests {
         model.restartToApply(terminationTimeout: .milliseconds(100)) { terminated = true }
         #expect(terminated)
         #expect(model.installPhase == .restarting)
-        try await Task.sleep(for: .milliseconds(250))
+        for _ in 0..<40 where model.installPhase == .restarting {
+            try await Task.sleep(for: .milliseconds(50))
+        }
         #expect(model.installPhase == .readyToRestart(staged))
     }
 
