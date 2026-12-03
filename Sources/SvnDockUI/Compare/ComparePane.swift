@@ -44,6 +44,7 @@ struct ComparePane: View {
     }
     private var revisionDetail: RevisionDetailModel { detailOverride ?? copy.history.detail }
     private var isLocalComparison: Bool { context == .changes }
+    private var supportsHunkRevert: Bool { isLocalComparison && modelOverride == nil }
     private var historyFile: RevisionFileChange? {
         if let historyFileOverride { return historyFileOverride }
         if case .history = context { return revisionDetail.selectedFile }
@@ -294,7 +295,7 @@ struct ComparePane: View {
         }
         if isLocalComparison {
             Divider()
-            if copy.canRevertHunk, let id = model.display?.id {
+            if supportsHunkRevert, copy.canRevertHunk, let id = model.display?.id {
                 Button("还原当前块") { copy.revertHunk(model.currentChange, from: id) }
             }
             if let row = model.row { fileAction(.restoreLineEndings, row) }
@@ -315,7 +316,7 @@ struct ComparePane: View {
     }
 
     private func hunkAction(_ display: CompareDisplay) -> ((Int) -> Void)? {
-        guard isLocalComparison, display.id == model.display?.id, copy.canRevertHunk else { return nil }
+        guard supportsHunkRevert, display.id == model.display?.id, copy.canRevertHunk else { return nil }
         return { copy.revertHunk($0, from: display.id) }
     }
 
