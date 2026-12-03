@@ -1,5 +1,5 @@
 import AppKit
-import SvnDockFeatures
+@testable import SvnDockFeatures
 @testable import SvnDockUI
 import SwiftUI
 import Testing
@@ -89,5 +89,29 @@ struct ThemeWindowTests {
             #expect(rowView.interiorBackgroundStyle == .normal)
             try await snapshot.save("theme-\(theme.rawValue)-selected", milestone: "Themes")
         }
+    }
+
+    @Test func capturesActivityDrawerInAllThemes() async throws {
+        let sandbox = try Sandbox()
+        let app = try await fixtureApp(sandbox)
+        let copy = try #require(app.selected)
+        let scope = app.activity.scope(copyID: copy.id, name: copy.name)
+        let runningID = await scope.begin(.update, .updatingFiles, nil, {})
+        app.activity.setPanelPresented(true)
+        let cases: [(InterfaceTheme, WindowSnapshot.Appearance)] = [
+            (.linear, .dark),
+            (.raycast, .dark),
+            (.vercel, .light),
+        ]
+        for (theme, appearance) in cases {
+            var preferences = app.workspacePreferences
+            preferences.theme = theme
+            app.setWorkspacePreferences(preferences)
+            let snapshot = WindowSnapshot(MainWindow(model: app), appearance: appearance)
+            defer { snapshot.close() }
+            await snapshot.layout()
+            try await snapshot.save("theme-\(theme.rawValue)-activity-drawer", milestone: "Themes")
+        }
+        await scope.finish(runningID, .succeeded, nil)
     }
 }

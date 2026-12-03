@@ -45,8 +45,9 @@ struct MainWindow: View {
                     ActivityPanel(center: model.activity, openUpdate: model.openUpdateResult,
                                   canRestore: model.canRestoreSnapshot, restore: { model.restoreSnapshot($0) })
                         .environment(\.svndockTheme, theme)
-                        .padding(.top, DesignMetrics.small)
-                        .padding(.trailing, DesignMetrics.searchWidth + DesignMetrics.normal)
+                        .padding(.top, theme.isNative ? DesignMetrics.small : 12)
+                        .padding(.bottom, theme.isNative ? 0 : 12)
+                        .padding(.trailing, theme.isNative ? DesignMetrics.searchWidth + DesignMetrics.normal : 12)
                         .onExitCommand { model.activity.setPanelPresented(false) }
                 }
             }
