@@ -25,7 +25,7 @@ struct OutlineCellContent: View {
                               toggle: toggle)
                 if kind == .conflicts, let resolveInOrder {
                     Button(ConflictCopy.resolveInOrder, action: resolveInOrder)
-                        .buttonStyle(.link)
+                        .buttonStyle(.themedLink)
                         .font(DesignType.secondary)
                 }
             }
@@ -79,7 +79,7 @@ final class OutlineCellView: NSTableCellView {
     }
 }
 
-final class OutlineRowView: NSTableRowView {
+final class OutlineRowView: ThemedRowView {
     // Use the table's native emphasized selection across panes.
     override var isEmphasized: Bool {
         get { true }

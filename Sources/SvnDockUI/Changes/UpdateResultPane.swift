@@ -23,7 +23,7 @@ struct UpdateResultPane: View {
     var body: some View {
         VStack(spacing: 0) {
             PaneHeader("更新结果", subtitle: UpdateCopy.summary(report), symbol: "arrow.down") {
-                Button("返回变更", action: copy.dismissUpdateResult).buttonStyle(.link)
+                Button("返回变更", action: copy.dismissUpdateResult).buttonStyle(.themedLink)
             }
             if report.groups.isEmpty {
                 EmptyState("这次更新没有文件变更", symbol: "checkmark.circle")
@@ -32,7 +32,7 @@ struct UpdateResultPane: View {
                 Divider()
                 if let path = model.selectedConflict, copy.changes.isConflicted(path) {
                     PaneHeader("此文件有冲突", symbol: "exclamationmark.triangle") {
-                        Button(ConflictCopy.resolve) { copy.showConflict(path) }.buttonStyle(.link)
+                        Button(ConflictCopy.resolve) { copy.showConflict(path) }.buttonStyle(.themedLink)
                     }
                 }
                 if model.selectedPath != nil {

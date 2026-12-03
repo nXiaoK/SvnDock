@@ -9,6 +9,8 @@ public struct WorkspacePreferences: Codable, Equatable, Sendable {
     private var savedCommit: CommitPreferences?
     private var savedSVN: SvnPreferences?
     private var sawInitialGuide: Bool?
+    private var savedTheme: InterfaceTheme?
+    private var savedAppearance: InterfaceAppearance?
 
     public var hasSeenFirstRunGuide: Bool {
         get { sawInitialGuide == true }
@@ -25,7 +27,25 @@ public struct WorkspacePreferences: Codable, Equatable, Sendable {
         set { savedSVN = newValue == .init() ? nil : newValue.clamped }
     }
 
+    public var theme: InterfaceTheme {
+        get { savedTheme ?? .native }
+        set { savedTheme = newValue == .native ? nil : newValue }
+    }
+
+    public var appearance: InterfaceAppearance {
+        get { savedAppearance ?? .system }
+        set { savedAppearance = newValue == .system ? nil : newValue }
+    }
+
     public init() {}
+}
+
+public enum InterfaceTheme: String, Codable, CaseIterable, Sendable {
+    case native, linear, raycast, vercel
+}
+
+public enum InterfaceAppearance: String, Codable, CaseIterable, Sendable {
+    case system, light, dark
 }
 
 public struct CommitPreferences: Codable, Equatable, Sendable {

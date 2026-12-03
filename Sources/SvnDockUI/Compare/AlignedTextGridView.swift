@@ -10,6 +10,7 @@ struct AlignedTextGrid: NSViewRepresentable {
     var context: CompareContext = .changes
     var revertHunk: ((Int) -> Void)?
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.svndockTheme) private var design
     @UsesIncreasedContrast private var increasedContrast
 
     func makeNSView(context: Context) -> AlignedTextGridView { AlignedTextGridView() }
@@ -21,7 +22,7 @@ struct AlignedTextGrid: NSViewRepresentable {
             return
         }
         grid.present(display, from: model, options: options,
-                     theme: GridTheme(dark: scheme == .dark, increased: increasedContrast),
+                     theme: GridTheme(dark: scheme == .dark, increased: increasedContrast, design: design),
                      context: self.context)
     }
 }
@@ -473,7 +474,7 @@ final class AlignedTextGridView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         if mergeDisplay != nil {
-            NSColor.controlBackgroundColor.setFill()
+            (installedStyle?.theme.chrome ?? .controlBackgroundColor).setFill()
             for (pane, next) in zip(panes, panes.dropFirst()) {
                 NSRect(x: pane.frame.maxX, y: 0, width: next.frame.minX - pane.frame.maxX,
                        height: bounds.height).intersection(dirtyRect).fill()
@@ -673,7 +674,7 @@ final class GridGutterView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let dirty = dirtyRect.intersection(bounds)
         guard !dirty.isEmpty else { return }
-        NSColor.controlBackgroundColor.setFill()
+        theme.chrome.setFill()
         dirty.fill()
         guard let text, let scroll = text.enclosingScrollView else { return }
         let visible = scroll.documentVisibleRect
@@ -730,6 +731,7 @@ final class CompareRulerView: NSView {
     private var rowCount = 0
     private var rowHeight: CGFloat = 0
     private var ink: NSColor = .secondaryLabelColor
+    private var theme = GridTheme(dark: false, increased: false)
     private var markers = NSBezierPath()
     private var drawnSize = NSSize.zero
     var onJump: ((CGFloat) -> Void)?
@@ -745,6 +747,7 @@ final class CompareRulerView: NSView {
         rowCount = rows
         self.rowHeight = rowHeight
         ink = theme.ink(.modified)
+        self.theme = theme
         drawnSize = .zero
         setAccessibilityElement(!changes.isEmpty)
         setAccessibilityRole(.slider)
@@ -754,7 +757,7 @@ final class CompareRulerView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.controlBackgroundColor.setFill()
+        theme.chrome.setFill()
         dirtyRect.intersection(bounds).fill()
         NSColor.separatorColor.setFill()
         NSRect(x: 0, y: 0, width: DesignMetrics.paneSeparator, height: bounds.height).fill()
@@ -765,7 +768,7 @@ final class CompareRulerView: NSView {
         guard viewport.upperBound - viewport.lowerBound < 1 else { return }
         let height = bounds.height
         let range = viewport.lowerBound * height ... viewport.upperBound * height
-        NSColor.controlAccentColor.withAlphaComponent(0.16).setFill()
+        theme.accent.withAlphaComponent(0.16).setFill()
         NSRect(x: DesignMetrics.paneSeparator, y: range.lowerBound, width: bounds.width - DesignMetrics.paneSeparator,
                height: range.upperBound - range.lowerBound).fill()
     }

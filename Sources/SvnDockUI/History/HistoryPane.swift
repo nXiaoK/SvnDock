@@ -2,6 +2,7 @@ import SwiftUI
 import SvnDockFeatures
 
 struct HistoryPane: View {
+    @Environment(\.svndockTheme) private var theme
     let copy: WorkingCopyModel
     let app: AppModel
     @State private var showsFilters = false
@@ -18,7 +19,7 @@ struct HistoryPane: View {
                 }
                 Button { showsFilters.toggle() } label: {
                     DesignIcon("line.3.horizontal.decrease", label: "筛选历史")
-                        .foregroundStyle(history.filters.isEmpty ? Color.secondary : Color.accentColor)
+                        .foregroundStyle(history.filters.isEmpty ? Color.secondary : theme.accent)
                 }
                 .buttonStyle(.borderless)
                 .popover(isPresented: $showsFilters, arrowEdge: .bottom) {
@@ -115,7 +116,7 @@ struct HistoryPane: View {
         HStack(spacing: DesignMetrics.small) {
             Text(title).foregroundStyle(.secondary).lineLimit(1).help(title)
             Spacer(minLength: 0)
-            Button(action, action: perform).buttonStyle(.link).fixedSize()
+            Button(action, action: perform).buttonStyle(.themedLink).fixedSize()
         }
         .font(DesignType.secondary)
         .padding(.horizontal, DesignMetrics.normal)

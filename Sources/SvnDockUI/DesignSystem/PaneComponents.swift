@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 struct PaneHeader<Trailing: View>: View {
+    @Environment(\.svndockTheme) private var theme
     enum Kind { case pane, file }
 
     let title: String
@@ -37,7 +38,7 @@ struct PaneHeader<Trailing: View>: View {
         }
         .padding(.horizontal, DesignMetrics.normal)
         .frame(height: kind == .pane ? DesignMetrics.toolbarHeight : DesignMetrics.fileHeaderHeight)
-        .background(DesignColor.canvas)
+        .background(theme.canvas)
         .overlay(alignment: .bottom) { Divider() }
     }
 }
@@ -86,6 +87,7 @@ struct EmptyState: View {
 }
 
 struct Banner: View {
+    @Environment(\.svndockTheme) private var theme
     enum Kind {
         case info, warning, error
 
@@ -144,11 +146,11 @@ struct Banner: View {
             .help(message)
             Spacer(minLength: 0)
             if let secondaryAction {
-                Button(secondaryAction.title, action: secondaryAction.perform).buttonStyle(.link).fixedSize()
+                Button(secondaryAction.title, action: secondaryAction.perform).buttonStyle(.themedLink).fixedSize()
             }
             if let actionTitle, let action {
                 Button(actionTitle, action: action)
-                    .buttonStyle(.link)
+                    .buttonStyle(.themedLink)
                     .fixedSize()
                     .disabled(!actionEnabled)
             }
@@ -173,7 +175,7 @@ struct Banner: View {
 
     private var iconColor: Color {
         switch kind {
-        case .info: .accentColor
+        case .info: theme.accent
         case .warning: DesignColor.badge(.modified, dark: appearance == .dark, increased: increasedContrast).foreground
         case .error: DesignColor.badge(.deleted, dark: appearance == .dark, increased: increasedContrast).foreground
         }
@@ -181,6 +183,7 @@ struct Banner: View {
 }
 
 struct Footer: View {
+    @Environment(\.svndockTheme) private var theme
     var left: [String]
     var right: [String] = []
 
@@ -195,7 +198,7 @@ struct Footer: View {
         .font(DesignType.secondary.monospacedDigit())
         .foregroundStyle(.secondary)
         .frame(height: DesignMetrics.footerHeight)
-        .background(DesignColor.paneChrome)
+        .background(theme.paneChrome)
         .overlay(alignment: .top) { Divider() }
     }
 

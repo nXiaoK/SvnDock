@@ -2,6 +2,7 @@ import SwiftUI
 import SvnDockFeatures
 
 struct IgnoreRulesSheet: View {
+    @Environment(\.svndockTheme) private var theme
     static let projectTitle = "编辑项目忽略规则…"
     static let parentTitle = "编辑父目录忽略规则…"
 
@@ -66,7 +67,7 @@ struct IgnoreRulesSheet: View {
                 .scrollContentBackground(.hidden)
                 .padding(DesignMetrics.tight)
                 .frame(height: DesignMetrics.emptyExampleHeight)
-                .background(DesignColor.canvas, in: .rect(cornerRadius: DesignMetrics.smallRadius))
+                .background(theme.canvas, in: .rect(cornerRadius: DesignMetrics.smallRadius))
                 .overlay {
                     RoundedRectangle(cornerRadius: DesignMetrics.smallRadius).strokeBorder(DesignColor.separator)
                         .allowsHitTesting(false)

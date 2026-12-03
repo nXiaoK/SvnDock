@@ -26,14 +26,14 @@ struct CommitResultPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             PaneHeader("提交结果", symbol: "checkmark.circle") {
-                Button("返回变更", action: copy.dismissCommitSummary).buttonStyle(.link)
+                Button("返回变更", action: copy.dismissCommitSummary).buttonStyle(.themedLink)
             }
             VStack(alignment: .leading, spacing: DesignMetrics.normal) {
                 HStack(spacing: DesignMetrics.small) {
                     Image(systemName: "checkmark.circle.fill").accessibilityHidden(true)
                     Text(summary.verified ? "已确认提交为" : "已提交为")
                     Button(DesignFormat.revision(summary.revision)) { copy.showHistory(at: summary.revision) }
-                        .buttonStyle(.link)
+                        .buttonStyle(.themedLink)
                         .help("查看此修订的历史")
                 }
                 .font(DesignType.detailTitle)

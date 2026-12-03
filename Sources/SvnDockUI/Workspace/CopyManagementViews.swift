@@ -3,6 +3,7 @@ import SvnDockFeatures
 import UniformTypeIdentifiers
 
 struct WelcomePane: View {
+    @Environment(\.svndockTheme) private var theme
     let model: AppModel
     let chooseFolders: () -> Void
 
@@ -10,7 +11,7 @@ struct WelcomePane: View {
         VStack(spacing: DesignMetrics.medium) {
             Image(systemName: "folder.badge.plus")
                 .font(.system(size: DesignMetrics.welcomeIconSize))
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(theme.accent)
                 .accessibilityHidden(true)
             Text("欢迎使用 SvnDock")
                 .font(DesignType.detailTitle)
@@ -28,7 +29,7 @@ struct WelcomePane: View {
         }
         .font(DesignType.body)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(DesignColor.canvas)
+        .background(theme.canvas)
         .accessibilityIdentifier("workspace-welcome")
         .dropDestination(for: URL.self) { urls, _ in model.addExistingCopies(urls) != nil }
     }

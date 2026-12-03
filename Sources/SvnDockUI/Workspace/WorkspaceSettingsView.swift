@@ -68,6 +68,7 @@ struct WorkspaceSettingsView: View {
         .frame(width: DesignMetrics.settingsSize.width, height: DesignMetrics.settingsSize.height)
         .navigationTitle("设置")
         .onAppear { systemSettings.refresh() }
+        .designTheme(model.workspacePreferences)
         .onChange(of: page, initial: true) { _, selected in
             if selected == .svn {
                 executablePath = model.workspacePreferences.svn.executablePath
@@ -105,6 +106,17 @@ struct WorkspaceSettingsView: View {
 
     private var general: some View {
         Form {
+            Section("外观") {
+                Picker("主题", selection: setting(\.theme)) {
+                    ForEach(InterfaceTheme.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .accessibilityIdentifier("interface-theme")
+                Picker("外观", selection: setting(\.appearance)) {
+                    ForEach(InterfaceAppearance.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("interface-appearance")
+            }
             Section("启动与后台") {
                 Toggle("登录时启动", isOn: Binding(get: { systemSettings.requestsLogin }, set: systemSettings.setLoginEnabled))
                     .disabled(!systemSettings.canSetLogin)
@@ -375,6 +387,27 @@ private struct CheckoutDirectoryButton: NSViewRepresentable {
             control.present(window, directory.wrappedValue) { url in
                 directory.wrappedValue = url.standardizedFileURL
             }
+        }
+    }
+}
+
+private extension InterfaceTheme {
+    var title: String {
+        switch self {
+        case .native: "系统"
+        case .linear: "Linear"
+        case .raycast: "Raycast"
+        case .vercel: "Vercel"
+        }
+    }
+}
+
+private extension InterfaceAppearance {
+    var title: String {
+        switch self {
+        case .system: "跟随系统"
+        case .light: "浅色"
+        case .dark: "深色"
         }
     }
 }

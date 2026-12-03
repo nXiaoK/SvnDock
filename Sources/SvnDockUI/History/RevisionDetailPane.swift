@@ -2,6 +2,7 @@ import SwiftUI
 import SvnDockFeatures
 
 struct RevisionDetailPane: View {
+    @Environment(\.svndockTheme) private var theme
     let copy: WorkingCopyModel
     let app: AppModel
     @State private var updateRevision: Int?
@@ -33,7 +34,7 @@ struct RevisionDetailPane: View {
                         ProgressView().controlSize(.small)
                             .accessibilityLabel("正在读取修订详情")
                             .padding(DesignMetrics.small)
-                            .background(DesignColor.paneChrome, in: .capsule)
+                            .background(theme.paneChrome, in: .capsule)
                             .padding(DesignMetrics.small)
                     }
                 }
@@ -168,6 +169,7 @@ private struct RevisionFilesPane: View {
 }
 
 private struct RevisionFilesResizer: View {
+    @Environment(\.svndockTheme) private var theme
     let height: CGFloat
     let maximum: CGFloat
     let resize: (Double) -> Void
@@ -179,7 +181,7 @@ private struct RevisionFilesResizer: View {
             .frame(width: DesignMetrics.composerGrabberWidth, height: DesignMetrics.composerGrabberHeight)
             .frame(maxWidth: .infinity)
             .frame(height: DesignMetrics.medium)
-            .background(DesignColor.paneChrome, ignoresSafeAreaEdges: [])
+            .background(theme.paneChrome, ignoresSafeAreaEdges: [])
             .overlay(alignment: .bottom) { Divider() }
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)

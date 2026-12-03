@@ -10,14 +10,14 @@ final class MergeWindows {
     var active: MergeModel? { activeCopy?.merge }
     @ObservationIgnored private var windows: [UUID: MergeWindowController] = [:]
 
-    func synchronize(_ copies: [WorkingCopyModel]) {
+    func synchronize(_ copies: [WorkingCopyModel], app: AppModel) {
         let presented = copies.filter { $0.merge.isPresented }
         let ids = Set(presented.map(\.id))
         for id in Set(windows.keys).subtracting(ids) {
             if let removed = windows.removeValue(forKey: id) { removed.dismiss() }
         }
         for copy in presented where windows[copy.id] == nil {
-            let controller = MergeWindowController(copy: copy) { [weak self, weak copy] isKey in
+            let controller = MergeWindowController(copy: copy, app: app) { [weak self, weak copy] isKey in
                 guard let self, let copy else { return }
                 if isKey { activeCopy = copy }
                 else if activeCopy === copy { activeCopy = nil }
@@ -34,10 +34,10 @@ private final class MergeWindowController: NSObject, NSWindowDelegate {
     private let model: MergeModel
     private let becameKey: (Bool) -> Void
 
-    init(copy: WorkingCopyModel, becameKey: @escaping (Bool) -> Void) {
+    init(copy: WorkingCopyModel, app: AppModel, becameKey: @escaping (Bool) -> Void) {
         model = copy.merge
         self.becameKey = becameKey
-        let hosting = NSHostingController(rootView: MergeWindowContent(copy: copy))
+        let hosting = NSHostingController(rootView: ThemedMergeContent(copy: copy, app: app))
         hosting.sceneBridgingOptions = [.toolbars, .title]
         window = NSWindow(contentRect: .init(origin: .zero, size: DesignMetrics.windowIdeal),
                           styleMask: [.titled, .closable, .resizable, .miniaturizable],
@@ -64,5 +64,14 @@ private final class MergeWindowController: NSObject, NSWindowDelegate {
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         model.requestClose()
         return false
+    }
+}
+
+private struct ThemedMergeContent: View {
+    let copy: WorkingCopyModel
+    let app: AppModel
+
+    var body: some View {
+        MergeWindowContent(copy: copy).designTheme(app.workspacePreferences)
     }
 }

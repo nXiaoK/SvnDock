@@ -27,6 +27,7 @@ enum CompareContext: Equatable, Sendable {
 }
 
 struct ComparePane: View {
+    @Environment(\.svndockTheme) private var theme
     let copy: WorkingCopyModel
     let app: AppModel
     var context: CompareContext = .changes
@@ -63,7 +64,7 @@ struct ComparePane: View {
                                     Label("正在读取文件…", systemImage: "hourglass")
                                         .font(DesignType.secondary)
                                         .padding(DesignMetrics.small)
-                                        .background(DesignColor.paneChrome, in: .capsule)
+                                        .background(theme.paneChrome, in: .capsule)
                                         .padding(DesignMetrics.small)
                                 }
                             }
@@ -359,6 +360,7 @@ struct ComparePane: View {
 }
 
 struct BinaryVersionCard: View {
+    @Environment(\.svndockTheme) private var theme
     let title: String
     let file: ComparedFile?
 
@@ -380,7 +382,7 @@ struct BinaryVersionCard: View {
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .padding(DesignMetrics.medium)
-        .background(DesignColor.paneChrome, in: .rect(cornerRadius: DesignMetrics.cardRadius))
+        .background(theme.paneChrome, in: .rect(cornerRadius: DesignMetrics.cardRadius))
     }
 
     private static func imagePreview(_ bytes: Data) -> NSImage? {
@@ -396,6 +398,7 @@ struct BinaryVersionCard: View {
 }
 
 private struct CompareFooter: View {
+    @Environment(\.svndockTheme) private var theme
     let display: CompareDisplay
     let model: CompareModel
     let hasRuler: Bool
@@ -411,7 +414,7 @@ private struct CompareFooter: View {
         .foregroundStyle(.secondary)
         .padding(.trailing, hasRuler ? DesignMetrics.compareRulerWidth : 0)
         .frame(height: DesignMetrics.footerHeight)
-        .background(DesignColor.paneChrome)
+        .background(theme.paneChrome)
         .overlay(alignment: .top) { Divider() }
         .accessibilityIdentifier("compare-footer")
     }
@@ -445,6 +448,7 @@ private struct CompareFooter: View {
 }
 
 private struct ComparedPropertiesTable: View {
+    @Environment(\.svndockTheme) private var theme
     let properties: [ComparedProperty]
     let context: CompareContext
 
@@ -459,7 +463,7 @@ private struct ComparedPropertiesTable: View {
                     .font(DesignType.secondaryHeading)
                     .foregroundStyle(.secondary)
                     .frame(height: DesignMetrics.sectionHeight)
-                    .background(DesignColor.paneChrome)
+                    .background(theme.paneChrome)
                 Divider()
                 ScrollView {
                     LazyVStack(spacing: 0) {

@@ -3,6 +3,7 @@ import SwiftUI
 import SvnDockFeatures
 
 struct MergeWindowContent: View {
+    @Environment(\.svndockTheme) private var theme
     let copy: WorkingCopyModel
     private var model: MergeModel { copy.merge }
 
@@ -49,7 +50,7 @@ struct MergeWindowContent: View {
             footer
         }
         .frame(minWidth: DesignMetrics.windowMinimum.width, minHeight: DesignMetrics.windowMinimum.height)
-        .background(DesignColor.canvas)
+        .background(theme.canvas)
         .background {
             MergeWindowCaption(title: MergeCopy.title(model.path), subtitle: [copy.name,
                 model.details?.sources.first.map(ConflictCopy.origin)].compactMap { $0 }.joined(separator: " · "))
@@ -114,7 +115,7 @@ struct MergeWindowContent: View {
         .foregroundStyle(.secondary)
         .padding(.horizontal, DesignMetrics.normal)
         .frame(height: DesignMetrics.toolbarHeight)
-        .background(DesignColor.paneChrome)
+        .background(theme.paneChrome)
     }
 
     private var headers: some View {
@@ -130,7 +131,7 @@ struct MergeWindowContent: View {
     }
 
     private var gutterHeader: some View {
-        DesignColor.paneChrome.frame(width: DesignMetrics.mergeGutterWidth)
+        theme.paneChrome.frame(width: DesignMetrics.mergeGutterWidth)
     }
 
     private func header(_ title: String, detail: String?) -> some View {
@@ -173,7 +174,7 @@ struct MergeWindowContent: View {
         }
         .padding(.horizontal, DesignMetrics.normal)
         .frame(height: DesignMetrics.mergeFooterHeight)
-        .background(DesignColor.paneChrome)
+        .background(theme.paneChrome)
     }
 }
 
@@ -209,6 +210,7 @@ private struct MergeGrid: NSViewRepresentable {
     let freeEdit: MergeModel.FreeEdit?
     let options: ComparisonOptions
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.svndockTheme) private var theme
     @UsesIncreasedContrast private var increasedContrast
 
     func makeNSView(context: Context) -> MergeSurface { MergeSurface() }
@@ -219,7 +221,7 @@ private struct MergeGrid: NSViewRepresentable {
         if loading { surface.grid.beginLoad() }
         else if freeEdit == nil {
             surface.grid.present(display, from: model, fontSize: options.fontSize,
-                                 theme: .init(dark: scheme == .dark, increased: increasedContrast),
+                                 theme: .init(dark: scheme == .dark, increased: increasedContrast, design: theme),
                                  font: options.codeFont, tabWidth: options.tabWidth)
         }
     }

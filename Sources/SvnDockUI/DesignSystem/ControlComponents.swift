@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct ToggleChip: View {
+    @Environment(\.svndockTheme) private var theme
     let title: String
     @Binding var isOn: Bool
 
@@ -15,16 +16,17 @@ struct ToggleChip: View {
             .buttonStyle(.plain)
             .controlSize(.small)
             .font(DesignType.secondary)
-            .foregroundStyle(isOn ? Color.accentColor : .secondary)
+            .foregroundStyle(isOn ? theme.accent : .secondary)
             .padding(.horizontal, DesignMetrics.small)
             .frame(height: DesignMetrics.chipHeight)
-            .background(isOn ? DesignColor.incomingFill : .clear, in: Capsule())
+            .background(isOn ? theme.incomingFill : .clear, in: Capsule())
             .overlay(Capsule().strokeBorder(isOn ? .clear : DesignColor.separator))
             .help(title)
     }
 }
 
 struct CompareToolbar<Options: View>: View {
+    @Environment(\.svndockTheme) private var theme
     @Binding var sideBySide: Bool
     @Binding var ignoreEndings: Bool
     @Binding var ignoreWhitespace: Bool
@@ -68,7 +70,7 @@ struct CompareToolbar<Options: View>: View {
         .font(DesignType.secondary)
         .padding(.horizontal, DesignMetrics.normal)
         .frame(height: DesignMetrics.toolbarHeight)
-        .background(DesignColor.paneChrome)
+        .background(theme.paneChrome)
         .overlay(alignment: .bottom) { Divider() }
     }
 }

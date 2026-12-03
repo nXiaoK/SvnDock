@@ -57,6 +57,7 @@ struct StatusBadge: View {
 }
 
 struct CountPill: View {
+    @Environment(\.svndockTheme) private var theme
     enum Kind {
         case count(Int), conflict(Int), incoming(Int), unread, working
     }
@@ -82,7 +83,7 @@ struct CountPill: View {
                      icon: "exclamationmark.triangle", foreground: palette.foreground, background: palette.background)
             case .incoming(let count):
                 pill(text: DesignFormat.count(count), label: "\(DesignFormat.count(count)) 个传入更改",
-                     icon: "arrow.down", foreground: .accentColor, background: DesignColor.incomingFill)
+                     icon: "arrow.down", foreground: theme.accent, background: theme.incomingFill)
             case .unread:
                 DesignIcon("circle", label: "尚未读取").font(DesignType.secondary)
             case .working:
@@ -300,6 +301,7 @@ struct FileRowAction: Identifiable {
 }
 
 struct FileRow: View {
+    @Environment(\.svndockTheme) private var theme
     let name: String
     var directory: String = ""
     var isDirectory = false
@@ -346,7 +348,7 @@ struct FileRow: View {
                     Button(action.title, action: action.perform)
                         .buttonStyle(.borderless)
                         .font(DesignType.secondary)
-                        .foregroundStyle(selected ? DesignColor.selectedLabel : Color.accentColor)
+                        .foregroundStyle(selected ? DesignColor.selectedLabel : theme.accent)
                         .fixedSize()
                 }
             }

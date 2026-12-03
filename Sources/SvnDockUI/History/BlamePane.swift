@@ -10,7 +10,7 @@ struct BlamePane: View {
         VStack(spacing: 0) {
             PaneHeader(version.path.name, subtitle: "追溯 · " + DesignFormat.revision(version.revision),
                        kind: .file, symbol: "clock.arrow.circlepath") {
-                Button("返回修订详情", action: history.blame.close).buttonStyle(.link)
+                Button("返回修订详情", action: history.blame.close).buttonStyle(.themedLink)
             }
             switch history.blame.content {
             case .loading:
