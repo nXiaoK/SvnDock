@@ -5,18 +5,22 @@ import SvnDockFeatures
 
 struct RevisionPathsOutline: NSViewRepresentable {
     let copy: WorkingCopyModel
+    var detailOverride: RevisionDetailModel?
     let files: RevisionFiles
     let selected: ChangePath?
     let collapsed: Set<RevisionFileNode.ID>
     let statistics: [ChangePath: LineDiff.Statistics]
     let style: ChangeViewStyle
+    var onOpenFile: (RevisionFileChange) -> Void = { _ in }
     @Environment(\.svndockTheme) private var theme
 
-    func makeCoordinator() -> Coordinator { Coordinator(copy: copy) }
+    func makeCoordinator() -> Coordinator { Coordinator(copy: copy, detailOverride: detailOverride, onOpenFile: onOpenFile) }
 
     func makeNSView(context: Context) -> NSScrollView { context.coordinator.makeView() }
 
     func updateNSView(_ view: NSScrollView, context: Context) {
+        context.coordinator.detailOverride = detailOverride
+        context.coordinator.onOpenFile = onOpenFile
         context.coordinator.apply(theme)
         context.coordinator.update(self)
     }
@@ -37,7 +41,9 @@ struct RevisionPathsOutline: NSViewRepresentable {
         }
 
         private let copy: WorkingCopyModel
-        private var model: RevisionDetailModel { copy.history.detail }
+        var detailOverride: RevisionDetailModel?
+        var onOpenFile: (RevisionFileChange) -> Void
+        private var model: RevisionDetailModel { detailOverride ?? copy.history.detail }
         private weak var table: RevisionPathsTable?
         private var theme = DesignTheme.native
         private var roots: [Item] = []
@@ -47,7 +53,12 @@ struct RevisionPathsOutline: NSViewRepresentable {
         private var stats: [ChangePath: LineDiff.Statistics] = [:]
         private var updating = false
 
-        init(copy: WorkingCopyModel) { self.copy = copy }
+        init(copy: WorkingCopyModel, detailOverride: RevisionDetailModel?,
+             onOpenFile: @escaping (RevisionFileChange) -> Void) {
+            self.copy = copy
+            self.detailOverride = detailOverride
+            self.onOpenFile = onOpenFile
+        }
 
         func makeView() -> NSScrollView {
             let outline = RevisionPathsTable()
@@ -66,6 +77,8 @@ struct RevisionPathsOutline: NSViewRepresentable {
             outline.outlineTableColumn = column
             outline.dataSource = self
             outline.delegate = self
+            outline.target = self
+            outline.doubleAction = #selector(didDoubleClick)
             outline.rowMenu = { [weak self] row in self?.makeMenu(for: row) }
             table = outline
 
@@ -182,11 +195,30 @@ struct RevisionPathsOutline: NSViewRepresentable {
             cell.render(item.node, statistics: item.node.change.flatMap { stats[$0.id] }, selected: selected)
         }
 
+        @objc private func didDoubleClick() {
+            guard let table else { return }
+            let row = table.clickedRow
+            guard row >= 0, let item = table.item(atRow: row) as? Item,
+                  let file = item.node.change else { return }
+            onOpenFile(file)
+        }
+
+        @objc private func openInNewWindow(_ sender: NSMenuItem) {
+            guard let file = sender.representedObject as? RevisionFileChange else { return }
+            onOpenFile(file)
+        }
+
         private func makeMenu(for row: Int) -> NSMenu? {
             guard let table, row >= 0, let item = table.item(atRow: row) as? Item,
-                  let file = item.node.change, !file.isDirectory, model.entry?.revision != nil else { return nil }
+                  let file = item.node.change else { return nil }
             let menu = NSMenu()
             menu.autoenablesItems = false
+            let openItem = NSMenuItem(title: "在新窗口中查看差异", action: #selector(openInNewWindow(_:)), keyEquivalent: "")
+            openItem.target = self
+            openItem.representedObject = file
+            menu.addItem(openItem)
+            guard !file.isDirectory, model.entry?.revision != nil else { return menu }
+            menu.addItem(.separator())
             for before in [true, false] {
                 let title = before ? HistoryWriteCopy.restoreBefore : HistoryWriteCopy.restoreAfter
                 let item = NSMenuItem(title: title, action: #selector(requestRestore(_:)), keyEquivalent: "")

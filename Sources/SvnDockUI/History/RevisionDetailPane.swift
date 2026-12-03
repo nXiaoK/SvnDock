@@ -5,26 +5,29 @@ struct RevisionDetailPane: View {
     @Environment(\.svndockTheme) private var theme
     let copy: WorkingCopyModel
     let app: AppModel
+    var detailOverride: RevisionDetailModel?
     @State private var updateRevision: Int?
-    private var model: RevisionDetailModel { copy.history.detail }
+    private var model: RevisionDetailModel { detailOverride ?? copy.history.detail }
 
     var body: some View {
         VStack(spacing: 0) {
-            if let version = copy.history.blame.version {
+            if detailOverride == nil, let version = copy.history.blame.version {
                 BlamePane(history: copy.history, version: version, options: app.comparisonOptions)
             } else if let entry = model.layoutEntry {
                 let replacing = model.entry == nil
                 VStack(spacing: 0) {
                     if let row = entry.revision { revisionHeader(row, message: entry.message) }
                     if let range = entry.range { rangeHeader(range) }
-                    RevisionFilesPane(copy: copy)
-                    if let file = model.layoutFile {
-                        let before = model.usesWorkingCopy ? file.after?.revision : file.before?.revision
-                        let after = model.usesWorkingCopy ? nil : file.after?.revision
-                        ComparePane(copy: copy, app: app, context: .history(before: before, after: after,
-                                                                            workingCopy: model.usesWorkingCopy))
+                    if detailOverride != nil {
+                        HSplitView {
+                            RevisionFilesPane(copy: copy, app: app, detailOverride: detailOverride, fillsHeight: true)
+                                .frame(minWidth: 240, idealWidth: 300, maxWidth: 440, maxHeight: .infinity)
+                            fileComparePane
+                                .frame(minWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
+                        }
                     } else {
-                        EmptyState("选择文件以查看修订差异", symbol: "arrow.left.and.right.text.vertical")
+                        RevisionFilesPane(copy: copy, app: app, detailOverride: detailOverride, fillsHeight: false)
+                        fileComparePane
                     }
                 }
                 .allowsHitTesting(!replacing)
@@ -61,6 +64,21 @@ struct RevisionDetailPane: View {
             .accessibilityLabel("正在读取修订详情")
     }
 
+    @ViewBuilder
+    private var fileComparePane: some View {
+        if let file = model.layoutFile {
+            let before = model.usesWorkingCopy ? file.after?.revision : file.before?.revision
+            let after = model.usesWorkingCopy ? nil : file.after?.revision
+            ComparePane(copy: copy, app: app,
+                        context: .history(before: before, after: after, workingCopy: model.usesWorkingCopy),
+                        modelOverride: detailOverride?.compare,
+                        historyFileOverride: detailOverride != nil ? file : nil,
+                        detailOverride: detailOverride)
+        } else {
+            EmptyState("选择文件以查看修订差异", symbol: "arrow.left.and.right.text.vertical")
+        }
+    }
+
     private func revisionHeader(_ row: RevisionRow, message text: String) -> some View {
         return VStack(alignment: .leading, spacing: DesignMetrics.small) {
             HStack(spacing: DesignMetrics.small) {
@@ -78,8 +96,19 @@ struct RevisionDetailPane: View {
                 }
                 Button(model.usesWorkingCopy ? "返回修订比较" : "与工作副本比较", action: model.toggleWorkingCopyComparison)
                     .disabled(!model.canCompareWorkingCopy).fixedSize()
-                Button(HistoryWriteCopy.reverse, action: copy.requestReverseRevision)
-                    .disabled(!copy.canReverseRevision).fixedSize()
+                if detailOverride == nil {
+                    Button(HistoryWriteCopy.reverse, action: copy.requestReverseRevision)
+                        .disabled(!copy.canReverseRevision).fixedSize()
+                    Button {
+                        DiffInspectorWindows.shared.openRevision(row.number, in: copy, app: app)
+                    } label: {
+                        DesignIcon("arrow.up.left.and.arrow.down.right", label: "在新窗口中查看修订")
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .help("在新窗口中查看此修订")
+                    .accessibilityIdentifier("open-revision-window")
+                }
                 Menu {
                     Button("更新到此修订…") { updateRevision = row.number }.disabled(!copy.canUpdate)
                     Divider()
@@ -132,7 +161,10 @@ struct RevisionDetailPane: View {
 
 private struct RevisionFilesPane: View {
     let copy: WorkingCopyModel
-    private var model: RevisionDetailModel { copy.history.detail }
+    let app: AppModel
+    var detailOverride: RevisionDetailModel?
+    var fillsHeight = false
+    private var model: RevisionDetailModel { detailOverride ?? copy.history.detail }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -153,12 +185,20 @@ private struct RevisionFilesPane: View {
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             }
             if model.layoutFiles.rowCount > 0 {
-                let naturalHeight = DesignMetrics.fileRowHeight * CGFloat(min(8, model.layoutFiles.rowCount))
-                let height = min(naturalHeight, model.filesHeight ?? naturalHeight)
-                RevisionPathsOutline(copy: copy, files: model.layoutFiles, selected: model.layoutFile?.id,
-                                     collapsed: model.collapsedGroups, statistics: model.fileStatistics, style: model.style)
-                    .frame(height: height)
-                RevisionFilesResizer(height: height, maximum: naturalHeight, resize: model.rememberFilesHeight)
+                let outline = RevisionPathsOutline(copy: copy, detailOverride: detailOverride, files: model.layoutFiles,
+                                                   selected: model.layoutFile?.id, collapsed: model.collapsedGroups,
+                                                   statistics: model.fileStatistics, style: model.style,
+                                                   onOpenFile: { file in
+                                                       DiffInspectorWindows.shared.openHistoryFile(file, from: model, in: copy, app: app)
+                                                   })
+                if fillsHeight {
+                    outline.frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    let naturalHeight = DesignMetrics.fileRowHeight * CGFloat(min(8, model.layoutFiles.rowCount))
+                    let height = min(naturalHeight, model.filesHeight ?? naturalHeight)
+                    outline.frame(height: height)
+                    RevisionFilesResizer(height: height, maximum: naturalHeight, resize: model.rememberFilesHeight)
+                }
             } else {
                 Text(model.fileFilter.isEmpty ? "这个修订没有文件变更" : "没有匹配的文件")
                     .font(DesignType.secondary).foregroundStyle(.secondary)

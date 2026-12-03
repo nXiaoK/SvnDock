@@ -8,13 +8,15 @@ struct HistoryList: NSViewRepresentable {
     let listID: UUID
     let selection: Set<Int>
     var reveal: HistoryReveal?
+    var onOpenRevision: (Int) -> Void = { _ in }
     @Environment(\.svndockTheme) private var theme
 
-    func makeCoordinator() -> Coordinator { Coordinator(model: model) }
+    func makeCoordinator() -> Coordinator { Coordinator(model: model, onOpenRevision: onOpenRevision) }
 
     func makeNSView(context: Context) -> NSScrollView { context.coordinator.makeScrollView() }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.onOpenRevision = onOpenRevision
         context.coordinator.apply(theme)
         context.coordinator.update(items, id: listID, selection: selection, reveal: reveal)
     }
@@ -24,6 +26,7 @@ struct HistoryList: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         private let model: HistoryModel
+        var onOpenRevision: (Int) -> Void
         private weak var scroll: NSScrollView?
         private weak var table: HistoryListTable?
         private var theme = DesignTheme.native
@@ -34,7 +37,10 @@ struct HistoryList: NSViewRepresentable {
         private var updating = false
         private var needsPagingCheck = false
 
-        init(model: HistoryModel) { self.model = model }
+        init(model: HistoryModel, onOpenRevision: @escaping (Int) -> Void) {
+            self.model = model
+            self.onOpenRevision = onOpenRevision
+        }
 
         func makeScrollView() -> NSScrollView {
             let table = HistoryListTable()
@@ -53,6 +59,9 @@ struct HistoryList: NSViewRepresentable {
             table.addTableColumn(column)
             table.dataSource = self
             table.delegate = self
+            table.target = self
+            table.doubleAction = #selector(didDoubleClick)
+            table.rowMenu = { [weak self] row in self?.makeMenu(for: row) }
 
             let scroll = NSScrollView()
             scroll.borderType = .noBorder
@@ -75,6 +84,28 @@ struct HistoryList: NSViewRepresentable {
             NotificationCenter.default.removeObserver(self)
             scroll = nil
             table = nil
+        }
+
+        @objc private func didDoubleClick() {
+            guard let table else { return }
+            let row = table.clickedRow
+            guard items.indices.contains(row), case let .revision(revision) = items[row] else { return }
+            onOpenRevision(revision.number)
+        }
+
+        @objc private func openInNewWindow(_ sender: NSMenuItem) {
+            guard let revision = sender.representedObject as? Int else { return }
+            onOpenRevision(revision)
+        }
+
+        private func makeMenu(for row: Int) -> NSMenu? {
+            guard items.indices.contains(row), case let .revision(revision) = items[row] else { return nil }
+            let menu = NSMenu()
+            let item = NSMenuItem(title: "在新窗口中查看修订", action: #selector(openInNewWindow(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = revision.number
+            menu.addItem(item)
+            return menu
         }
 
         func apply(_ theme: DesignTheme) {
@@ -194,7 +225,15 @@ struct HistoryList: NSViewRepresentable {
     }
 }
 
-final class HistoryListTable: NSTableView {}
+final class HistoryListTable: NSTableView {
+    var rowMenu: ((Int) -> NSMenu?)?
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let row = self.row(at: convert(event.locationInWindow, from: nil))
+        guard row >= 0 else { return nil }
+        return rowMenu?(row)
+    }
+}
 
 private final class HistoryListRowView: ThemedRowView {
     override var isEmphasized: Bool {

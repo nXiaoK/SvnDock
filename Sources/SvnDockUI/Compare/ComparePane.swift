@@ -31,16 +31,23 @@ struct ComparePane: View {
     let copy: WorkingCopyModel
     let app: AppModel
     var context: CompareContext = .changes
+    var modelOverride: CompareModel?
+    var historyFileOverride: RevisionFileChange?
+    var detailOverride: RevisionDetailModel?
     private var model: CompareModel {
+        if let modelOverride { return modelOverride }
         switch context {
-        case .changes: copy.changes.compare
-        case .update: copy.updateResults.compare
-        case .history: copy.history.detail.compare
+        case .changes: return copy.changes.compare
+        case .update: return copy.updateResults.compare
+        case .history: return copy.history.detail.compare
         }
     }
+    private var revisionDetail: RevisionDetailModel { detailOverride ?? copy.history.detail }
     private var isLocalComparison: Bool { context == .changes }
+    private var supportsHunkRevert: Bool { isLocalComparison && modelOverride == nil }
     private var historyFile: RevisionFileChange? {
-        if case .history = context { return copy.history.detail.selectedFile }
+        if let historyFileOverride { return historyFileOverride }
+        if case .history = context { return revisionDetail.selectedFile }
         return nil
     }
     private var options: ComparisonOptions { app.comparisonOptions }
@@ -120,6 +127,29 @@ struct ComparePane: View {
             }
             if let file = historyFile, copy.history.scope?.isDirectory == false, !file.isDirectory {
                 Button("追溯") { copy.history.showBlame(for: file) }.controlSize(.small).fixedSize()
+            }
+            if modelOverride == nil {
+                if isLocalComparison {
+                    Button {
+                        DiffInspectorWindows.shared.openWorkingCopyFile(row.path, in: copy, app: app)
+                    } label: {
+                        DesignIcon("arrow.up.left.and.arrow.down.right", label: "在新窗口中查看差异")
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .help("在新窗口中查看差异")
+                    .accessibilityIdentifier("open-file-diff-window")
+                } else if let file = historyFile {
+                    Button {
+                        DiffInspectorWindows.shared.openHistoryFile(file, from: copy.history.detail, in: copy, app: app)
+                    } label: {
+                        DesignIcon("arrow.up.left.and.arrow.down.right", label: "在新窗口中查看差异")
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .help("在新窗口中查看差异")
+                    .accessibilityIdentifier("open-file-diff-window")
+                }
             }
             Menu {
                 if isLocalComparison && hasWorkingFile(row) {
@@ -265,7 +295,7 @@ struct ComparePane: View {
         }
         if isLocalComparison {
             Divider()
-            if copy.canRevertHunk, let id = model.display?.id {
+            if supportsHunkRevert, copy.canRevertHunk, let id = model.display?.id {
                 Button("还原当前块") { copy.revertHunk(model.currentChange, from: id) }
             }
             if let row = model.row { fileAction(.restoreLineEndings, row) }
@@ -273,10 +303,10 @@ struct ComparePane: View {
                 if model.display != nil { model.copyPatch(WorkspaceCopy.copyToPasteboard) }
             }
             .disabled(!model.canCopyPatch)
-        } else if historyFile != nil, copy.history.detail.entry?.revision != nil {
+        } else if historyFile != nil, revisionDetail.entry?.revision != nil {
             Divider()
-            Button("复制修订补丁") { copy.history.detail.copyPatch(WorkspaceCopy.copyToPasteboard) }
-                .disabled(!copy.history.detail.canCopyPatch)
+            Button("复制修订补丁") { revisionDetail.copyPatch(WorkspaceCopy.copyToPasteboard) }
+                .disabled(!revisionDetail.canCopyPatch)
         }
     }
 
@@ -286,7 +316,7 @@ struct ComparePane: View {
     }
 
     private func hunkAction(_ display: CompareDisplay) -> ((Int) -> Void)? {
-        guard isLocalComparison, display.id == model.display?.id, copy.canRevertHunk else { return nil }
+        guard supportsHunkRevert, display.id == model.display?.id, copy.canRevertHunk else { return nil }
         return { copy.revertHunk($0, from: display.id) }
     }
 

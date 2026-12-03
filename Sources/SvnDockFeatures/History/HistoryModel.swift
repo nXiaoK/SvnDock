@@ -127,11 +127,15 @@ public final class HistoryModel {
     private var workingRevision: Int?
     private var countedIncoming: (revision: Int, count: Int)?
     private let restoredCount: Int
+    private let root: URL
+    private let revisionReader: (any RevisionHistoryReading)?
     @ObservationIgnored var onFinished: ((ActivityAction, Result<Void, any Error>) -> Void)?
     @ObservationIgnored var onStateChanged: (() -> Void)?
 
     init(root: URL, reader: (any HistoryReading)?, revisionReader: (any RevisionHistoryReading)?, blameReader: (any BlameReading)?,
          preferences: HistoryPreferences, workingRevision: Int?, activity: CopyActivity) {
+        self.root = root
+        self.revisionReader = revisionReader
         self.reader = reader
         self.activity = activity
         detail = RevisionDetailModel(root: root, reader: revisionReader, activity: activity)
@@ -146,6 +150,13 @@ public final class HistoryModel {
         filters = preferences.filters ?? .init()
         startingRevision = preferences.startingRevision
         scope = preferences.scope
+    }
+
+    public func makeStandaloneDetail(revision: Int) -> RevisionDetailModel {
+        let standalone = RevisionDetailModel(root: root, reader: revisionReader, activity: activity)
+        standalone.setComparisonOptions(detail.compare.options)
+        standalone.show([revision], scope: scope)
+        return standalone
     }
 
     var preferences: HistoryPreferences {

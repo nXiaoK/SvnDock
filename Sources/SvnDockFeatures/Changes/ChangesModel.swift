@@ -73,6 +73,7 @@ public final class ChangesModel {
     private var data: ChangesData?
     private var comparisonActive = false
     private var comparisonNeedsRescan = false
+    private let root: URL
     private let reader: any StatusReading & ChangeClassifying
     private let includesFinderStatus: Bool
     private let slots: RefreshSlots
@@ -94,12 +95,12 @@ public final class ChangesModel {
         lastRefreshed = cached?.scan.status.scannedAt
         data = restored.changes
         outline = restored.projection
+        self.root = URL(fileURLWithPath: restored.registration.path, isDirectory: true)
         self.reader = reader
         self.includesFinderStatus = includesFinderStatus
         self.slots = slots
         self.activity = activity
-        compare = CompareModel(root: URL(fileURLWithPath: restored.registration.path, isDirectory: true),
-                               reader: reader as? any ContentReading, activity: activity)
+        compare = CompareModel(root: root, reader: reader as? any ContentReading, activity: activity)
     }
 
     var savedOptions: ChangesOptions {
@@ -311,6 +312,20 @@ public final class ChangesModel {
             updateComparison(rescan: comparisonNeedsRescan)
             comparisonNeedsRescan = false
         }
+    }
+
+    public func makeStandaloneCompare(for path: ChangePath) -> CompareModel? {
+        guard let target = data?.comparisonTargets[path], target.row.status != .conflict else { return nil }
+        let standalone = CompareModel(root: root, reader: reader as? any ContentReading, activity: activity)
+        standalone.apply(compare.options)
+        standalone.show(target, paths: data?.changedPaths ?? [])
+        return standalone
+    }
+
+    public func refreshStandaloneCompare(_ standalone: CompareModel, for path: ChangePath) {
+        let target = data?.comparisonTargets[path]
+        let conflict = target?.row.status == .conflict
+        standalone.show(conflict ? nil : target, paths: data?.changedPaths ?? [], rescan: true)
     }
 
     private func updateComparison(rescan: Bool = false) {
