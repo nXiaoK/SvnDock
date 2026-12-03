@@ -129,4 +129,25 @@ struct ChangeGroupTests {
         await changes.commitOnlyDefaultChanges()?.value
         #expect(changes.outline.commitScope.paths == defaultPaths)
     }
+
+    @Test func projectsDefaultChangesHeaderWhenOnlyLineEndingsOrUnversionedExist() async throws {
+        let fixture = try await Sandbox().fixture(.eolNoise, small: true)
+        try Data("temp".utf8).write(to: fixture.workingCopy.appendingPathComponent("scratch.tmp"))
+        let app = try await writeFixtureApp([fixture])
+        let copy = try #require(app.selected)
+        let changes = copy.changes
+
+        // Commit all actual changes so only line-ending noise and unversioned files remain.
+        changes.setCommitMessage("commit actual changes")
+        let commitTask = try #require(copy.commit())
+        await commitTask.value
+        #expect(changes.sections.first { $0.kind == .changes } == nil)
+
+        let lineEndingPath = try #require(changes.sections.first { $0.kind == .lineEndings }?.rows.first?.path)
+        let group = try #require(changes.createGroup(named: "换行符分组"))
+        await changes.movePaths([lineEndingPath], toGroup: group.id)?.value
+        #expect(changes.outline.node(.section(.changes)) != nil)
+        #expect(changes.outline.node(.group(group.id)) != nil)
+        #expect(changes.outline.node(.section(.unversioned)) != nil)
+    }
 }

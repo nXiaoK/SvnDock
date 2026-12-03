@@ -315,9 +315,14 @@ struct ChangesData: Sendable {
                                      children: children)
         }
         var roots: [ChangeOutlineNode] = []
+        var insertedDefaultChanges = false
         var insertedGroups = false
         func appendGroupsIfNeeded() {
             guard !insertedGroups, !groupNodes.isEmpty else { return }
+            if !insertedDefaultChanges, filter.isEmpty {
+                insertedDefaultChanges = true
+                roots.append(makeSectionNode(kind: .changes, rows: [], options: options, scope: scope, draft: draft))
+            }
             insertedGroups = true
             roots.append(contentsOf: groupNodes)
         }
@@ -327,6 +332,7 @@ struct ChangesData: Sendable {
                 : section.rows
             if section.kind == .changes {
                 if !rows.isEmpty || (!groupNodes.isEmpty && filter.isEmpty) {
+                    insertedDefaultChanges = true
                     roots.append(makeSectionNode(kind: .changes, rows: rows, options: options, scope: scope, draft: draft))
                 }
                 appendGroupsIfNeeded()
@@ -336,12 +342,7 @@ struct ChangesData: Sendable {
             guard !rows.isEmpty else { continue }
             roots.append(makeSectionNode(kind: section.kind, rows: rows, options: options, scope: scope, draft: draft))
         }
-        if !insertedGroups, !groupNodes.isEmpty {
-            if filter.isEmpty {
-                roots.append(makeSectionNode(kind: .changes, rows: [], options: options, scope: scope, draft: draft))
-            }
-            appendGroupsIfNeeded()
-        }
+        appendGroupsIfNeeded()
         return ChangesProjection(sections: visible, roots: roots, counts: counts, filter: filter,
                                  provisional: provisional, commitScope: scope)
     }
