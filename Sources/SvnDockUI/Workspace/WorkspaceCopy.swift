@@ -12,6 +12,8 @@ enum WorkspaceCopy {
     static let checkoutTitle = "从仓库检出"
     static let relocateTitle = "修改仓库地址"
     static let relocate = "修改仓库地址…"
+    static let manageSparseChildren = "管理包含的子项目…"
+    static let manageSparseChildrenTitle = "管理包含的子项目"
     static let renameTitle = "重命名显示名称"
     static let rename = "重命名显示名称…"
     static let stopManaging = "停止管理…"

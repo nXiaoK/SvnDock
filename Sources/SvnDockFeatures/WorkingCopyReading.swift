@@ -79,7 +79,7 @@ protocol IncomingReading: Sendable {
 
 typealias CopyReader = StatusReading & ChangeClassifying & IncomingReading
 
-actor EngineReader: CopyReader, ContentReading, Committing, Updating {
+actor EngineReader: CopyReader, ContentReading, Committing, Updating, SparseManaging {
     let root: URL
     private let id: UUID
     private let session: SvnSession
@@ -218,6 +218,15 @@ extension EngineReader {
                 events: @escaping @Sendable (TransferEvent) -> Void) async throws -> UpdateResult {
         try await workingCopyEngine().update(to: revision.map(RevisionSpec.number) ?? .head,
                                             comparisonDirectory: comparisonDirectory, events: events)
+    }
+
+    func listRemoteChildren() async throws -> (entries: [SVNListEntry], checkedOut: Set<String>) {
+        try await workingCopyEngine().listRemoteChildren()
+    }
+
+    func updateSparseChildren(include: [String], exclude: [String],
+                              events: @escaping @Sendable (TransferEvent) -> Void) async throws -> UpdateResult {
+        try await workingCopyEngine().updateSparseChildren(include: include, exclude: exclude, events: events)
     }
 }
 

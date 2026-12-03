@@ -107,6 +107,8 @@ struct WorkspaceCommands: Commands {
                 .disabled(model.selected?.canCleanup != true)
             if let copy = model.selected {
                 CopyLocationActions(model: model, copy: copy, includeLocalPath: true)
+                Button(WorkspaceCopy.manageSparseChildren) { model.presentManagementSheet(.sparseChildren(copy.id)) }
+                    .disabled(!model.canManageCopies || !copy.canManageSparseChildren)
                 Button(WorkspaceCopy.rename) { model.presentManagementSheet(.rename(copy.id)) }
                     .disabled(!model.canManageCopies)
                 Button(WorkspaceCopy.stopManaging) { model.presentManagementSheet(.stopManaging(copy.id)) }

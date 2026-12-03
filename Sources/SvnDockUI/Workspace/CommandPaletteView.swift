@@ -250,6 +250,12 @@ struct CommandPaletteView: View {
                     id: "update-revision", group: .workingCopy, title: WorkspaceCopy.updateRevision, subtitle: copy.name,
                     symbol: "clock.arrow.2.circlepath", shortcut: nil, keywords: ["revision", "rollback", "更新到指定修订"]
                 ) { openUpdateRevision(copy) })
+                if copy.canManageSparseChildren {
+                    result.append(CommandPaletteAction(
+                        id: "manage-sparse-children", group: .workingCopy, title: WorkspaceCopy.manageSparseChildren, subtitle: copy.name,
+                        symbol: "folder.badge.gearshape", shortcut: nil, keywords: ["sparse", "children", "project", "子项目", "稀疏"]
+                    ) { model.presentManagementSheet(.sparseChildren(copy.id)) })
+                }
             }
             result.append(CommandPaletteAction(
                 id: "check-server", group: .workingCopy, title: WorkspaceCopy.checkServer, subtitle: copy.name,
