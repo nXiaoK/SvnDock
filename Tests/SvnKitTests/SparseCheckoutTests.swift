@@ -153,5 +153,13 @@ struct SparseCheckoutTests {
         #expect(!FileManager.default.fileExists(atPath: checkedOutRoot.appendingPathComponent("ProjectA").path))
         #expect(FileManager.default.fileExists(atPath: checkedOutRoot.appendingPathComponent("JGBAPPKpbxt XC/main.txt").path))
         #expect(FileManager.default.fileExists(atPath: checkedOutRoot.appendingPathComponent("zzxs验收测试版本/main.txt").path))
+
+        // 9. Excluded projects are not reported as checked out and can be re-included.
+        let afterExclude = try await sparseEngine.listRemoteChildren()
+        #expect(!afterExclude.checkedOut.contains("ProjectA"))
+        _ = try await sparseEngine.updateSparseChildren(include: ["ProjectA"], exclude: [])
+        #expect(FileManager.default.fileExists(atPath: checkedOutRoot.appendingPathComponent("ProjectA/main.txt").path))
+        let afterReinclude = try await sparseEngine.listRemoteChildren()
+        #expect(afterReinclude.checkedOut.contains("ProjectA"))
     }
 }

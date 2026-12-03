@@ -16,6 +16,7 @@ extension WorkingCopyEngine {
             let rawRoot = self.copy.localPath.standardizedFileURL.path + "/"
             var checkedOut: Set<String> = []
             for item in localInfos {
+                if item.depth?.lowercased() == "exclude" { continue }
                 let relative: String
                 if item.path.hasPrefix(root) {
                     relative = String(item.path.dropFirst(root.count))
