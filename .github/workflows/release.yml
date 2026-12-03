@@ -98,9 +98,10 @@ jobs:
               echo "Release $SVNDOCK_TAG is already published." >&2
               exit 1
             fi
-          else
-            gh release create "$SVNDOCK_TAG" --target "$GITHUB_SHA" --draft --generate-notes
+            # A draft left by a failed run may target an older commit.
+            gh release delete "$SVNDOCK_TAG" --yes
           fi
+          gh release create "$SVNDOCK_TAG" --target "$GITHUB_SHA" --draft --generate-notes
           gh release upload "$SVNDOCK_TAG" --clobber \
             "${archives[0]}" "$SVNDOCK_PACKAGE/SHA256SUMS" "$SVNDOCK_PACKAGE/package.json"
           gh release edit "$SVNDOCK_TAG" --draft=false
