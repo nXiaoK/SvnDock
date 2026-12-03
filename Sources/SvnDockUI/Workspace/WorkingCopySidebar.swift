@@ -228,6 +228,8 @@ struct WorkingCopySidebar: View {
         }
         Divider()
         CopyLocationActions(model: model, copy: copy, includeLocalPath: true)
+        Button(WorkspaceCopy.manageSparseChildren) { model.presentManagementSheet(.sparseChildren(copy.id)) }
+            .disabled(!model.canManageCopies || !copy.canManageSparseChildren)
         Divider()
         Button(WorkspaceCopy.rename) { model.presentManagementSheet(.rename(copy.id)) }
             .disabled(!model.canManageCopies)

@@ -58,6 +58,15 @@ public enum SVNXMLParser {
         return delegate.infos
     }
 
+    public static func parseList(_ data: Data) throws -> [SVNListEntry] {
+        let delegate = ListXMLDelegate()
+        try parse(data, delegate: delegate)
+        return delegate.entries.sorted { lhs, rhs in
+            if lhs.kind != rhs.kind { return lhs.kind == .directory }
+            return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+        }
+    }
+
     public static func parseLog(_ data: Data) throws -> [SVNLogEntry] {
         let delegate = LogXMLDelegate()
         try parse(data, delegate: delegate)
@@ -684,6 +693,60 @@ private final class BlameXMLDelegate: NSObject, XMLParserDelegate {
         case "date": date = dates.date(from: text.trimmingCharacters(in: .whitespacesAndNewlines))
         case "entry":
             if let number { lines.append(.init(number: number, revision: revision, author: author, date: date)) }
+        default: break
+        }
+        text = ""
+    }
+}
+
+private final class ListXMLDelegate: NSObject, XMLParserDelegate {
+    var entries: [SVNListEntry] = []
+    private let dates = SVNDateParser()
+    private var inEntry = false
+    private var kind: SVNNodeKind = .unknown
+    private var name: String?
+    private var size: Int64?
+    private var revision: Int?
+    private var author: String?
+    private var date: Date?
+    private var text = ""
+
+    func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
+                qualifiedName qName: String?, attributes attributesByName: [String: String] = [:]) {
+        text = ""
+        if elementName == "entry" {
+            inEntry = true
+            switch attributesByName["kind"] {
+            case "dir": kind = .directory
+            case "file": kind = .file
+            default: kind = .unknown
+            }
+            name = nil
+            size = nil
+            revision = nil
+            author = nil
+            date = nil
+        } else if inEntry, elementName == "commit" {
+            revision = attributesByName["revision"].flatMap(Int.init)
+        }
+    }
+
+    func parser(_ parser: XMLParser, foundCharacters string: String) {
+        if inEntry { text += string }
+    }
+
+    func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
+        guard inEntry else { return }
+        switch elementName {
+        case "name": name = text.nilIfEmpty
+        case "size": size = Int64(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        case "author": author = text.nilIfEmpty
+        case "date": date = dates.date(from: text.trimmingCharacters(in: .whitespacesAndNewlines))
+        case "entry":
+            if let name {
+                entries.append(SVNListEntry(name: name, kind: kind, size: size, revision: revision, author: author, date: date))
+            }
+            inEntry = false
         default: break
         }
         text = ""

@@ -179,6 +179,10 @@ struct MainWindow: View {
                                           if model.stopManaging(id) != nil { model.dismissManagementSheet() }
                                       }, dismiss: model.dismissManagementSheet)
             }
+        case .sparseChildren(let id):
+            if let copy = model.workingCopies.first(where: { $0.id == id }) {
+                SparseChildrenSheet(model: model, copy: copy)
+            }
         }
     }
 

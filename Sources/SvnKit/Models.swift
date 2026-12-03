@@ -415,6 +415,25 @@ public enum SVNDepth: String, Codable, Hashable, Sendable {
     case infinity
 }
 
+public struct SVNListEntry: Identifiable, Hashable, Codable, Sendable {
+    public var id: String { name }
+    public let name: String
+    public let kind: SVNNodeKind
+    public let size: Int64?
+    public let revision: Int?
+    public let author: String?
+    public let date: Date?
+
+    public init(name: String, kind: SVNNodeKind, size: Int64? = nil, revision: Int? = nil, author: String? = nil, date: Date? = nil) {
+        self.name = name
+        self.kind = kind
+        self.size = size
+        self.revision = revision
+        self.author = author
+        self.date = date
+    }
+}
+
 public enum SVNConflictChoice: String, Codable, Hashable, Sendable {
     case base
     case working

@@ -295,6 +295,28 @@ public final class WorkingCopyModel: Identifiable {
         while let task = write.task { await task.value }
     }
 
+    public var canManageSparseChildren: Bool { canUpdate && (updater is any SparseManaging) }
+
+    public func loadSparseChildren() async throws -> (items: [RepositoryChildItem], checkedOut: Set<String>) {
+        guard let sparse = updater as? any SparseManaging else {
+            throw SparseChildrenError.unsupported
+        }
+        do {
+            let result = try await sparse.listRemoteChildren()
+            return (result.entries.map(RepositoryChildItem.init), result.checkedOut)
+        } catch {
+            if let issue = CopyIssue(error: error, action: .update) { onIssue?(issue) }
+            throw error
+        }
+    }
+
+    @discardableResult
+    public func updateSparseChildren(include: [String], exclude: [String]) -> Task<Void, Never>? {
+        guard canManageSparseChildren, let sparse = updater as? any SparseManaging,
+              !include.isEmpty || !exclude.isEmpty else { return nil }
+        return startWrite(.update) { _ = await self.performSparseUpdate(include: include, exclude: exclude, sparse: sparse) }
+    }
+
     @discardableResult
     public func update(to revision: Int? = nil) -> Task<Void, Never>? {
         guard canUpdate, let updater, revision.map({ $0 >= 0 }) != false else { return nil }
@@ -530,6 +552,34 @@ public final class WorkingCopyModel: Identifiable {
         dismissUpdateResult()
         shownCommitSummary = summary
         return summary
+    }
+
+    private func performSparseUpdate(include: [String], exclude: [String], sparse: any SparseManaging) async -> Bool {
+        guard let progress = operation else { return false }
+        let id = UUID()
+        var updated = false
+        await activity.recordWrite(progress, stop: stopWrite) {
+            let result: Result<UpdateResult, any Error> = await write.transfer(activity: activity) { events in
+                do { return .success(try await sparse.updateSparseChildren(include: include, exclude: exclude, events: events)) }
+                catch { return .failure(error) }
+            }
+            let stopped = operation?.stage == .stopping
+            write.setStage(.refreshingAfterWrite, activity: activity)
+            _ = operationFinished(.update, result: result.map { _ in () })
+            await changes.refresh().value
+            switch result {
+            case .success(let result):
+                let report = await store.saveUpdateResult(result, id: id)
+                latestUpdate = report
+                updated = !stopped && changes.phase == .idle
+                return (.succeeded, .update(report))
+            case .failure(let error):
+                if error is CancellationError || (error as? SvnError)?.kind == .cancelled { return (.cancelled, nil) }
+                return (.failed, nil)
+            }
+        }
+        await waitForSavedState()
+        return updated
     }
 
     private func performUpdate(to revision: Int?, updater: any Updating) async -> Bool {

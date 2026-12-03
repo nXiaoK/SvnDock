@@ -24,6 +24,12 @@ protocol Updating: Sendable {
                 events: @escaping @Sendable (TransferEvent) -> Void) async throws -> UpdateResult
 }
 
+protocol SparseManaging: Sendable {
+    func listRemoteChildren() async throws -> (entries: [SVNListEntry], checkedOut: Set<String>)
+    func updateSparseChildren(include: [String], exclude: [String],
+                              events: @escaping @Sendable (TransferEvent) -> Void) async throws -> UpdateResult
+}
+
 public struct CommitLineEndingPreview: Sendable {
     let eligible: Set<ChangePath>
     let skipped: Set<ChangePath>

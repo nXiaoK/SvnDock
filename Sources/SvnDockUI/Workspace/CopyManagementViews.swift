@@ -42,6 +42,10 @@ struct CheckoutSheet: View {
     @State private var revisionText = ""
     @State private var depth: CopyCheckoutRequest.Depth = .infinity
     @State private var choosingDirectory = false
+    @State private var loadedChildren: [RepositoryChildItem]?
+    @State private var selectedChildren: Set<String> = []
+    @State private var loadingChildren = false
+    @State private var childrenError: String?
     @FocusState private var hasAddressFocus: Bool
 
     private var defaultDirectory: URL? { model.workspacePreferences.defaultCheckoutDirectory }
@@ -57,8 +61,11 @@ struct CheckoutSheet: View {
     private var request: CopyCheckoutRequest? {
         guard revisionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || revision != nil else { return nil }
         return CopyCheckoutRequest(repositoryAddress: address, destinationPath: destinationOverride,
-                                   defaultDirectory: defaultDirectory, revision: revision, depth: depth)
+                                   defaultDirectory: defaultDirectory, revision: revision, depth: depth,
+                                   selectedChildren: selectedChildren.sorted())
     }
+
+    private var trimmedAddress: String { address.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: DesignMetrics.medium) {
@@ -66,9 +73,14 @@ struct CheckoutSheet: View {
             Grid(alignment: .leading, horizontalSpacing: DesignMetrics.normal, verticalSpacing: DesignMetrics.small) {
                 GridRow {
                     Text("仓库地址")
-                    TextField("仓库地址", text: $address, prompt: Text("https://svn.example.test/project"))
-                        .labelsHidden().focused($hasAddressFocus)
-                        .accessibilityIdentifier("checkout-repository")
+                    HStack(spacing: DesignMetrics.small) {
+                        TextField("仓库地址", text: $address, prompt: Text("https://svn.example.test/project"))
+                            .labelsHidden().focused($hasAddressFocus)
+                            .accessibilityIdentifier("checkout-repository")
+                        Button("读取子项目") { Task { await loadChildren() } }
+                            .disabled(trimmedAddress.isEmpty || loadingChildren || !model.canManageCopies)
+                            .accessibilityIdentifier("checkout-load-children")
+                    }
                 }
                 GridRow {
                     Text("本地位置")
@@ -87,22 +99,43 @@ struct CheckoutSheet: View {
                 }
                 GridRow {
                     Text("深度")
-                    Picker("深度", selection: $depth) {
-                        ForEach(CopyCheckoutRequest.Depth.allCases, id: \.self) { depth in
-                            Text(title(depth)).tag(depth)
+                    if selectedChildren.isEmpty {
+                        Picker("深度", selection: $depth) {
+                            ForEach(CopyCheckoutRequest.Depth.allCases, id: \.self) { depth in
+                                Text(title(depth)).tag(depth)
+                            }
                         }
+                        .labelsHidden().accessibilityIdentifier("checkout-depth")
+                    } else {
+                        Text("稀疏检出：仅拉取已勾选的 \(selectedChildren.count) 个子项目")
+                            .font(DesignType.secondary)
+                            .foregroundStyle(.secondary)
                     }
-                    .labelsHidden().accessibilityIdentifier("checkout-depth")
                 }
             }
             .textFieldStyle(.roundedBorder)
             if !revisionText.isEmpty, revision == nil {
                 Text("请填写有效的修订号").font(DesignType.secondary).foregroundStyle(.secondary)
             }
+            if loadingChildren {
+                HStack(spacing: DesignMetrics.small) {
+                    ProgressView().controlSize(.small)
+                    Text("正在读取仓库子项目…").font(DesignType.secondary).foregroundStyle(.secondary)
+                }
+            } else if let childrenError {
+                Text(childrenError).font(DesignType.secondary).foregroundStyle(.red)
+            } else if let loadedChildren {
+                VStack(alignment: .leading, spacing: DesignMetrics.tight) {
+                    Text("选择要检出的子项目（不勾选则按上方深度检出）")
+                        .font(DesignType.secondary)
+                        .foregroundStyle(.secondary)
+                    SparseChildChecklistView(items: loadedChildren, selected: $selectedChildren, checkedOut: nil)
+                }
+            }
             HStack(spacing: DesignMetrics.small) {
                 Spacer()
                 Button("取消", action: model.dismissManagementSheet).keyboardShortcut(.cancelAction)
-                Button("检出") {
+                Button(selectedChildren.isEmpty ? "检出" : "稀疏检出 (\(selectedChildren.count) 项)") {
                     if let request, model.checkout(request) != nil { model.dismissManagementSheet() }
                 }
                 .keyboardShortcut(.defaultAction)
@@ -111,12 +144,30 @@ struct CheckoutSheet: View {
         }
         .font(DesignType.body)
         .padding(DesignMetrics.large)
-        .frame(width: DesignMetrics.contentMaximum)
+        .frame(width: loadedChildren == nil ? DesignMetrics.contentMaximum : 540)
         .accessibilityIdentifier("checkout-sheet")
         .onAppear { hasAddressFocus = true }
+        .onChange(of: address) { _, _ in
+            loadedChildren = nil
+            selectedChildren = []
+            childrenError = nil
+        }
         .fileImporter(isPresented: $choosingDirectory, allowedContentTypes: [.folder]) { result in
             if case let .success(url) = result { destinationOverride = url.path }
         }
+    }
+
+    @MainActor
+    private func loadChildren() async {
+        loadingChildren = true
+        childrenError = nil
+        do {
+            loadedChildren = try await model.listRepositoryChildren(at: address, revision: revision)
+            selectedChildren = []
+        } catch {
+            childrenError = error.localizedDescription
+        }
+        loadingChildren = false
     }
 
     private func title(_ depth: CopyCheckoutRequest.Depth) -> String {

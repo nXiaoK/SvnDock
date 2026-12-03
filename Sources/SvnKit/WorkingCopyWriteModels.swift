@@ -209,11 +209,14 @@ public struct CheckoutRequest: Sendable {
     public let destination: URL
     public let revision: RevisionSpec
     public let depth: SVNDepth
+    public let selectedChildren: [String]
 
-    public init(repository: URL, destination: URL, revision: RevisionSpec = .head, depth: SVNDepth = .infinity) {
+    public init(repository: URL, destination: URL, revision: RevisionSpec = .head, depth: SVNDepth = .infinity,
+                selectedChildren: [String] = []) {
         self.repository = repository
         self.destination = destination
         self.revision = revision
         self.depth = depth
+        self.selectedChildren = selectedChildren
     }
 }
