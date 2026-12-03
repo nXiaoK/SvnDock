@@ -72,7 +72,8 @@ struct RevisionDetailPane: View {
             ComparePane(copy: copy, app: app,
                         context: .history(before: before, after: after, workingCopy: model.usesWorkingCopy),
                         modelOverride: detailOverride?.compare,
-                        historyFileOverride: detailOverride != nil ? file : nil)
+                        historyFileOverride: detailOverride != nil ? file : nil,
+                        detailOverride: detailOverride)
         } else {
             EmptyState("选择文件以查看修订差异", symbol: "arrow.left.and.right.text.vertical")
         }

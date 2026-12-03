@@ -49,7 +49,7 @@ final class DiffInspectorWindows {
         let fileName = (file.path.value as NSString).lastPathComponent
         let title = "\(fileName) (\(rangeLabel)) — \(copy.name)"
         let content = StandaloneFileCompareWindowView(copy: copy, app: app, compare: compare,
-                                                      context: context, historyFile: file)
+                                                      context: context, historyFile: file, detail: detail)
         present(key: key, title: title, rootView: content)
     }
 
@@ -160,10 +160,11 @@ struct StandaloneFileCompareWindowView: View {
     let compare: CompareModel
     let context: CompareContext
     let historyFile: RevisionFileChange?
+    var detail: RevisionDetailModel?
 
     var body: some View {
         ComparePane(copy: copy, app: app, context: context,
-                    modelOverride: compare, historyFileOverride: historyFile)
+                    modelOverride: compare, historyFileOverride: historyFile, detailOverride: detail)
             .designTheme(app.workspacePreferences)
             .onChange(of: app.comparisonOptions) { _, options in
                 compare.apply(options)

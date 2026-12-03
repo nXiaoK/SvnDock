@@ -33,6 +33,7 @@ struct ComparePane: View {
     var context: CompareContext = .changes
     var modelOverride: CompareModel?
     var historyFileOverride: RevisionFileChange?
+    var detailOverride: RevisionDetailModel?
     private var model: CompareModel {
         if let modelOverride { return modelOverride }
         switch context {
@@ -41,10 +42,11 @@ struct ComparePane: View {
         case .history: return copy.history.detail.compare
         }
     }
+    private var revisionDetail: RevisionDetailModel { detailOverride ?? copy.history.detail }
     private var isLocalComparison: Bool { context == .changes }
     private var historyFile: RevisionFileChange? {
         if let historyFileOverride { return historyFileOverride }
-        if case .history = context { return copy.history.detail.selectedFile }
+        if case .history = context { return revisionDetail.selectedFile }
         return nil
     }
     private var options: ComparisonOptions { app.comparisonOptions }
@@ -300,10 +302,10 @@ struct ComparePane: View {
                 if model.display != nil { model.copyPatch(WorkspaceCopy.copyToPasteboard) }
             }
             .disabled(!model.canCopyPatch)
-        } else if historyFile != nil, copy.history.detail.entry?.revision != nil {
+        } else if historyFile != nil, revisionDetail.entry?.revision != nil {
             Divider()
-            Button("复制修订补丁") { copy.history.detail.copyPatch(WorkspaceCopy.copyToPasteboard) }
-                .disabled(!copy.history.detail.canCopyPatch)
+            Button("复制修订补丁") { revisionDetail.copyPatch(WorkspaceCopy.copyToPasteboard) }
+                .disabled(!revisionDetail.canCopyPatch)
         }
     }
 
