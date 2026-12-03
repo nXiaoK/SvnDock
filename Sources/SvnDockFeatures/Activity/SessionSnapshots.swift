@@ -66,14 +66,7 @@ actor SessionSnapshotStore {
             let names = (try? manager.contentsOfDirectory(atPath: baseURL.path)) ?? []
             for name in names where name != currentSession {
                 let dir = baseURL.appendingPathComponent(name, isDirectory: true)
-                let manifest = dir.appendingPathComponent(Self.externalContainersFile)
-                if let data = try? Data(contentsOf: manifest),
-                   let paths = try? JSONDecoder().decode([String].self, from: data) {
-                    for path in paths {
-                        try? manager.removeItem(atPath: path)
-                    }
-                }
-                try? manager.removeItem(at: dir)
+                Self.cleanupSessionDirectory(dir, externalPaths: nil, manager: manager)
             }
         }
     }
@@ -125,13 +118,12 @@ actor SessionSnapshotStore {
     }
 
     func discardAll() async {
-        let targets = entries.values.compactMap(\.container) + [sessionDirectory]
+        let externalPaths = entries.values.compactMap { $0.container?.path }
+        let dir = sessionDirectory
         entries.removeAll()
         order.removeAll()
         await Self.runOffPool {
-            for target in targets {
-                try? FileManager.default.removeItem(at: target)
-            }
+            Self.cleanupSessionDirectory(dir, externalPaths: externalPaths, manager: FileManager.default)
         }
     }
 
@@ -150,6 +142,44 @@ actor SessionSnapshotStore {
                 continuation.resume()
             }
         }
+    }
+
+    private nonisolated static func cleanupSessionDirectory(_ dir: URL, externalPaths: [String]?, manager: FileManager) {
+        let manifest = dir.appendingPathComponent(externalContainersFile)
+        let manifestPaths = (try? Data(contentsOf: manifest)).flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
+        let candidates = Array(Set((externalPaths ?? []) + manifestPaths))
+        var remaining: [String] = []
+        for path in candidates {
+            guard isVolumeMounted(for: path, manager: manager) else {
+                remaining.append(path)
+                continue
+            }
+            try? manager.removeItem(atPath: path)
+            if manager.fileExists(atPath: path) {
+                remaining.append(path)
+            }
+        }
+        if remaining.isEmpty {
+            try? manager.removeItem(at: dir)
+            return
+        }
+        if let children = try? manager.contentsOfDirectory(atPath: dir.path) {
+            for name in children where name != externalContainersFile {
+                try? manager.removeItem(at: dir.appendingPathComponent(name))
+            }
+        }
+        if let data = try? JSONEncoder().encode(remaining) {
+            try? data.write(to: manifest, options: .atomic)
+        }
+    }
+
+    private nonisolated static func isVolumeMounted(for path: String, manager: FileManager) -> Bool {
+        guard path.hasPrefix("/Volumes/") else { return true }
+        let rest = path.dropFirst("/Volumes/".count)
+        guard let volumeName = rest.split(separator: "/", maxSplits: 1).first, !volumeName.isEmpty else {
+            return true
+        }
+        return manager.fileExists(atPath: "/Volumes/\(volumeName)")
     }
 
     private func recordExternalContainer(_ path: String) {
