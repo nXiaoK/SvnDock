@@ -234,6 +234,35 @@ struct WorkingCopyEngineWriteTests {
                 == "incoming b.txt\n")
     }
 
+    @Test func refusesToKeepLocalObstructionsWhoseNodeKindsDiffer() async throws {
+        let fixture = try await Sandbox().fixture(.incoming)
+        let engine = try makeWriteEngine(fixture)
+        let other = fixture.root.appendingPathComponent("other", isDirectory: true)
+        let kinds = other.appendingPathComponent("kinds", isDirectory: true)
+        try FileManager.default.createDirectory(at: kinds.appendingPathComponent("sub"), withIntermediateDirectories: true)
+        try Data("incoming f\n".utf8).write(to: kinds.appendingPathComponent("f"))
+        try Data("incoming g\n".utf8).write(to: kinds.appendingPathComponent("sub/g"))
+        _ = try await fixture.sandbox.svn(["add", "-q", "--", "kinds"], in: other)
+        _ = try await fixture.sandbox.svn(["commit", "-q", "-m", "incoming kinds", "--", "kinds"], in: other)
+        let local = fixture.workingCopy.appendingPathComponent("kinds", isDirectory: true)
+        try FileManager.default.createDirectory(at: local.appendingPathComponent("f"), withIntermediateDirectories: true)
+        try Data("local inside f\n".utf8).write(to: local.appendingPathComponent("f/x"))
+        try Data("local sub\n".utf8).write(to: local.appendingPathComponent("sub"))
+        let path = try RelativePath("kinds")
+
+        _ = try await engine.update(to: .head)
+        guard case let .tree(snapshot) = try await engine.conflictForResolution(at: path) else {
+            Issue.record("Expected a tree conflict"); return
+        }
+        #expect(snapshot.isLocalObstruction)
+        await withSvnError(.conflicted) { try await engine.resolve(.init(path: path, choice: .tree(snapshot, .keepLocalOverIncoming))) }
+        let entries = try await engine.status().entries
+        #expect(entries.contains { $0.relativePath == path && $0.isTreeConflicted })
+        #expect(!entries.contains { $0.relativePath?.value.contains(".svndock-local-") == true })
+        #expect(try String(contentsOf: local.appendingPathComponent("f/x"), encoding: .utf8) == "local inside f\n")
+        #expect(try String(contentsOf: local.appendingPathComponent("sub"), encoding: .utf8) == "local sub\n")
+    }
+
     @Test func reportsNodesThatUpdateSkipsWhileTheyRemainConflicted() async throws {
         let fixture = try await Sandbox().fixture(.incoming)
         let engine = try makeWriteEngine(fixture)

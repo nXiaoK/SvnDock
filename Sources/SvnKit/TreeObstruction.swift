@@ -12,6 +12,10 @@ extension WorkingCopyEngine {
         let parent = try ObstructionDirectory(root: copy.localPath, components: components.dropLast())
         defer { parent.close() }
         try parent.rejectNestedWorkingCopy(name, path: path)
+        let incoming = try await incomingKinds(below: path)
+        guard try parent.fits(name, path: path.value, incoming: incoming) else {
+            throw SvnError(kind: .conflicted, paths: [path], detail: "local and incoming node kinds differ")
+        }
         let aside = ".svndock-local-" + UUID().uuidString
         guard renameatx_np(parent.descriptor, name, parent.descriptor, aside, UInt32(RENAME_EXCL)) == 0
         else { throw changed }
@@ -30,6 +34,19 @@ extension WorkingCopyEngine {
             throw SvnError(kind: .changedOnDisk, paths: [path, asidePath],
                            detail: "local content kept beside the restored node")
         }
+    }
+}
+
+extension WorkingCopyEngine {
+    /// Node kinds the update recorded for the incoming addition, keyed by working copy relative path.
+    fileprivate func incomingKinds(below path: RelativePath) async throws -> [String: SVNNodeKind] {
+        let root = Self.physicalPath(copy.localPath) + "/"
+        var kinds: [String: SVNNodeKind] = [:]
+        for info in try await client.info(at: [path], in: copy, depth: .infinity) {
+            let key = info.path.hasPrefix(root) ? String(info.path.dropFirst(root.count)) : info.path
+            kinds[key] = info.kind
+        }
+        return kinds
     }
 }
 
@@ -75,6 +92,26 @@ private struct ObstructionDirectory {
             if try directory.containsAdministrativeArea() { return true }
         }
         return false
+    }
+
+    /// Whether every local entry below `name` can be laid over the incoming node without leaving anything behind.
+    func fits(_ name: String, path: String, incoming: [String: SVNNodeKind]) throws -> Bool {
+        let local = kind(name)
+        switch incoming[path] {
+        case nil: return true
+        case .file: return local == S_IFREG
+        case .directory:
+            guard local == S_IFDIR else { return false }
+            let child = openat(descriptor, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard child >= 0 else { return false }
+            let directory = ObstructionDirectory(descriptor: child)
+            defer { directory.close() }
+            for (entry, _) in try directory.entries() where !(try directory.fits(entry, path: path + "/" + entry, incoming: incoming)) {
+                return false
+            }
+            return true
+        case .unknown: return false
+        }
     }
 
     /// Moves `source` onto `target`. Returns false when some entry had to stay in `source`.
