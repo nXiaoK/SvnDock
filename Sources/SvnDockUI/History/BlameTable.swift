@@ -7,18 +7,19 @@ struct BlameTable: NSViewRepresentable {
     let contentID: UUID
     let options: ComparisonOptions
     let follow: (BlameRow) -> Void
+    @Environment(\.svndockTheme) private var theme
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> BlameScrollView { context.coordinator.makeScrollView() }
 
     func updateNSView(_ scroll: BlameScrollView, context: Context) {
-        context.coordinator.update(rows, id: contentID, options: options, follow: follow)
+        context.coordinator.update(rows, id: contentID, options: options, theme: theme, follow: follow)
     }
 
     @MainActor
     final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
-        @Environment(\.svndockTheme) private var theme
+        private var theme = DesignTheme.native
         private var rows: [BlameRow] = []
         private var id: UUID?
         private var options = ComparisonOptions()
@@ -61,10 +62,12 @@ struct BlameTable: NSViewRepresentable {
             return scroll
         }
 
-        func update(_ rows: [BlameRow], id: UUID, options: ComparisonOptions, follow: @escaping (BlameRow) -> Void) {
+        func update(_ rows: [BlameRow], id: UUID, options: ComparisonOptions, theme: DesignTheme,
+                    follow: @escaping (BlameRow) -> Void) {
             self.follow = follow
-            guard self.id != id || self.options != options, let scroll else { return }
+            guard self.id != id || self.options != options || self.theme != theme, let scroll else { return }
             self.id = id
+            self.theme = theme
             self.options = options
             self.rows = rows
             if let table = scroll.documentView as? NSTableView {

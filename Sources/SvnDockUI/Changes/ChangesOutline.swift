@@ -45,6 +45,7 @@ struct ChangesOutline: NSViewRepresentable {
         private var phase: ChangesModel.Phase = .idle
         private var checksEnabled = true
         private var increasedContrast: Bool?
+        private var themeChanged = false
         private var appliedSelection: Set<ChangePath> = []
         private var appliedExpansion: [ChangeNodeID: Bool] = [:]
         private var updating = false
@@ -106,6 +107,7 @@ struct ChangesOutline: NSViewRepresentable {
         }
 
         func apply(_ theme: DesignTheme) {
+            themeChanged = themeChanged || self.theme != theme
             self.theme = theme
             outline?.applyDesignTheme(theme)
         }
@@ -143,6 +145,8 @@ struct ChangesOutline: NSViewRepresentable {
 
             let classificationChanged = (self.phase == .classifying) != (phase == .classifying)
             let presentationChanged = self.checksEnabled != checksEnabled || self.increasedContrast != increasedContrast
+                || themeChanged
+            themeChanged = false
             self.checksEnabled = checksEnabled
             self.increasedContrast = increasedContrast
             self.phase = phase
@@ -326,7 +330,7 @@ struct ChangesOutline: NSViewRepresentable {
             return OutlineCellContent(content: item.content, phase: phase, selected: selected, flat: flat,
                                       toggle: toggle, quickActions: actions,
                                       resolveInOrder: { [weak copy] in copy?.resolveConflictsInOrder() },
-                                      increasedContrast: increasedContrast)
+                                      increasedContrast: increasedContrast, theme: theme)
         }
 
         private func isRequiredLeaf(_ item: Item) -> Bool {
