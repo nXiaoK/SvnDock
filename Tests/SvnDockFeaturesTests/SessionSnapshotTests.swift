@@ -80,6 +80,27 @@ struct SessionSnapshotTests {
         #expect(!FileManager.default.fileExists(atPath: externalContainer.path))
     }
 
+    @Test func retainsExternalContainerManifestWhenVolumeIsUnmounted() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("SvnDock-SnapUnmounted-\(UUID().uuidString)", isDirectory: true)
+        let snapshotsBase = root.appendingPathComponent("Snapshots", isDirectory: true)
+        let earlierSession = snapshotsBase.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let localClone = earlierSession.appendingPathComponent("local-clone", isDirectory: true)
+        try FileManager.default.createDirectory(at: localClone, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let unmountedPath = "/Volumes/SvnDock-Unmounted-\(UUID().uuidString)/container"
+        let manifest = earlierSession.appendingPathComponent("external-containers.json")
+        try JSONEncoder().encode([unmountedPath]).write(to: manifest)
+
+        let store = SessionSnapshotStore(base: snapshotsBase)
+        await store.purgeEarlierSessions()
+        #expect(!FileManager.default.fileExists(atPath: localClone.path))
+        #expect(FileManager.default.fileExists(atPath: manifest.path))
+        let retained = try JSONDecoder().decode([String].self, from: Data(contentsOf: manifest))
+        #expect(retained == [unmountedPath])
+    }
+
     @Test func restoresRevisionsAndConflictsFromBeforeAnUpdate() async throws {
         let fixture = try await Sandbox().fixture(.incoming)
         let app = try await writeFixtureApp([fixture])
