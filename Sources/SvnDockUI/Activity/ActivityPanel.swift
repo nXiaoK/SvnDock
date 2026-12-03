@@ -47,7 +47,7 @@ struct ActivityPanel: View {
                     .buttonStyle(.borderless).foregroundStyle(.secondary)
             }
             .padding(DesignMetrics.normal)
-            Divider()
+            Rectangle().fill(theme.line).frame(height: 1)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: DesignMetrics.normal) {
                     if !center.running.isEmpty {
@@ -66,7 +66,7 @@ struct ActivityPanel: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(height: DesignMetrics.activityListHeight)
-            Divider()
+            Rectangle().fill(theme.line).frame(height: 1)
             HStack {
                 if exportFailed { Text("无法导出诊断").foregroundStyle(.secondary) }
                 Spacer()
@@ -77,9 +77,16 @@ struct ActivityPanel: View {
             .padding(DesignMetrics.normal)
         }
         .frame(width: DesignMetrics.activityPanelWidth)
-        .background(.regularMaterial, in: .rect(cornerRadius: DesignMetrics.cardRadius))
-        .overlay(RoundedRectangle(cornerRadius: DesignMetrics.cardRadius).strokeBorder(DesignColor.separator))
-        .shadow(color: DesignColor.panelShadow, radius: DesignMetrics.controlRadius, y: DesignMetrics.tight)
+        .background {
+            if theme.isNative {
+                RoundedRectangle(cornerRadius: DesignMetrics.cardRadius).fill(.regularMaterial)
+            } else {
+                RoundedRectangle(cornerRadius: theme.cardRadius)
+                    .fill(theme.kind == .raycast ? theme.surface2 : theme.canvas)
+            }
+        }
+        .overlay(RoundedRectangle(cornerRadius: theme.cardRadius).strokeBorder(theme.lineStrong))
+        .shadow(color: DesignColor.panelShadow, radius: theme.isNative ? DesignMetrics.controlRadius : 20, y: DesignMetrics.tight)
         .accessibilityIdentifier("activity-panel")
         .confirmationDialog(ActivityCopy.restoreTitle, isPresented: Binding(get: { pendingRestore != nil },
                                                                            set: { if !$0 { pendingRestore = nil } }),
@@ -96,7 +103,9 @@ struct ActivityPanel: View {
     }
 
     private func groupTitle(_ title: String) -> some View {
-        Text(title).font(DesignType.secondaryHeading).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
+        Text(title).font(theme.eyebrowFont)
+            .tracking(theme.usesMonoEyebrow ? 0.5 : 0)
+            .foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
     }
 
     private func progress(_ activity: ActivityProgress) -> some View {
@@ -153,20 +162,52 @@ struct ActivityPanel: View {
             .font(DesignType.monospacedSecondary)
             .padding(DesignMetrics.small)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(theme.paneChrome, in: .rect(cornerRadius: DesignMetrics.controlRadius))
+            .background(theme.paneChrome, in: .rect(cornerRadius: theme.controlRadius))
+            .overlay {
+                if !theme.isNative {
+                    RoundedRectangle(cornerRadius: theme.controlRadius).strokeBorder(theme.line, lineWidth: 1)
+                }
+            }
         } label: {
             ActivityRecordLabel(record: item, includeCopy: true)
+        }
+        .padding(.leading, theme.usesTimelineActivity ? 14 : 0)
+        .overlay(alignment: .leading) {
+            if theme.usesTimelineActivity {
+                Rectangle()
+                    .fill(theme.line)
+                    .frame(width: 1)
+                    .padding(.leading, 10)
+            }
         }
     }
 }
 
 struct ActivityRecordLabel: View {
+    @Environment(\.svndockTheme) private var theme
+    @Environment(\.colorScheme) private var appearance
+    @UsesIncreasedContrast private var increasedContrast
     let record: ActivityRecord
     var includeCopy = false
 
     var body: some View {
         HStack(spacing: DesignMetrics.small) {
-            Image(systemName: ActivityCopy.icon(record.result)).foregroundStyle(.secondary).accessibilityHidden(true)
+            if theme.isNative {
+                Image(systemName: ActivityCopy.icon(record.result)).foregroundStyle(.secondary).accessibilityHidden(true)
+            } else {
+                let badge = statusPalette
+                Image(systemName: ActivityCopy.icon(record.result))
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(badge.foreground)
+                    .frame(width: 22, height: 22)
+                    .background(badge.background, in: Circle())
+                    .overlay {
+                        if theme.usesTimelineActivity {
+                            Circle().strokeBorder(theme.canvas, lineWidth: 2)
+                        }
+                    }
+                    .accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: DesignMetrics.groupSpacing) {
                 Text(ActivityCopy.label(record)).font(DesignType.rowTitle)
                 if includeCopy || ActivityCopy.note(record) != nil {
@@ -181,6 +222,15 @@ struct ActivityRecordLabel: View {
         }
         .font(DesignType.secondary)
         .accessibilityElement(children: .combine)
+    }
+
+    private var statusPalette: DesignColor.Palette {
+        let dark = appearance == .dark
+        switch record.result {
+        case .succeeded: return DesignColor.badge(.added, dark: dark, increased: increasedContrast)
+        case .failed: return DesignColor.badge(.deleted, dark: dark, increased: increasedContrast)
+        case .cancelled: return DesignColor.badge(.modified, dark: dark, increased: increasedContrast)
+        }
     }
 }
 

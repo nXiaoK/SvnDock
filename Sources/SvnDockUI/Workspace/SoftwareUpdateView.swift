@@ -91,6 +91,7 @@ struct SoftwareUpdateView: View {
         .font(DesignType.body)
         .padding(DesignMetrics.large)
         .frame(width: DesignMetrics.contentMaximum, alignment: .leading)
+        .background(theme.isNative ? Color.clear : theme.canvas)
         .accessibilityIdentifier("software-update")
         .task(id: checkAttempt) {
             if checkAttempt > 0 || model.phase == .idle { await model.check() }

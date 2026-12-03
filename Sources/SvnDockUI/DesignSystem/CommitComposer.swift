@@ -48,11 +48,13 @@ struct CommitComposer: View {
         .font(DesignType.body)
         .frame(minHeight: DesignMetrics.composerMinimumHeight)
         .background(theme.canvas)
-        .overlay(alignment: .top) { Divider().allowsHitTesting(false) }
+        .overlay(alignment: .top) { Rectangle().fill(theme.line).frame(height: 1).allowsHitTesting(false) }
     }
 
     private var editor: some View {
-        ZStack(alignment: .topLeading) {
+        let radius = theme.isNative ? DesignMetrics.controlRadius : theme.cardRadius
+        let fill = theme.isNative ? theme.canvas : theme.surface2
+        return ZStack(alignment: .topLeading) {
             CommitMessageEditor(message: $message, focused: $editorFocused, editable: isEditable,
                                 focusRequest: focusRequest, didFocus: didFocus)
             if message.isEmpty {
@@ -64,11 +66,11 @@ struct CommitComposer: View {
             }
         }
         .frame(height: clamped(editorHeight - dragOffset))
-        .background(theme.canvas, in: .rect(cornerRadius: DesignMetrics.controlRadius))
-        .clipShape(.rect(cornerRadius: DesignMetrics.controlRadius))
+        .background(fill, in: .rect(cornerRadius: radius))
+        .clipShape(.rect(cornerRadius: radius))
         .overlay {
-            RoundedRectangle(cornerRadius: DesignMetrics.controlRadius)
-                .strokeBorder(editorFocused ? theme.accent : DesignColor.separator)
+            RoundedRectangle(cornerRadius: radius)
+                .strokeBorder(editorFocused ? (theme.kind == .raycast ? theme.highlight : theme.accent) : theme.line)
                 .allowsHitTesting(false)
         }
     }
@@ -180,20 +182,35 @@ struct CommitComposer: View {
             .fixedSize()
     }
 
+    @ViewBuilder
     private var submitButton: some View {
         let title = "提交 \(DesignFormat.count(checkedCount)) 个文件"
-        return Button(action: commit) {
-            HStack(spacing: DesignMetrics.tight) {
-                Text(title)
-                Text("⌘↩").font(DesignType.secondary).accessibilityHidden(true)
+        if theme.isNative {
+            Button(action: commit) {
+                HStack(spacing: DesignMetrics.tight) {
+                    Text(title)
+                    Text("⌘↩").font(DesignType.secondary).accessibilityHidden(true)
+                }
             }
+            .buttonStyle(.borderedProminent)
+            .tint(theme.accent)
+            .fixedSize()
+            .disabled(disabledReason != nil)
+            .accessibilityLabel(title)
+            .accessibilityIdentifier("submit-commit")
+        } else {
+            Button(action: commit) {
+                HStack(spacing: 6) {
+                    Text(title)
+                    Keycap("⌘↩", onAccent: true)
+                }
+            }
+            .buttonStyle(.themedPrimary)
+            .fixedSize()
+            .disabled(disabledReason != nil)
+            .accessibilityLabel(title)
+            .accessibilityIdentifier("submit-commit")
         }
-        .buttonStyle(.borderedProminent)
-        .tint(theme.accent)
-        .fixedSize()
-        .disabled(disabledReason != nil)
-        .accessibilityLabel(title)
-        .accessibilityIdentifier("submit-commit")
     }
 
     private func clamped(_ height: CGFloat) -> CGFloat {

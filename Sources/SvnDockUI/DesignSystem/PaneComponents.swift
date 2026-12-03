@@ -39,7 +39,7 @@ struct PaneHeader<Trailing: View>: View {
         .padding(.horizontal, DesignMetrics.normal)
         .frame(height: kind == .pane ? DesignMetrics.toolbarHeight : DesignMetrics.fileHeaderHeight)
         .background(theme.canvas)
-        .overlay(alignment: .bottom) { Divider() }
+        .overlay(alignment: .bottom) { Rectangle().fill(theme.line).frame(height: 1) }
     }
 }
 
@@ -199,7 +199,7 @@ struct Footer: View {
         .foregroundStyle(.secondary)
         .frame(height: DesignMetrics.footerHeight)
         .background(theme.paneChrome)
-        .overlay(alignment: .top) { Divider() }
+        .overlay(alignment: .top) { Rectangle().fill(theme.line).frame(height: 1) }
     }
 
     private func side(_ items: [String]) -> some View {

@@ -35,6 +35,7 @@ struct StatusBadge: View {
     let kind: Kind
     var selected: Bool
 
+    @Environment(\.svndockTheme) private var theme
     @Environment(\.colorScheme) private var appearance
     @UsesIncreasedContrast private var increasedContrast
 
@@ -45,12 +46,22 @@ struct StatusBadge: View {
 
     var body: some View {
         let palette = DesignColor.badge(kind, dark: appearance == .dark, increased: increasedContrast)
+        let invert = selected && !theme.usesSoftSelection
+        let radius: CGFloat = theme.isNative || theme.usesOutlinedBadges ? DesignMetrics.smallRadius : 5
         Text(kind.letter)
             .font(DesignType.badge)
-            .foregroundStyle(selected ? DesignColor.selectedLabel : palette.foreground)
+            .foregroundStyle(invert ? DesignColor.selectedLabel : (theme.usesOutlinedBadges && kind == .conflict ? palette.background : palette.foreground))
             .frame(width: DesignMetrics.badgeSize, height: DesignMetrics.badgeSize)
-            .background(selected ? DesignColor.selectedBadge : palette.background,
-                        in: .rect(cornerRadius: DesignMetrics.smallRadius))
+            .background(
+                invert ? DesignColor.selectedBadge : (theme.usesOutlinedBadges ? .clear : palette.background),
+                in: .rect(cornerRadius: radius)
+            )
+            .overlay {
+                if theme.usesOutlinedBadges && !invert {
+                    RoundedRectangle(cornerRadius: radius)
+                        .strokeBorder(kind == .conflict ? palette.background : palette.foreground, lineWidth: 1)
+                }
+            }
             .help(kind.title)
             .accessibilityLabel(kind.title)
     }
@@ -76,14 +87,18 @@ struct CountPill: View {
                 Text("—").foregroundStyle(.secondary).accessibilityLabel("没有实际变更")
             case .count(let count):
                 pill(text: DesignFormat.count(count), label: "\(DesignFormat.count(count)) 个实际变更",
-                     foreground: .secondary, background: DesignColor.neutralPill)
+                     foreground: .secondary, background: theme.isNative ? DesignColor.neutralPill : theme.surface3)
             case .conflict(let count):
                 let palette = DesignColor.badge(.conflict, dark: appearance == .dark, increased: increasedContrast)
                 pill(text: DesignFormat.count(count), label: "\(DesignFormat.count(count)) 个冲突",
-                     icon: "exclamationmark.triangle", foreground: palette.foreground, background: palette.background)
+                     icon: "exclamationmark.triangle",
+                     foreground: theme.isNative ? palette.foreground : palette.background,
+                     background: theme.isNative ? palette.background : palette.background.opacity(0.16))
             case .incoming(let count):
                 pill(text: DesignFormat.count(count), label: "\(DesignFormat.count(count)) 个传入更改",
-                     icon: "arrow.down", foreground: theme.accent, background: theme.incomingFill)
+                     icon: "arrow.down",
+                     foreground: theme.kind == .linear || theme.isNative ? theme.accent : .primary,
+                     background: theme.incomingFill)
             case .unread:
                 DesignIcon("circle", label: "尚未读取").font(DesignType.secondary)
             case .working:
@@ -106,7 +121,7 @@ struct CountPill: View {
         .foregroundStyle(foreground)
         .padding(.horizontal, DesignMetrics.pillInset)
         .frame(height: DesignMetrics.pillHeight)
-        .background(background, in: Capsule())
+        .background(background, in: .rect(cornerRadius: theme.usesSquarePills ? DesignMetrics.smallRadius : DesignMetrics.pillHeight / 2))
         .fixedSize()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
@@ -162,6 +177,7 @@ struct LineStatistics: Equatable {
 }
 
 struct LineStatisticsLabel: View {
+    @Environment(\.svndockTheme) private var theme
     let statistics: LineStatistics
     var selected = false
 
@@ -186,7 +202,7 @@ struct LineStatisticsLabel: View {
     }
 
     private func color(_ kind: StatusBadge.Kind) -> Color {
-        selected ? DesignColor.selectedSecondary :
+        selected && !theme.usesSoftSelection ? DesignColor.selectedSecondary :
             DesignColor.badge(kind, dark: appearance == .dark, increased: increasedContrast).foreground
     }
 }
@@ -237,6 +253,7 @@ struct CommitCheckbox: NSViewRepresentable {
 }
 
 struct SectionHeader: View {
+    @Environment(\.svndockTheme) private var theme
     let title: String
     let count: Int
     var check: CheckState = .unavailable
@@ -266,7 +283,8 @@ struct SectionHeader: View {
                     .disabled(toggle == nil)
                     .frame(width: DesignMetrics.checkSize, height: DesignMetrics.checkSize)
             }
-            Text(title).font(DesignType.secondaryHeading)
+            Text(title).font(theme.eyebrowFont)
+                .tracking(theme.usesMonoEyebrow ? 0.5 : 0)
                 .foregroundStyle(conflict ? conflictTitle : .secondary)
                 .accessibilityAddTraits(.isHeader)
             Text(DesignFormat.count(count))
@@ -332,7 +350,7 @@ struct FileRow: View {
                 .accessibilityHidden(true)
             Text(name)
                 .font(DesignType.body)
-                .foregroundStyle(selected ? DesignColor.selectedLabel : .primary)
+                .foregroundStyle(invertSelection ? DesignColor.selectedLabel : .primary)
                 .truncationMode(.middle)
                 .layoutPriority(1)
             if !directory.isEmpty {
@@ -348,7 +366,7 @@ struct FileRow: View {
                     Button(action.title, action: action.perform)
                         .buttonStyle(.borderless)
                         .font(DesignType.secondary)
-                        .foregroundStyle(selected ? DesignColor.selectedLabel : theme.accent)
+                        .foregroundStyle(invertSelection ? DesignColor.selectedLabel : theme.linkColor)
                         .fixedSize()
                 }
             }
@@ -358,21 +376,22 @@ struct FileRow: View {
             if let status { StatusBadge(status, selected: selected) }
         }
         .lineLimit(1)
-        .frame(height: DesignMetrics.fileRowHeight)
+        .frame(height: theme.fileRowHeight)
         .contentShape(Rectangle())
         .onHover { if !quickActions.isEmpty || hovering { hovering = $0 } }
         .accessibilityElement(children: .contain)
         .help(directory.isEmpty ? name : directory + "/" + name)
     }
 
-    private var secondary: Color { selected ? DesignColor.selectedSecondary : .secondary }
+    private var invertSelection: Bool { selected && !theme.usesSoftSelection }
+    private var secondary: Color { invertSelection ? DesignColor.selectedSecondary : .secondary }
 
     private func tag(_ title: String) -> some View {
         Text(title)
             .font(DesignType.secondary)
             .foregroundStyle(secondary)
             .padding(.horizontal, DesignMetrics.tight)
-            .background(selected ? DesignColor.selectedBadge : DesignColor.neutralPill,
+            .background(invertSelection ? DesignColor.selectedBadge : (theme.isNative ? DesignColor.neutralPill : theme.surface3),
                         in: .rect(cornerRadius: DesignMetrics.smallRadius))
             .fixedSize()
     }

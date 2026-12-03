@@ -105,9 +105,9 @@ struct OverviewPane: View {
             }
             .padding(.horizontal, DesignMetrics.normal)
             .frame(maxWidth: .infinity, minHeight: DesignMetrics.overviewCardHeight, alignment: .leading)
-            .background(theme.paneChrome, in: .rect(cornerRadius: DesignMetrics.cardRadius))
+            .background(theme.paneChrome, in: .rect(cornerRadius: theme.cardRadius))
             .overlay {
-                RoundedRectangle(cornerRadius: DesignMetrics.cardRadius).strokeBorder(DesignColor.separator)
+                RoundedRectangle(cornerRadius: theme.cardRadius).strokeBorder(theme.line)
             }
         }
         .buttonStyle(.plain)
