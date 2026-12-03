@@ -30,6 +30,8 @@ struct ActivityToolbarIcon: View {
 
 struct ActivityPanel: View {
     @Environment(\.svndockTheme) private var theme
+    @Environment(\.colorScheme) private var appearance
+    @UsesIncreasedContrast private var increasedContrast
     let center: ActivityCenter
     var openUpdate: ((ActivityRecord) -> Void)?
     var canRestore: (ActivityRecord) -> Bool = { _ in false }
@@ -38,16 +40,22 @@ struct ActivityPanel: View {
     @State private var pendingRestore: ActivityRecord?
     @State private var exportFailed = false
 
+    private var drawerBackground: Color {
+        theme.kind == .raycast ? theme.surface2 : theme.canvas
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: DesignMetrics.small) {
                 if !theme.isNative {
                     Image(systemName: "waveform.path.ecg")
-                        .font(.system(size: 12))
+                        .font(.system(size: 13))
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
                 }
-                Text("活动").font(DesignType.windowTitle).accessibilityAddTraits(.isHeader)
+                Text("活动")
+                    .font(theme.isNative ? DesignType.windowTitle : .system(size: 13.5, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
                 if !theme.isNative {
                     Text("本次运行").font(.system(size: 11.5)).foregroundStyle(.secondary)
                 }
@@ -55,53 +63,54 @@ struct ActivityPanel: View {
                 Button { center.setPanelPresented(false) } label: { DesignIcon("xmark", label: "关闭活动面板") }
                     .buttonStyle(.borderless).foregroundStyle(.secondary)
             }
-            .padding(DesignMetrics.normal)
+            .padding(.horizontal, theme.isNative ? DesignMetrics.normal : 14)
+            .padding(.vertical, theme.isNative ? DesignMetrics.normal : 12)
             Rectangle().fill(theme.line).frame(height: 1)
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: DesignMetrics.normal) {
-                    if !center.running.isEmpty {
-                        groupTitle("正在执行")
-                        // A finished operation keeps its ID as a record; distinct row IDs stop the lazy stack reusing its progress row.
-                        ForEach(center.running, id: \.runningRowID) { progress($0) }
-                    }
-                    if !center.records.isEmpty {
-                        groupTitle("最近记录")
-                        ForEach(center.records, id: \.recordRowID) { record($0) }
-                    } else if center.running.isEmpty {
-                        Text("没有活动记录").font(DesignType.body).foregroundStyle(.secondary)
-                    }
+                if theme.isNative {
+                    nativeContent
+                } else {
+                    drawerContent
                 }
-                .padding(DesignMetrics.normal)
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(height: DesignMetrics.activityListHeight)
+            .frame(height: theme.isNative ? DesignMetrics.activityListHeight : nil)
+            .frame(minHeight: theme.isNative ? nil : 320, maxHeight: theme.isNative ? nil : .infinity)
             Rectangle().fill(theme.line).frame(height: 1)
             HStack(spacing: DesignMetrics.small) {
                 if exportFailed {
                     Text("无法导出诊断").foregroundStyle(.secondary)
                 } else if !theme.isNative {
-                    Image(systemName: "camera").font(.system(size: 11)).foregroundStyle(.secondary).accessibilityHidden(true)
-                    Text("快照仅本次运行有效，每副本最多 10 个")
+                    Image(systemName: "camera").font(.system(size: 11.5)).foregroundStyle(.secondary).accessibilityHidden(true)
+                    Text("快照只保留在本次运行中，每副本最多 10 个")
                         .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 0)
-                Button("导出诊断…") { exporting = true }
-                    .disabled(center.records.isEmpty)
+                if theme.isNative {
+                    Button("导出诊断…") { exporting = true }
+                        .disabled(center.records.isEmpty)
+                } else {
+                    drawerActionButton("导出诊断…", disabled: center.records.isEmpty) { exporting = true }
+                }
             }
             .font(DesignType.toolbar)
-            .padding(DesignMetrics.normal)
+            .padding(.horizontal, theme.isNative ? DesignMetrics.normal : 14)
+            .padding(.vertical, theme.isNative ? DesignMetrics.normal : 10)
         }
-        .frame(width: DesignMetrics.activityPanelWidth)
+        .frame(width: theme.isNative ? DesignMetrics.activityPanelWidth : 392)
+        .frame(maxHeight: theme.isNative ? nil : .infinity)
         .background {
             if theme.isNative {
                 RoundedRectangle(cornerRadius: DesignMetrics.cardRadius).fill(.regularMaterial)
             } else {
-                RoundedRectangle(cornerRadius: theme.cardRadius)
-                    .fill(theme.kind == .raycast ? theme.surface2 : theme.canvas)
+                RoundedRectangle(cornerRadius: theme.cardRadius).fill(drawerBackground)
             }
         }
-        .overlay(RoundedRectangle(cornerRadius: theme.cardRadius).strokeBorder(theme.lineStrong))
-        .shadow(color: DesignColor.panelShadow, radius: theme.isNative ? DesignMetrics.controlRadius : 20, y: DesignMetrics.tight)
+        .clipShape(RoundedRectangle(cornerRadius: theme.isNative ? DesignMetrics.cardRadius : theme.cardRadius))
+        .overlay(RoundedRectangle(cornerRadius: theme.isNative ? DesignMetrics.cardRadius : theme.cardRadius)
+            .strokeBorder(theme.lineStrong, lineWidth: 1))
+        .shadow(color: theme.isNative ? DesignColor.panelShadow : Color.black.opacity(appearance == .dark ? 0.45 : 0.16),
+                radius: theme.isNative ? DesignMetrics.controlRadius : 24,
+                y: theme.isNative ? DesignMetrics.tight : 10)
         .accessibilityIdentifier("activity-panel")
         .confirmationDialog(ActivityCopy.restoreTitle, isPresented: Binding(get: { pendingRestore != nil },
                                                                            set: { if !$0 { pendingRestore = nil } }),
@@ -115,6 +124,227 @@ struct ActivityPanel: View {
                       contentType: .json, defaultFilename: "SvnDock-Diagnostics") { result in
             if case .failure = result { exportFailed = true } else { exportFailed = false }
         }
+    }
+
+    private var nativeContent: some View {
+        LazyVStack(alignment: .leading, spacing: DesignMetrics.normal) {
+            if !center.running.isEmpty {
+                groupTitle("正在执行")
+                // A finished operation keeps its ID as a record; distinct row IDs stop the lazy stack reusing its progress row.
+                ForEach(center.running, id: \.runningRowID) { progress($0) }
+            }
+            if !center.records.isEmpty {
+                groupTitle("最近记录")
+                ForEach(center.records, id: \.recordRowID) { record($0) }
+            } else if center.running.isEmpty {
+                Text("没有活动记录").font(DesignType.body).foregroundStyle(.secondary)
+            }
+        }
+        .padding(DesignMetrics.normal)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var drawerContent: some View {
+        LazyVStack(alignment: .leading, spacing: 0) {
+            // A finished operation keeps its ID as a record; distinct row IDs stop the lazy stack reusing its progress row.
+            ForEach(center.running, id: \.runningRowID) { drawerProgress($0) }
+            ForEach(center.records, id: \.recordRowID) { drawerRecord($0) }
+            if center.running.isEmpty && center.records.isEmpty {
+                Text("没有活动记录")
+                    .font(DesignType.body)
+                    .foregroundStyle(.secondary)
+                    .padding(14)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func drawerProgress(_ activity: ActivityProgress) -> some View {
+        drawerRow(timelineIcon: {
+            ZStack {
+                Circle().fill(theme.accent.opacity(0.16))
+                ProgressView().controlSize(.mini).scaleEffect(0.85)
+            }
+            .frame(width: 22, height: 22)
+        }) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 6) {
+                    Text(ActivityCopy.title(activity.action))
+                        .font(.system(size: 13, weight: .medium))
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    if let write = activity.write {
+                        Text(ActivityCopy.count(write))
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Text(ActivityCopy.context(activity.copyName, detail: activity.write?.path ?? activity.detail) + " · "
+                     + ActivityCopy.stage(activity.stage))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .padding(.top, 2)
+                GeometryReader { geo in
+                    let fraction: CGFloat = {
+                        if let write = activity.write, let total = write.total, total > 0 {
+                            return min(max(CGFloat(write.processed) / CGFloat(total), 0.12), 1)
+                        }
+                        return 0.62
+                    }()
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(theme.surface4)
+                        Capsule()
+                            .fill(theme.kind == .raycast ? theme.highlight : theme.accent)
+                            .frame(width: geo.size.width * fraction)
+                    }
+                }
+                .frame(height: 3)
+                .padding(.top, 8)
+                HStack(spacing: 6) {
+                    drawerActionButton("停止", disabled: activity.write?.canStop == false) {
+                        center.stop(activity.id)
+                    }
+                }
+                .padding(.top, 8)
+            }
+        }
+    }
+
+    private func drawerRecord(_ item: ActivityRecord) -> some View {
+        let isExpanded = center.expanded.contains(item.id)
+        let isRestorable = restore != nil && center.restorable.contains(item.id)
+        return drawerRow(timelineIcon: {
+            let badge = drawerStatusBadge(for: item)
+            Image(systemName: badge.symbol)
+                .font(.system(size: 10.5, weight: .bold))
+                .foregroundStyle(badge.palette.foreground)
+                .frame(width: 22, height: 22)
+                .background(badge.palette.background, in: Circle())
+                .accessibilityHidden(true)
+        }) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(ActivityCopy.label(item))
+                        .font(.system(size: 13, weight: .medium))
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(ActivityCopy.duration(item.duration))
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                Text(drawerSubtitle(for: item))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .padding(.top, 2)
+                HStack(spacing: 6) {
+                    if isRestorable {
+                        drawerActionButton(ActivityCopy.restoreAction, symbol: "arrow.counterclockwise",
+                                           disabled: !canRestore(item)) {
+                            pendingRestore = item
+                        }
+                    }
+                    if item.update != nil, let openUpdate {
+                        drawerActionButton("查看结果") { openUpdate(item) }
+                    }
+                    if let commit = item.commit {
+                        drawerActionButton("复制修订号") {
+                            WorkspaceCopy.copyToPasteboard(DesignFormat.revision(commit.revision))
+                        }
+                    }
+                    drawerActionButton(isExpanded ? "收起" : "详情") {
+                        center.setExpanded(item.id, expanded: !isExpanded)
+                    }
+                }
+                .padding(.top, 8)
+                if item.commit != nil {
+                    Text("提交改变了仓库历史，无法在本地恢复")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 6)
+                }
+                if isExpanded {
+                    recordDetails(item)
+                        .padding(.top, 8)
+                }
+            }
+        }
+    }
+
+    private func drawerRow<Icon: View, Content: View>(
+        @ViewBuilder timelineIcon: () -> Icon,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            timelineIcon()
+                .overlay {
+                    if theme.usesTimelineActivity {
+                        Circle().stroke(drawerBackground, lineWidth: 4)
+                    }
+                }
+                .padding(.top, 1)
+            content()
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .background(alignment: .leading) {
+            if theme.usesTimelineActivity {
+                Rectangle()
+                    .fill(theme.line)
+                    .frame(width: 1)
+                    .padding(.leading, 24.5)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if !theme.usesTimelineActivity {
+                Rectangle().fill(theme.line).frame(height: 1)
+            }
+        }
+    }
+
+    private func drawerActionButton(_ title: String, symbol: String? = nil, disabled: Bool = false,
+                                    action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                if let symbol {
+                    Image(systemName: symbol).font(.system(size: 10, weight: .semibold))
+                }
+                Text(title).font(.system(size: 11.5, weight: .medium))
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 24)
+            .foregroundStyle(disabled ? Color.secondary.opacity(0.6) : Color.primary)
+            .background(theme.surface2, in: RoundedRectangle(cornerRadius: theme.controlRadius))
+            .overlay(RoundedRectangle(cornerRadius: theme.controlRadius).strokeBorder(theme.lineStrong, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+    }
+
+    private func drawerStatusBadge(for item: ActivityRecord) -> (symbol: String, palette: DesignColor.Palette) {
+        let dark = appearance == .dark
+        switch item.result {
+        case .succeeded:
+            if let update = item.update, update.conflictCount > 0 || update.skippedCount > 0 {
+                return ("exclamationmark.triangle", DesignColor.badge(.modified, dark: dark, increased: increasedContrast))
+            }
+            return ("checkmark", DesignColor.badge(.added, dark: dark, increased: increasedContrast))
+        case .failed:
+            return ("xmark", DesignColor.badge(.deleted, dark: dark, increased: increasedContrast))
+        case .cancelled:
+            return ("exclamationmark.triangle", DesignColor.badge(.modified, dark: dark, increased: increasedContrast))
+        }
+    }
+
+    private func drawerSubtitle(for item: ActivityRecord) -> String {
+        let parts = [item.copyName, ActivityCopy.result(item.result), ActivityCopy.note(item)]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+        return parts.joined(separator: " · ")
     }
 
     private func groupTitle(_ title: String) -> some View {
@@ -144,7 +374,15 @@ struct ActivityPanel: View {
     private func record(_ item: ActivityRecord) -> some View {
         DisclosureGroup(isExpanded: Binding(get: { center.expanded.contains(item.id) },
                                              set: { center.setExpanded(item.id, expanded: $0) })) {
-            VStack(alignment: .leading, spacing: DesignMetrics.small) {
+            recordDetails(item)
+        } label: {
+            ActivityRecordLabel(record: item, includeCopy: true)
+        }
+    }
+
+    private func recordDetails(_ item: ActivityRecord) -> some View {
+        VStack(alignment: .leading, spacing: DesignMetrics.small) {
+            if theme.isNative {
                 if item.update != nil, let openUpdate {
                     Button("查看更新结果") { openUpdate(item) }.buttonStyle(.themedLink).font(DesignType.toolbar)
                 }
@@ -153,46 +391,35 @@ struct ActivityPanel: View {
                         .buttonStyle(.themedLink).font(DesignType.toolbar)
                         .disabled(!canRestore(item))
                 }
-                if item.action == .archiveLegacyData, let directory = item.detail {
-                    Text("备份目录").font(DesignType.secondaryHeading)
-                    Text(directory).textSelection(.enabled)
-                } else if item.commands.isEmpty {
-                    Text("没有 svn 命令").foregroundStyle(.secondary)
-                } else {
-                    ForEach(item.commands) { command in
-                        VStack(alignment: .leading, spacing: DesignMetrics.groupSpacing) {
-                            Text(ActivityCopy.command(command)).lineLimit(2).truncationMode(.middle)
-                            if !command.outputTail.isEmpty {
-                                Text(command.outputTail).lineLimit(4).truncationMode(.head)
-                                    .foregroundStyle(.secondary)
-                            }
+            }
+            if item.action == .archiveLegacyData, let directory = item.detail {
+                Text("备份目录").font(DesignType.secondaryHeading)
+                Text(directory).textSelection(.enabled)
+            } else if item.commands.isEmpty {
+                Text("没有 svn 命令").foregroundStyle(.secondary)
+            } else {
+                ForEach(item.commands) { command in
+                    VStack(alignment: .leading, spacing: DesignMetrics.groupSpacing) {
+                        Text(ActivityCopy.command(command)).lineLimit(2).truncationMode(.middle)
+                        if !command.outputTail.isEmpty {
+                            Text(command.outputTail).lineLimit(4).truncationMode(.head)
+                                .foregroundStyle(.secondary)
                         }
-                        .textSelection(.enabled)
                     }
-                }
-                Button("复制详情") { WorkspaceCopy.copyToPasteboard(ActivityCopy.details(item)) }
-                    .buttonStyle(.themedLink)
-                    .font(DesignType.toolbar)
-            }
-            .font(DesignType.monospacedSecondary)
-            .padding(DesignMetrics.small)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(theme.paneChrome, in: .rect(cornerRadius: theme.controlRadius))
-            .overlay {
-                if !theme.isNative {
-                    RoundedRectangle(cornerRadius: theme.controlRadius).strokeBorder(theme.line, lineWidth: 1)
+                    .textSelection(.enabled)
                 }
             }
-        } label: {
-            ActivityRecordLabel(record: item, includeCopy: true)
+            Button("复制详情") { WorkspaceCopy.copyToPasteboard(ActivityCopy.details(item)) }
+                .buttonStyle(.themedLink)
+                .font(DesignType.toolbar)
         }
-        .padding(.leading, theme.usesTimelineActivity ? 14 : 0)
-        .overlay(alignment: .leading) {
-            if theme.usesTimelineActivity {
-                Rectangle()
-                    .fill(theme.line)
-                    .frame(width: 1)
-                    .padding(.leading, 10)
+        .font(DesignType.monospacedSecondary)
+        .padding(DesignMetrics.small)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.paneChrome, in: .rect(cornerRadius: theme.controlRadius))
+        .overlay {
+            if !theme.isNative {
+                RoundedRectangle(cornerRadius: theme.controlRadius).strokeBorder(theme.line, lineWidth: 1)
             }
         }
     }
@@ -211,16 +438,11 @@ struct ActivityRecordLabel: View {
                 Image(systemName: ActivityCopy.icon(record.result)).foregroundStyle(.secondary).accessibilityHidden(true)
             } else {
                 let badge = statusPalette
-                Image(systemName: ActivityCopy.icon(record.result))
-                    .font(.system(size: 11, weight: .semibold))
+                Image(systemName: statusGlyph)
+                    .font(.system(size: 10.5, weight: .bold))
                     .foregroundStyle(badge.foreground)
                     .frame(width: 22, height: 22)
                     .background(badge.background, in: Circle())
-                    .overlay {
-                        if theme.usesTimelineActivity {
-                            Circle().strokeBorder(theme.canvas, lineWidth: 2)
-                        }
-                    }
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: DesignMetrics.groupSpacing) {
@@ -237,6 +459,14 @@ struct ActivityRecordLabel: View {
         }
         .font(DesignType.secondary)
         .accessibilityElement(children: .combine)
+    }
+
+    private var statusGlyph: String {
+        switch record.result {
+        case .succeeded: "checkmark"
+        case .failed: "xmark"
+        case .cancelled: "exclamationmark.triangle"
+        }
     }
 
     private var statusPalette: DesignColor.Palette {
