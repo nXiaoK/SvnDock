@@ -35,16 +35,17 @@ final class DiffInspectorWindows {
 
     func openHistoryFile(_ file: RevisionFileChange, from detail: RevisionDetailModel,
                          in copy: WorkingCopyModel, app: AppModel) {
-        let before = detail.usesWorkingCopy ? file.after?.revision : file.before?.revision
-        let after = detail.usesWorkingCopy ? nil : file.after?.revision
+        let workingCopy = detail.usesWorkingCopy(for: file)
+        let before = workingCopy ? file.after?.revision : file.before?.revision
+        let after = workingCopy ? nil : file.after?.revision
         let key = Key.historyFile(copyID: copy.id, before: before, after: after,
-                                  workingCopy: detail.usesWorkingCopy, path: file.id)
+                                  workingCopy: workingCopy, path: file.id)
         if let existing = windows[key] {
             existing.window.makeKeyAndOrderFront(nil)
             return
         }
         guard let compare = detail.makeStandaloneFileCompare(for: file) else { return }
-        let context = CompareContext.history(before: before, after: after, workingCopy: detail.usesWorkingCopy)
+        let context = CompareContext.history(before: before, after: after, workingCopy: workingCopy)
         let rangeLabel = "\(context.label(.base)) → \(context.label(.working))"
         let fileName = (file.path.value as NSString).lastPathComponent
         let title = "\(fileName) (\(rangeLabel)) — \(copy.name)"

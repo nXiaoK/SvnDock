@@ -258,12 +258,16 @@ public final class RevisionDetailModel {
         compare.apply(options)
     }
 
+    public func usesWorkingCopy(for change: RevisionFileChange) -> Bool {
+        usesWorkingCopy && !change.isDirectory && change.localPath != nil
+    }
+
     public func makeStandaloneFileCompare(for change: RevisionFileChange) -> CompareModel? {
         guard let reader, let entry else { return nil }
         let prefix = (change.path.value + "/").utf8
         let count = change.isDirectory ? entry.changes.count { $0.path.value.utf8.starts(with: prefix) } : 0
         let request = RevisionComparisonRequest(repository: entry.repository, change: change, descendantCount: count,
-                                                useWorkingCopy: usesWorkingCopy)
+                                                useWorkingCopy: usesWorkingCopy(for: change))
         let standalone = CompareModel(root: root, reader: nil, activity: activity)
         standalone.apply(compare.options)
         standalone.showCaptured(change.compareRow, action: .historyComparison) { limit in
