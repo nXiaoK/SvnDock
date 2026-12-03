@@ -44,7 +44,7 @@ extension WorkingCopyEngine {
                 try self.checkBoundary([target])
                 let statuses = try await self.client.status(
                     in: self.copy,
-                    options: SVNStatusOptions(showRemoteUpdates: false, includeIgnored: false, paths: [target.value])
+                    options: SVNStatusOptions(showRemoteUpdates: false, includeIgnored: true, paths: [target.value])
                 )
                 if !statuses.entries.isEmpty {
                     throw SvnError(kind: .changedOnDisk, paths: [target],

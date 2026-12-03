@@ -161,5 +161,17 @@ struct SparseCheckoutTests {
         #expect(FileManager.default.fileExists(atPath: checkedOutRoot.appendingPathComponent("ProjectA/main.txt").path))
         let afterReinclude = try await sparseEngine.listRemoteChildren()
         #expect(afterReinclude.checkedOut.contains("ProjectA"))
+
+        // 10. Ignored local files also block exclusion.
+        let ignoredFile = checkedOutRoot.appendingPathComponent("ProjectA/local.o")
+        try Data("ignored\n".utf8).write(to: ignoredFile)
+        do {
+            _ = try await sparseEngine.updateSparseChildren(include: [], exclude: ["ProjectA"])
+            Issue.record("Expected exclusion of directory containing ignored file to throw")
+        } catch let error as SvnError {
+            #expect(error.kind == .changedOnDisk)
+        }
+        #expect(FileManager.default.fileExists(atPath: ignoredFile.path))
+        try FileManager.default.removeItem(at: ignoredFile)
     }
 }
