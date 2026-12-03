@@ -168,6 +168,7 @@ public final class ActivityCenter {
     private let log: ActivityInvocationLog
     private let saveTask = LatestTask()
     private let snapshots: SessionSnapshotStore?
+    private var pinnedSnapshots: Set<UUID> = []
 
     init(store: WorkingCopyStateStore, log: ActivityInvocationLog, snapshotDirectory: URL? = nil) {
         self.store = store
@@ -176,6 +177,9 @@ public final class ActivityCenter {
     }
 
     func purgeEarlierSnapshots() async { await snapshots?.purgeEarlierSessions() }
+
+    func pinSnapshot(_ id: UUID) { pinnedSnapshots.insert(id) }
+    func unpinSnapshot(_ id: UUID) { pinnedSnapshots.remove(id) }
 
     func discardSnapshots() async {
         restorable.removeAll()
@@ -268,7 +272,8 @@ public final class ActivityCenter {
             SessionSnapshotStore.remove(target.container ?? target.url)
             return
         }
-        let dropped = await snapshots.register(id, copyID: copyID, url: target.url, container: target.container)
+        let dropped = await snapshots.register(id, copyID: copyID, url: target.url, container: target.container,
+                                               keeping: pinnedSnapshots)
         restorable.insert(id)
         restorable.subtract(dropped)
     }

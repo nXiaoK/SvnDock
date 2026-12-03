@@ -102,6 +102,21 @@ struct SessionSnapshotTests {
         #expect(app.activity.records.first { $0.action == .restoreSnapshot }?.result == .failed)
     }
 
+    @Test func restoresTheOldestRetainedSnapshot() async throws {
+        let fixture = try await Sandbox().fixture(.missing)
+        let app = try await writeFixtureApp([fixture])
+        let copy = try #require(app.selected)
+        for _ in 0..<SessionSnapshotStore.perCopyLimit { await copy.performLocal(.cleanup)?.value }
+        let oldest = try #require(app.activity.records.last { $0.action == .cleanup })
+        #expect(app.canRestoreSnapshot(oldest))
+        let later = fixture.workingCopy.appendingPathComponent("later.txt")
+        try Data("written after the operation\n".utf8).write(to: later)
+
+        await app.restoreSnapshot(oldest)?.value
+        #expect(copy.issues.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: later.path))
+    }
+
     private func state(_ fixture: Fixture) async throws -> String {
         let info = try await fixture.svn(["info", "-R", "--show-item", "last-changed-revision"]).standardOutput
         let revisions = try await fixture.svn(["info", "-R", "--show-item", "revision"]).standardOutput

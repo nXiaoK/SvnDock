@@ -76,11 +76,13 @@ actor SessionSnapshotStore {
     }
 
     /// Records a completed clone and returns the identifiers that were dropped to stay within the limit.
-    func register(_ id: UUID, copyID: UUID, url: URL, container: URL?) -> [UUID] {
+    /// Clones in `keeping` are never dropped, so a restore can still reach the clone it was started for.
+    func register(_ id: UUID, copyID: UUID, url: URL, container: URL?, keeping: Set<UUID> = []) -> [UUID] {
         entries[id] = Entry(copyID: copyID, url: url, container: container)
         order[copyID, default: []].append(id)
         var dropped: [UUID] = []
-        while let ids = order[copyID], ids.count > Self.perCopyLimit, let oldest = ids.first {
+        while let ids = order[copyID], ids.count > Self.perCopyLimit,
+              let oldest = ids.first(where: { $0 != id && !keeping.contains($0) }) {
             discard(oldest)
             dropped.append(oldest)
         }

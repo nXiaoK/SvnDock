@@ -261,7 +261,15 @@ public final class AppModel {
     public func restoreSnapshot(_ record: ActivityRecord) -> Task<Void, Never>? {
         guard canRestoreSnapshot(record), let copy = workingCopies.first(where: { $0.id == record.copyID }) else { return nil }
         select(copy.id)
-        return copy.restoreSnapshot(before: record.id)
+        activity.pinSnapshot(record.id)
+        guard let task = copy.restoreSnapshot(before: record.id) else {
+            activity.unpinSnapshot(record.id)
+            return nil
+        }
+        return Task { [activity] in
+            await task.value
+            activity.unpinSnapshot(record.id)
+        }
     }
 
     /// Clones exist only for the running process; quitting removes them.
