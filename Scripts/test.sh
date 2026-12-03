@@ -63,6 +63,7 @@ svndock_isolated /bin/bash -euo pipefail -c '
     capturesAndResolvesBinaryConflict
     capturesAndResolvesPropertyConflict
     capturesAndResolvesTreeConflict
+    capturesAndResolvesLocalObstruction
     SvnDockFinderSupportTests/capturesSixFinderBadges
     capturesMenuBarPanel
     capturesGeneralSettings
