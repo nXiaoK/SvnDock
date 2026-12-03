@@ -18,25 +18,30 @@ struct ChangeGroupWindowTests {
         #expect(realRows.count >= 3)
         let firstPath = realRows[0].path
         let secondPath = realRows[1].path
+        let thirdPath = realRows[2].path
 
         let groupA = try #require(changes.createGroup(named: "登录功能", initialPaths: [firstPath]))
         let groupB = try #require(changes.createGroup(named: "暂不提交"))
         await changes.commitOnlyGroup(groupA.id)?.value
         changes.setCommitMessage("登录功能模块调整")
 
-        // Verify coordinator drag-and-drop moves secondPath into groupB.
+        // Verify coordinator drag-and-drop writes one path per dragged row and moves multi-selection into groupB.
         let coordinator = ChangesOutline.Coordinator(copy: copy)
         let scroll = coordinator.makeScrollView()
         let outline = try #require(scroll.documentView as? ChangesOutlineTable)
-        coordinator.update(changes.outline, phase: changes.phase, selection: [secondPath],
+        coordinator.update(changes.outline, phase: changes.phase, selection: [secondPath, thirdPath],
                            expansion: changes.expansion, tree: false, sectionReveal: nil,
                            checksEnabled: true, increasedContrast: false, onFocusChanged: { _ in })
 
-        let draggedNode = try #require(changes.outline.node(.path(secondPath)))
-        let writer = try #require(coordinator.outlineView(outline, pasteboardWriterForItem: draggedNode))
+        let draggedSecond = try #require(changes.outline.node(.path(secondPath)))
+        let draggedThird = try #require(changes.outline.node(.path(thirdPath)))
+        let writerSecond = try #require(coordinator.outlineView(outline, pasteboardWriterForItem: draggedSecond) as? NSPasteboardItem)
+        let writerThird = try #require(coordinator.outlineView(outline, pasteboardWriterForItem: draggedThird) as? NSPasteboardItem)
+        #expect(writerSecond.string(forType: .init("com.svndock.change-paths")) == secondPath.value)
+        #expect(writerThird.string(forType: .init("com.svndock.change-paths")) == thirdPath.value)
         let pasteboard = NSPasteboard(name: .init("svndock-test-drag-\(UUID().uuidString)"))
         pasteboard.clearContents()
-        pasteboard.writeObjects([writer])
+        pasteboard.writeObjects([writerSecond, writerThird])
 
         let targetNode = try #require(changes.outline.node(.group(groupB.id)))
         let dropInfo = TestDraggingInfo(pasteboard: pasteboard)
@@ -44,7 +49,7 @@ struct ChangeGroupWindowTests {
         #expect(op == .move)
         #expect(coordinator.outlineView(outline, acceptDrop: dropInfo, item: targetNode, childIndex: -1))
         try await Task.sleep(for: .milliseconds(50))
-        #expect(changes.committablePaths(inGroup: groupB.id) == [secondPath])
+        #expect(changes.committablePaths(inGroup: groupB.id) == [secondPath, thirdPath])
 
         // Capture visual snapshot of Changes pane with custom groups in Linear dark theme.
         var prefs = app.workspacePreferences

@@ -366,15 +366,8 @@ struct ChangesOutline: NSViewRepresentable {
 
         func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> (any NSPasteboardWriting)? {
             guard let node = item as? Item, case let .path(path) = node.id, model.canMoveToGroup(path) else { return nil }
-            let row = outlineView.row(forItem: node)
-            let candidates: Set<ChangePath> = row >= 0 && outlineView.selectedRowIndexes.contains(row)
-                && model.selection.contains(path)
-                ? model.selection
-                : [path]
-            let movable = candidates.filter(model.canMoveToGroup).map(\.value).sorted()
-            guard !movable.isEmpty, let data = try? JSONEncoder().encode(movable) else { return nil }
             let pasteboardItem = NSPasteboardItem()
-            pasteboardItem.setData(data, forType: Self.dragType)
+            pasteboardItem.setString(path.value, forType: Self.dragType)
             return pasteboardItem
         }
 
@@ -398,9 +391,9 @@ struct ChangesOutline: NSViewRepresentable {
             guard let items = pasteboard.pasteboardItems else { return [] }
             var paths: Set<ChangePath> = []
             for item in items {
-                guard let data = item.data(forType: Self.dragType),
-                      let values = try? JSONDecoder().decode([String].self, from: data) else { continue }
-                for value in values { paths.insert(ChangePath(value)) }
+                if let value = item.string(forType: Self.dragType), !value.isEmpty {
+                    paths.insert(ChangePath(value))
+                }
             }
             return paths
         }
