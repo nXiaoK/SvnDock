@@ -47,7 +47,7 @@ struct ThemeWindowTests {
         var preferences = app.workspacePreferences
         preferences.theme = .linear
         app.setWorkspacePreferences(preferences)
-        let snapshot = WindowSnapshot(WorkspaceSettingsView(model: app, systemSettings: .init(), initialPage: .general),
+        let snapshot = WindowSnapshot(WorkspaceSettingsView(model: app, systemSettings: .init(), initialPage: .appearance),
                                       appearance: .dark)
         defer { snapshot.close() }
         try await snapshot.save("settings-appearance", milestone: "Themes")

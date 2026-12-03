@@ -7,11 +7,12 @@ typealias CheckoutDirectoryPresenter = @MainActor (NSWindow, URL?, @escaping @Ma
 
 struct WorkspaceSettingsView: View {
     enum Page: String, CaseIterable {
-        case general, compare, commit, finder, svn, advanced
+        case general, appearance, compare, commit, finder, svn, advanced
 
         var label: String {
             switch self {
             case .general: "通用"
+            case .appearance: "外观"
             case .compare: "比较"
             case .commit: "提交"
             case .finder: "Finder"
@@ -23,6 +24,7 @@ struct WorkspaceSettingsView: View {
         var symbol: String {
             switch self {
             case .general: "gearshape"
+            case .appearance: "paintpalette"
             case .compare: "rectangle.split.2x1"
             case .commit: "arrow.up.document"
             case .finder: "folder"
@@ -96,6 +98,7 @@ struct WorkspaceSettingsView: View {
     @ViewBuilder private func form(for item: Page) -> some View {
         switch item {
         case .general: general
+        case .appearance: appearance
         case .compare: compare
         case .commit: commit
         case .finder: finder
@@ -104,9 +107,9 @@ struct WorkspaceSettingsView: View {
         }
     }
 
-    private var general: some View {
+    private var appearance: some View {
         Form {
-            Section("外观") {
+            Section {
                 Picker("主题", selection: setting(\.theme)) {
                     ForEach(InterfaceTheme.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
@@ -116,7 +119,15 @@ struct WorkspaceSettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("interface-appearance")
+            } footer: {
+                instruction("“系统”主题使用 macOS 的颜色；Linear、Raycast 和 Vercel 只更换底色和强调色，状态颜色保持不变。")
             }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var general: some View {
+        Form {
             Section("启动与后台") {
                 Toggle("登录时启动", isOn: Binding(get: { systemSettings.requestsLogin }, set: systemSettings.setLoginEnabled))
                     .disabled(!systemSettings.canSetLogin)
