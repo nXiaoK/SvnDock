@@ -3,7 +3,7 @@ import Observation
 import SvnKit
 
 public enum CopyUpdateAction: String, Codable, CaseIterable, Sendable {
-    case conflicted, obstructed, updated, merged, added, deleted, replaced
+    case conflicted, skipped, obstructed, updated, merged, added, deleted, replaced
 }
 
 public struct CopyUpdateItem: Identifiable, Codable, Equatable, Sendable {
@@ -14,7 +14,7 @@ public struct CopyUpdateItem: Identifiable, Codable, Equatable, Sendable {
 
     var row: ChangeRow {
         let status: ChangeRow.Status = switch action {
-        case .conflicted, .obstructed: .conflict
+        case .conflicted, .skipped, .obstructed: .conflict
         case .updated, .merged: .modified
         case .added: .added
         case .deleted: .deleted
@@ -37,6 +37,8 @@ public struct CopyUpdateReport: Identifiable, Codable, Equatable, Sendable {
 
     public var count: Int { groups.reduce(0) { $0 + $1.items.count } }
     public var conflictCount: Int { groups.first { $0.action == .conflicted }?.items.count ?? 0 }
+    /// Paths SVN left at their previous revision, typically because they were still in conflict.
+    public var skippedCount: Int { groups.first { $0.action == .skipped }?.items.count ?? 0 }
 
     init(id: UUID, result: UpdateResult) {
         self.id = id
@@ -46,6 +48,7 @@ public struct CopyUpdateReport: Identifiable, Codable, Equatable, Sendable {
             let action: CopyUpdateAction = switch item.action {
             case .conflicted: .conflicted
             case .obstructed: .obstructed
+            case .skipped: .skipped
             case .updated: .updated
             case .merged: .merged
             case .added: .added
@@ -53,7 +56,8 @@ public struct CopyUpdateReport: Identifiable, Codable, Equatable, Sendable {
             case .replaced: .replaced
             }
             let previous = paths[item.path]
-            if previous == .conflicted || previous == .obstructed && action != .conflicted { continue }
+            if previous == .conflicted || previous == .skipped
+                || previous == .obstructed && action != .conflicted && action != .skipped { continue }
             paths[item.path] = previous == .deleted && action == .added ? .replaced : action
         }
         let ordered = paths.sorted { $0.key.value.utf8.lexicographicallyPrecedes($1.key.value.utf8) }

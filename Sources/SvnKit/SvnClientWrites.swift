@@ -166,6 +166,12 @@ private extension UpdateResult {
             if text.hasPrefix("Updated to revision ") || text.hasPrefix("At revision ") {
                 revision = text.dropLast().split(separator: " ").last.flatMap { Int($0) }
             }
+            if text.hasPrefix("Skipped "), let start = text.firstIndex(of: "'"), let end = text.lastIndex(of: "'"),
+               start < end, let relative = try? resolver?.relativePath(String(text[text.index(after: start)..<end])),
+               let path = try? RelativePath(relative) {
+                items.append(.init(path: path, action: .skipped))
+                continue
+            }
             let columns = Array(line.prefix(5))
             guard columns.count == 5, columns[4] == 0x20,
                   let relative = try? resolver?.relativePath(String(decoding: line.dropFirst(5), as: UTF8.self)),

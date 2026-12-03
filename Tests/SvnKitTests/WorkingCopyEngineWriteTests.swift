@@ -234,6 +234,20 @@ struct WorkingCopyEngineWriteTests {
                 == "incoming b.txt\n")
     }
 
+    @Test func reportsNodesThatUpdateSkipsWhileTheyRemainConflicted() async throws {
+        let fixture = try await Sandbox().fixture(.incoming)
+        let engine = try makeWriteEngine(fixture)
+        let page = try RelativePath("docs/page0.md")
+        let first = try await engine.update(to: .head)
+        #expect(first.items.contains { $0.path == page && $0.action == .conflicted })
+        let other = fixture.root.appendingPathComponent("other", isDirectory: true)
+        try Data("# page 0\n\nchanged upstream again\n".utf8).write(to: other.appendingPathComponent(page.value))
+        _ = try await fixture.sandbox.svn(["commit", "-q", "-m", "second upstream edit"], in: other)
+        let second = try await engine.update(to: .head)
+        #expect(second.revision == 3)
+        #expect(second.items.contains { $0.path == page && $0.action == .skipped })
+    }
+
     @Test func relocatesABranchAfterTheOldAddressIsGoneAndPreservesLocalChanges() async throws {
         let fixture = try await Sandbox().fixture(.incoming)
         let branchName = "fixture branch"
