@@ -107,9 +107,14 @@ struct ChangesOutline: NSViewRepresentable {
         }
 
         func apply(_ theme: DesignTheme) {
+            let heightChanged = self.theme.fileRowHeight != theme.fileRowHeight
             themeChanged = themeChanged || self.theme != theme
             self.theme = theme
             outline?.applyDesignTheme(theme)
+            if heightChanged, let outline {
+                outline.rowHeight = theme.fileRowHeight
+                outline.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<outline.numberOfRows))
+            }
         }
 
         func detach() {
@@ -261,7 +266,7 @@ struct ChangesOutline: NSViewRepresentable {
         }
 
         func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
-            (item as? Item)?.isSection == true ? DesignMetrics.sectionHeight : DesignMetrics.fileRowHeight
+            (item as? Item)?.isSection == true ? DesignMetrics.sectionHeight : theme.fileRowHeight
         }
 
         func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {

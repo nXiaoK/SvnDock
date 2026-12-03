@@ -148,8 +148,10 @@ struct WorkspaceSettingsView: View {
                 Toggle("文件变化后自动刷新", isOn: setting(\.refreshesAfterFileChanges))
                     .accessibilityIdentifier("file-event-refresh")
             }
-            if let checkForSoftwareUpdates {
-                Section {
+            Section("更新") {
+                Toggle("自动检查应用更新", isOn: setting(\.automaticallyChecksForUpdates))
+                    .accessibilityIdentifier("automatic-software-updates")
+                if let checkForSoftwareUpdates {
                     Button(SoftwareUpdateView.checkTitle, action: checkForSoftwareUpdates)
                         .accessibilityIdentifier("check-for-software-updates")
                 }

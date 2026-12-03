@@ -85,12 +85,15 @@ struct WorkspacePreferencesTests {
         let legacy = try JSONDecoder().decode(WorkspacePreferences.self, from: defaults)
         #expect(legacy.theme == .native)
         #expect(legacy.appearance == .system)
+        #expect(legacy.automaticallyChecksForUpdates == true)
 
         var preferences = WorkspacePreferences()
         preferences.theme = .raycast
         preferences.appearance = .dark
+        preferences.automaticallyChecksForUpdates = false
         let decoded = try JSONDecoder().decode(WorkspacePreferences.self, from: JSONEncoder().encode(preferences))
         #expect(decoded.theme == .raycast)
         #expect(decoded.appearance == .dark)
+        #expect(decoded.automaticallyChecksForUpdates == false)
     }
 }

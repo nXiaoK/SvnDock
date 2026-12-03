@@ -14,6 +14,7 @@ public enum SoftwareUpdateRequirement: Equatable, Sendable {
 
 public enum SoftwareUpdateError: Error, Equatable, Sendable {
     case unavailable, rateLimited, invalidRelease, verificationFailed
+    case installUnsupported, extractionFailed, installFailed
 }
 
 public struct SoftwareUpdate: Equatable, Sendable {
@@ -23,11 +24,26 @@ public struct SoftwareUpdate: Equatable, Sendable {
     fileprivate let expectedSHA256: String
 }
 
+public struct StagedSoftwareUpdate: Equatable, Sendable {
+    public let update: SoftwareUpdate
+    public let appURL: URL
+    public let stagingDirectory: URL
+
+    public init(update: SoftwareUpdate, appURL: URL, stagingDirectory: URL) {
+        self.update = update
+        self.appURL = appURL
+        self.stagingDirectory = stagingDirectory
+    }
+}
+
 public struct SoftwareUpdateService: Sendable {
     public let currentVersion: String
     private let architecture: String
     private let macOSVersion: OperatingSystemVersion
     private let session: URLSession
+    private let currentAppURL: URL?
+    private let expectedBundleIdentifier: String
+    private let verifiesSignature: Bool
 
     private static let releaseSite = URL(string: "https://github.com/nXiaoK/SvnDock/releases/")!
     private static let latestRelease = releaseSite.appendingPathComponent("latest")
@@ -39,16 +55,31 @@ public struct SoftwareUpdateService: Sendable {
         #else
         let architecture = "x86_64"
         #endif
-        self.init(currentVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "",
+        let bundle = Bundle.main
+        self.init(currentVersion: bundle.infoDictionary?["CFBundleShortVersionString"] as? String ?? "",
                   architecture: architecture, macOSVersion: ProcessInfo.processInfo.operatingSystemVersion,
-                  session: Self.githubSession)
+                  session: Self.githubSession, currentAppURL: bundle.bundleURL,
+                  expectedBundleIdentifier: bundle.bundleIdentifier ?? "com.svndock.app",
+                  verifiesSignature: true)
     }
 
-    init(currentVersion: String, architecture: String, macOSVersion: OperatingSystemVersion, session: URLSession? = nil) {
+    init(currentVersion: String, architecture: String, macOSVersion: OperatingSystemVersion, session: URLSession? = nil,
+         currentAppURL: URL? = nil, expectedBundleIdentifier: String = "com.svndock.app", verifiesSignature: Bool = true) {
         self.currentVersion = currentVersion
         self.architecture = architecture
         self.macOSVersion = macOSVersion
         self.session = session ?? Self.githubSession
+        self.currentAppURL = currentAppURL
+        self.expectedBundleIdentifier = expectedBundleIdentifier
+        self.verifiesSignature = verifiesSignature
+    }
+
+    public var canInstallInPlace: Bool {
+        guard let appURL = currentAppURL, appURL.pathExtension == "app" else { return false }
+        let path = appURL.standardizedFileURL.path
+        guard !path.contains("/AppTranslocation/") else { return false }
+        let parent = appURL.deletingLastPathComponent().path
+        return FileManager.default.isWritableFile(atPath: parent)
     }
 
     public func check() async throws -> SoftwareUpdateResult {
@@ -93,6 +124,118 @@ public struct SoftwareUpdateService: Sendable {
         let sha256 = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         guard sha256 == update.expectedSHA256 else { throw SoftwareUpdateError.verificationFailed }
         return data
+    }
+
+    /// Downloads, verifies, extracts, and validates the updated app bundle into a temporary staging folder.
+    public func stageInstall(_ update: SoftwareUpdate) async throws -> StagedSoftwareUpdate {
+        guard canInstallInPlace else { throw SoftwareUpdateError.installUnsupported }
+        let data = try await download(update)
+        try Task.checkCancellation()
+        return try await Task.detached(priority: .userInitiated) {
+            let fileManager = FileManager.default
+            let staging = fileManager.temporaryDirectory
+                .appendingPathComponent("SvnDock-Update-\(UUID().uuidString)", isDirectory: true)
+            let archiveURL = staging.appendingPathComponent(update.archiveName)
+            let extractDir = staging.appendingPathComponent("extracted", isDirectory: true)
+            do {
+                try fileManager.createDirectory(at: extractDir, withIntermediateDirectories: true)
+                try data.write(to: archiveURL, options: .atomic)
+                guard Self.runTool("/usr/bin/ditto", arguments: ["-x", "-k", archiveURL.path, extractDir.path]) else {
+                    throw SoftwareUpdateError.extractionFailed
+                }
+                guard let appURL = Self.findAppBundle(in: extractDir) else {
+                    throw SoftwareUpdateError.extractionFailed
+                }
+                let plistURL = appURL.appendingPathComponent("Contents/Info.plist")
+                guard let plistData = try? Data(contentsOf: plistURL),
+                      let plist = try? PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any],
+                      let identifier = plist["CFBundleIdentifier"] as? String,
+                      let version = plist["CFBundleShortVersionString"] as? String,
+                      identifier == expectedBundleIdentifier, version == update.version else {
+                    throw SoftwareUpdateError.verificationFailed
+                }
+                if verifiesSignature {
+                    guard Self.runTool("/usr/bin/codesign", arguments: ["--verify", "--deep", "--strict", appURL.path]) else {
+                        throw SoftwareUpdateError.verificationFailed
+                    }
+                }
+                try? fileManager.removeItem(at: archiveURL)
+                return StagedSoftwareUpdate(update: update, appURL: appURL, stagingDirectory: staging)
+            } catch {
+                try? fileManager.removeItem(at: staging)
+                throw error
+            }
+        }.value
+    }
+
+    /// Spawns a detached helper that waits for the current process to exit, atomically replaces the app bundle, and relaunches it.
+    public func launchRestartAndInstall(_ staged: StagedSoftwareUpdate,
+                                        currentPID: Int32 = ProcessInfo.processInfo.processIdentifier,
+                                        relaunch: Bool = true) throws {
+        guard canInstallInPlace, let targetApp = currentAppURL else { throw SoftwareUpdateError.installUnsupported }
+        guard FileManager.default.fileExists(atPath: staged.appURL.path) else { throw SoftwareUpdateError.installFailed }
+        let backupApp = targetApp.deletingLastPathComponent()
+            .appendingPathComponent(".SvnDock-backup-\(UUID().uuidString).app")
+        let script = """
+        pid="$1"; target="$2"; staged="$3"; backup="$4"; stage_dir="$5"; relaunch="$6"
+        i=0
+        while kill -0 "$pid" 2>/dev/null; do
+          i=$((i + 1))
+          [ "$i" -ge 300 ] && exit 1
+          sleep 0.1
+        done
+        mv "$target" "$backup" || exit 1
+        if ! mv "$staged" "$target"; then
+          mv "$backup" "$target" 2>/dev/null
+          exit 1
+        fi
+        rm -rf "$backup" "$stage_dir" 2>/dev/null
+        if [ "$relaunch" = "1" ]; then
+          /usr/bin/open -n "$target"
+        fi
+        """
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = [
+            "-c", script, "_",
+            String(currentPID), targetApp.path, staged.appURL.path, backupApp.path,
+            staged.stagingDirectory.path, relaunch ? "1" : "0"
+        ]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+        } catch {
+            throw SoftwareUpdateError.installFailed
+        }
+    }
+
+    public func cleanupStaged(_ staged: StagedSoftwareUpdate) {
+        try? FileManager.default.removeItem(at: staged.stagingDirectory)
+    }
+
+    private static func findAppBundle(in directory: URL) -> URL? {
+        let items = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil,
+                                                                  options: [.skipsHiddenFiles])) ?? []
+        if let direct = items.first(where: { $0.lastPathComponent == "SvnDock.app" }) { return direct }
+        return items.first(where: { $0.pathExtension == "app" })
+    }
+
+    private static func runTool(_ path: String, arguments: [String]) -> Bool {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = arguments
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+            process.waitUntilExit()
+            return process.terminationStatus == 0
+        } catch {
+            return false
+        }
     }
 
     private func asset(tag: String, name: String) async throws -> Data {

@@ -5,15 +5,30 @@ import UniformTypeIdentifiers
 
 @MainActor
 struct MainWindow: View {
-    @Environment(\.svndockTheme) private var theme
+    private var theme: DesignTheme { DesignTheme.of(model.workspacePreferences.theme) }
     let model: AppModel
     var restoresColumns = false
+    var softwareUpdate: SoftwareUpdateModel?
+    var openSoftwareUpdate: (@MainActor () -> Void)?
     var openTerminal: @MainActor (String) -> Bool = TerminalCertificateGuide.open
     @State private var visibility = NavigationSplitViewVisibility.all
     @State private var outlineFocusedCopyID: UUID?
     @State private var revisionCopy: WorkingCopyModel?
     @State private var choosingFolders = false
+    @State private var showsCommandPalette = false
     @FocusState private var searchFocused: Bool
+
+    init(model: AppModel, restoresColumns: Bool = false, softwareUpdate: SoftwareUpdateModel? = nil,
+         openSoftwareUpdate: (@MainActor () -> Void)? = nil,
+         openTerminal: @escaping @MainActor (String) -> Bool = TerminalCertificateGuide.open,
+         showsCommandPaletteInitially: Bool = false) {
+        self.model = model
+        self.restoresColumns = restoresColumns
+        self.softwareUpdate = softwareUpdate
+        self.openSoftwareUpdate = openSoftwareUpdate
+        self.openTerminal = openTerminal
+        _showsCommandPalette = State(initialValue: showsCommandPaletteInitially)
+    }
 
     var body: some View {
         navigation
@@ -29,9 +44,28 @@ struct MainWindow: View {
                         .accessibilityHidden(true)
                     ActivityPanel(center: model.activity, openUpdate: model.openUpdateResult,
                                   canRestore: model.canRestoreSnapshot, restore: { model.restoreSnapshot($0) })
+                        .environment(\.svndockTheme, theme)
                         .padding(.top, DesignMetrics.small)
                         .padding(.trailing, DesignMetrics.searchWidth + DesignMetrics.normal)
                         .onExitCommand { model.activity.setPanelPresented(false) }
+                }
+            }
+        }
+        .overlay {
+            if showsCommandPalette {
+                ZStack(alignment: .top) {
+                    Color.black.opacity(0.35)
+                        .ignoresSafeArea()
+                        .onTapGesture { showsCommandPalette = false }
+                        .accessibilityHidden(true)
+                    CommandPaletteView(
+                        model: model,
+                        openUpdateRevision: { revisionCopy = $0 },
+                        openSoftwareUpdate: openSoftwareUpdate,
+                        dismiss: { showsCommandPalette = false }
+                    )
+                    .environment(\.svndockTheme, theme)
+                    .padding(.top, 56)
                 }
             }
         }
@@ -42,6 +76,7 @@ struct MainWindow: View {
         .focusedSceneValue(\.svndockToggleSelection, toggleSelectionAction)
         .focusedSceneValue(\.svndockUpdateRevision, revisionAction)
         .focusedSceneValue(\.svndockChooseFolders, model.canManageCopies ? chooseFolders : nil)
+        .focusedSceneValue(\.svndockCommandPalette, { showsCommandPalette.toggle() })
         .fileImporter(isPresented: $choosingFolders, allowedContentTypes: [.folder], allowsMultipleSelection: true) { result in
             if case let .success(folders) = result { model.addExistingCopies(folders) }
         }
@@ -210,15 +245,13 @@ struct MainWindow: View {
     @ToolbarContentBuilder
     private var copyToolbar: some ToolbarContent {
         ToolbarItem(placement: .principal) {
-            Picker("工作副本视图", selection: mode) {
-                ForEach(WorkingCopyModel.Mode.allCases, id: \.self) { mode in
-                    Text(WorkspaceCopy.mode(mode)).tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            ThemedSegmentedPicker(
+                options: WorkingCopyModel.Mode.allCases.map { ($0, WorkspaceCopy.mode($0)) },
+                selection: mode,
+                disabled: model.selected == nil
+            )
+            .environment(\.svndockTheme, theme)
             .fixedSize()
-            .disabled(model.selected == nil)
         }
         ToolbarItemGroup(placement: .primaryAction) {
             Button { model.selected?.update() } label: {
@@ -247,6 +280,38 @@ struct MainWindow: View {
                 .accessibilityIdentifier("toolbar-commit")
         }
         ToolbarItemGroup(placement: .primaryAction) {
+            if let update = softwareUpdate?.availableUpdate, let openSoftwareUpdate {
+                Button(action: openSoftwareUpdate) {
+                    let ready: Bool = {
+                        if case .readyToRestart = softwareUpdate?.installPhase { return true }
+                        return false
+                    }()
+                    Label(ready ? "重启更新 \(update.version)" : "新版本 \(update.version)",
+                          systemImage: ready ? "arrow.clockwise.circle.fill" : "arrow.down.circle")
+                        .labelStyle(.titleAndIcon)
+                }
+                .help("打开软件更新窗口")
+                .accessibilityIdentifier("toolbar-software-update")
+            }
+            if !theme.isNative {
+                Button { showsCommandPalette.toggle() } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "command").font(.system(size: 11))
+                        Text("命令").font(.system(size: 11.5, weight: .medium))
+                        Keycap("⌘K")
+                    }
+                    .fixedSize()
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(theme.surface2, in: .rect(cornerRadius: theme.controlRadius))
+                    .overlay(RoundedRectangle(cornerRadius: theme.controlRadius).strokeBorder(theme.line, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .environment(\.svndockTheme, theme)
+                .help("打开命令面板 (⌘K)")
+                .accessibilityIdentifier("toolbar-command-palette")
+            }
             Button { model.selected?.requestRefresh() } label: { DesignIcon("arrow.clockwise", label: WorkspaceCopy.refresh) }
                 .disabled(model.selected == nil)
             activityButton
@@ -413,6 +478,7 @@ public struct SvnDockScene: Scene {
     private let model: AppModel
     @Environment(\.openWindow) private var openWindow
     @State private var mergeWindows = MergeWindows()
+    @State private var softwareUpdate = SoftwareUpdateModel()
     @State private var showsFirstRunGuide = false
 
     public init(lifecycle: SvnDockLifecycle) {
@@ -422,10 +488,15 @@ public struct SvnDockScene: Scene {
 
     public var body: some Scene {
         Window(WorkspaceCopy.productName, id: "main") {
-            MainWindow(model: model, restoresColumns: true)
+            MainWindow(model: model, restoresColumns: true, softwareUpdate: softwareUpdate,
+                       openSoftwareUpdate: showSoftwareUpdate)
                 .onAppear { [openWindow] in lifecycle.bindMainWindow { openWindow(id: "main") } }
                 .onChange(of: model.loadState, initial: true) {
                     if model.claimFirstRunGuide() { showsFirstRunGuide = true }
+                }
+                .task(id: model.loadState == .ready && model.workspacePreferences.automaticallyChecksForUpdates) {
+                    guard model.loadState == .ready, model.workspacePreferences.automaticallyChecksForUpdates else { return }
+                    await softwareUpdate.checkAutomaticallyIfNeeded(enabled: true)
                 }
                 .sheet(isPresented: $showsFirstRunGuide) {
                     FirstRunGuide(systemSettings: lifecycle.systemSettings) { showsFirstRunGuide = false }
@@ -454,8 +525,19 @@ public struct SvnDockScene: Scene {
         }
         .menuBarExtraStyle(.window)
         Window("软件更新", id: SoftwareUpdateView.windowID) {
-            SoftwareUpdateView()
-                .designTheme(model.workspacePreferences)
+            SoftwareUpdateView(
+                model: softwareUpdate,
+                automaticallyChecks: Binding(
+                    get: { model.workspacePreferences.automaticallyChecksForUpdates },
+                    set: { value in
+                        var preferences = model.workspacePreferences
+                        preferences.automaticallyChecksForUpdates = value
+                        model.setWorkspacePreferences(preferences)
+                    }
+                ),
+                hasRunningOperations: model.activity.hasRunningOperations
+            )
+            .designTheme(model.workspacePreferences)
         }
         .windowResizability(.contentSize)
         .defaultPosition(.center)

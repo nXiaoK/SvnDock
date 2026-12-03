@@ -11,10 +11,16 @@ public struct WorkspacePreferences: Codable, Equatable, Sendable {
     private var sawInitialGuide: Bool?
     private var savedTheme: InterfaceTheme?
     private var savedAppearance: InterfaceAppearance?
+    private var disabledAutomaticUpdateCheck: Bool?
 
     public var hasSeenFirstRunGuide: Bool {
         get { sawInitialGuide == true }
         set { sawInitialGuide = newValue ? true : nil }
+    }
+
+    public var automaticallyChecksForUpdates: Bool {
+        get { disabledAutomaticUpdateCheck != true }
+        set { disabledAutomaticUpdateCheck = newValue ? nil : true }
     }
 
     public var commit: CommitPreferences {

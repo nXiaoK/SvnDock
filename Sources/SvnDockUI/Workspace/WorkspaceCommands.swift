@@ -25,6 +25,15 @@ extension FocusedValues {
         get { self[ChooseFoldersCommandKey.self] }
         set { self[ChooseFoldersCommandKey.self] = newValue }
     }
+
+    var svndockCommandPalette: (@MainActor () -> Void)? {
+        get { self[CommandPaletteCommandKey.self] }
+        set { self[CommandPaletteCommandKey.self] = newValue }
+    }
+}
+
+private struct CommandPaletteCommandKey: FocusedValueKey {
+    typealias Value = @MainActor () -> Void
 }
 
 private struct ToggleSelectionCommandKey: FocusedValueKey {
@@ -57,6 +66,7 @@ struct WorkspaceCommands: Commands {
     @FocusedValue(\.svndockToggleSelection) private var toggleSelection
     @FocusedValue(\.svndockUpdateRevision) private var updateRevision
     @FocusedValue(\.svndockChooseFolders) private var chooseFolders
+    @FocusedValue(\.svndockCommandPalette) private var commandPalette
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
@@ -68,6 +78,10 @@ struct WorkspaceCommands: Commands {
                 .disabled(!model.canCheckout)
         }
         CommandMenu("工作副本") {
+            Button("命令面板…") { commandPalette?() }
+                .keyboardShortcut("k")
+                .disabled(commandPalette == nil)
+            Divider()
             Button(WorkspaceCopy.changes) { model.selected?.setMode(.changes) }
                 .keyboardShortcut(merge == nil ? WorkspaceShortcut.changes : nil)
                 .disabled(model.selected == nil || merge != nil)

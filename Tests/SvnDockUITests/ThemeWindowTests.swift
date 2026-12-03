@@ -53,4 +53,18 @@ struct ThemeWindowTests {
         try await snapshot.save("settings-appearance", milestone: "Themes")
         #expect(snapshot.window.backgroundColor?.usingColorSpace(.sRGB) != nil)
     }
+
+    @Test func capturesCommandPalette() async throws {
+        let sandbox = try Sandbox()
+        let app = try await fixtureApp(sandbox)
+        var preferences = app.workspacePreferences
+        preferences.theme = .raycast
+        app.setWorkspacePreferences(preferences)
+        let snapshot = WindowSnapshot(MainWindow(model: app, showsCommandPaletteInitially: true), appearance: .dark)
+        defer { snapshot.close() }
+        await snapshot.layout()
+        let root = try #require(snapshot.window.contentView)
+        #expect(root.descendants(of: NSTextField.self).contains { $0.placeholderString == "输入命令、工作副本或主题…" })
+        try await snapshot.save("theme-raycast-command-palette", milestone: "Themes")
+    }
 }

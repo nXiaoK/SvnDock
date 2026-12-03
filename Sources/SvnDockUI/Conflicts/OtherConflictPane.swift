@@ -92,7 +92,7 @@ struct OtherConflictPane: View {
             }
         }
         .padding(DesignMetrics.medium)
-        .background(theme.paneChrome, in: .rect(cornerRadius: DesignMetrics.cardRadius))
+        .themedCard()
         .accessibilityIdentifier("conflict-property")
     }
 
@@ -131,13 +131,22 @@ struct OtherConflictPane: View {
     }
 
     private func treeOption(_ choice: TreeConflictChoice, title: String, consequence: String) -> some View {
-        VStack(alignment: .leading, spacing: DesignMetrics.small) {
-            choiceButton(title, selected: model.treeChoice == choice) { model.chooseTree(choice) }
+        let selected = model.treeChoice == choice
+        return VStack(alignment: .leading, spacing: DesignMetrics.small) {
+            choiceButton(title, selected: selected) { model.chooseTree(choice) }
             Text(consequence).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(DesignMetrics.medium)
-        .background(theme.paneChrome, in: .rect(cornerRadius: DesignMetrics.cardRadius))
+        .background(theme.isNative ? theme.paneChrome : (theme.kind == .linear ? theme.surface2 : theme.canvas),
+                    in: .rect(cornerRadius: theme.cardRadius))
+        .overlay {
+            if !theme.isNative {
+                RoundedRectangle(cornerRadius: theme.cardRadius)
+                    .strokeBorder(selected ? (theme.kind == .raycast ? theme.highlight : theme.accent) : theme.line,
+                                  lineWidth: selected ? 1.5 : 1)
+            }
+        }
     }
 
     private func choiceButton(_ title: String, selected: Bool, perform: @escaping () -> Void) -> some View {
