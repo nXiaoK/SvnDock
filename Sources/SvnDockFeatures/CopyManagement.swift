@@ -2,6 +2,45 @@ import Foundation
 import SvnDockShared
 import SvnKit
 
+public enum SparseChildrenError: LocalizedError, Sendable {
+    case workspaceNotReady
+    case invalidRepositoryURL
+    case unsupported
+
+    public var errorDescription: String? {
+        switch self {
+        case .workspaceNotReady: "工作区未就绪"
+        case .invalidRepositoryURL: "请输入有效的仓库地址"
+        case .unsupported: "当前工作副本不支持子项目管理"
+        }
+    }
+}
+
+public struct RepositoryChildItem: Identifiable, Hashable, Sendable {
+    public var id: String { name }
+    public let name: String
+    public let isDirectory: Bool
+    public let revision: Int?
+    public let author: String?
+    public let date: Date?
+
+    init(_ entry: SVNListEntry) {
+        name = entry.name
+        isDirectory = entry.kind == .directory
+        revision = entry.revision
+        author = entry.author
+        date = entry.date
+    }
+
+    public init(name: String, isDirectory: Bool, revision: Int? = nil, author: String? = nil, date: Date? = nil) {
+        self.name = name
+        self.isDirectory = isDirectory
+        self.revision = revision
+        self.author = author
+        self.date = date
+    }
+}
+
 public struct CopyCheckoutRequest: Sendable {
     public enum Depth: String, CaseIterable, Sendable {
         case infinity, immediates, files, empty
@@ -10,9 +49,10 @@ public struct CopyCheckoutRequest: Sendable {
     let request: CheckoutRequest
 
     public init?(repositoryAddress: String, destinationPath: String?, defaultDirectory: URL? = nil,
-                 revision: Int? = nil, depth: Depth = .infinity) {
+                 revision: Int? = nil, depth: Depth = .infinity, selectedChildren: [String] = []) {
         guard let repository = try? SVNCheckout.repositoryURL(from: repositoryAddress),
-              let svnDepth = SVNDepth(rawValue: depth.rawValue), revision.map({ $0 >= 0 }) != false else { return nil }
+              let svnDepth = SVNDepth(rawValue: depth.rawValue), revision.map({ $0 >= 0 }) != false,
+              let children = try? SVNCheckout.validatedChildNames(selectedChildren) else { return nil }
         let destination: URL
         if let destinationPath {
             let path = destinationPath.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -25,7 +65,8 @@ public struct CopyCheckoutRequest: Sendable {
         }
         guard destination.path != "/" else { return nil }
         request = CheckoutRequest(repository: repository, destination: destination,
-                                  revision: revision.map(RevisionSpec.number) ?? .head, depth: svnDepth)
+                                  revision: revision.map(RevisionSpec.number) ?? .head,
+                                  depth: svnDepth, selectedChildren: children)
     }
 
     public static func suggestedDestination(for repositoryAddress: String, in directory: URL) -> URL? {
@@ -44,7 +85,7 @@ public struct CopyCheckoutRequest: Sendable {
 }
 
 public enum CopyManagementSheet: Identifiable, Hashable {
-    case checkout, relocate(UUID), rename(UUID), stopManaging(UUID)
+    case checkout, relocate(UUID), rename(UUID), stopManaging(UUID), sparseChildren(UUID)
 
     public var id: Self { self }
 }
@@ -52,6 +93,11 @@ public enum CopyManagementSheet: Identifiable, Hashable {
 protocol WorkingCopyManaging: Sendable {
     func root(of directory: URL) async throws -> URL
     func checkout(_ request: CheckoutRequest, events: @escaping @Sendable (TransferEvent) -> Void) async throws -> URL
+    func listChildren(at repository: URL, revision: RevisionSpec) async throws -> [SVNListEntry]
+}
+
+extension WorkingCopyManaging {
+    func listChildren(at repository: URL, revision: RevisionSpec) async throws -> [SVNListEntry] { [] }
 }
 
 struct EngineWorkspace: WorkingCopyManaging {
@@ -65,11 +111,32 @@ struct EngineWorkspace: WorkingCopyManaging {
         let client = try await session.client()
         return try await WorkingCopyEngine.checkout(request, client: client, events: events)
     }
+
+    func listChildren(at repository: URL, revision: RevisionSpec) async throws -> [SVNListEntry] {
+        try await session.client().listChildren(at: repository, revision: revision)
+    }
 }
 
 extension AppModel {
     public var canManageCopies: Bool { loadState == .ready && copyManager != nil }
     public var canCheckout: Bool { canManageCopies && checkoutWrite.progress == nil }
+
+    public func listRepositoryChildren(at address: String, revision: Int? = nil) async throws -> [RepositoryChildItem] {
+        guard let copyManager else { throw SparseChildrenError.workspaceNotReady }
+        guard let repository = try? SVNCheckout.repositoryURL(from: address) else {
+            throw SparseChildrenError.invalidRepositoryURL
+        }
+        let spec: RevisionSpec = revision.map(RevisionSpec.number) ?? .head
+        do {
+            return try await copyManager.listChildren(at: repository, revision: spec).map(RepositoryChildItem.init)
+        } catch {
+            if let issue = CopyIssue(error: error, action: .checkout,
+                                     recoveryRepository: RepositoryDisplay.withoutUserInfo(repository)) {
+                offerAuthentication(issue)
+            }
+            throw error
+        }
+    }
 
     public func presentManagementSheet(_ sheet: CopyManagementSheet) {
         guard canManageCopies else { return }
@@ -79,6 +146,8 @@ extension AppModel {
             guard workingCopies.contains(where: { $0.id == id && $0.canRelocateRepository }) else { return }
         case .rename(let id): guard workingCopies.contains(where: { $0.id == id }) else { return }
         case .stopManaging(let id): guard workingCopies.contains(where: { $0.id == id && $0.canStopManaging }) else { return }
+        case .sparseChildren(let id):
+            guard workingCopies.contains(where: { $0.id == id && $0.canManageSparseChildren }) else { return }
         }
         managementSheet = sheet
     }

@@ -6,6 +6,57 @@ extension WorkingCopyEngine {
         try await client.checkout(request, events: events)
     }
 
+    public func listRemoteChildren() async throws -> (entries: [SVNListEntry], checkedOut: Set<String>) {
+        try await lane.withRead {
+            let info = try await self.validateRoot()
+            guard let url = info.url else { throw SvnError(kind: .pathNotFound) }
+            let entries = try await self.client.listChildren(at: url, revision: .head)
+            let localInfos = try await self.client.immediateChildrenInfo(in: self.copy)
+            let root = Self.physicalPath(self.copy.localPath) + "/"
+            let rawRoot = self.copy.localPath.standardizedFileURL.path + "/"
+            var checkedOut: Set<String> = []
+            for item in localInfos {
+                if item.depth?.lowercased() == "exclude" { continue }
+                let relative: String
+                if item.path.hasPrefix(root) {
+                    relative = String(item.path.dropFirst(root.count))
+                } else if item.path.hasPrefix(rawRoot) {
+                    relative = String(item.path.dropFirst(rawRoot.count))
+                } else {
+                    relative = item.path
+                }
+                if !relative.isEmpty, relative != ".", !relative.contains("/") {
+                    checkedOut.insert(relative)
+                }
+            }
+            return (entries, checkedOut)
+        }
+    }
+
+    public func updateSparseChildren(include: [String], exclude: [String],
+                                     events: @escaping @Sendable (TransferEvent) -> Void = { _ in }) async throws -> UpdateResult {
+        let toInclude = try SVNCheckout.validatedChildNames(include)
+        let toExclude = try SVNCheckout.validatedChildNames(exclude)
+        guard !toInclude.isEmpty || !toExclude.isEmpty else { return UpdateResult(revision: nil, items: []) }
+        return try await withWrite { info in
+            for name in toExclude {
+                let target = try RelativePath(name)
+                try self.checkBoundary([target])
+                let statuses = try await self.client.status(
+                    in: self.copy,
+                    options: SVNStatusOptions(showRemoteUpdates: false, includeIgnored: true, paths: [target.value])
+                )
+                if !statuses.entries.isEmpty {
+                    throw SvnError(kind: .changedOnDisk, paths: [target],
+                                   detail: "「\(name)」包含未提交的本地修改或未纳管文件，请先提交、还原或清理后再排除。")
+                }
+            }
+            let credentials = await self.client.session.credential(for: info.repositoryRootURL)
+            return try await self.client.updateSparseChildren(include: toInclude, exclude: toExclude,
+                                                              in: self.copy, credentials: credentials, events: events)
+        }
+    }
+
     public func update(to revision: RevisionSpec, comparisonDirectory: URL? = nil,
                        events: @escaping @Sendable (TransferEvent) -> Void = { _ in }) async throws -> UpdateResult {
         try await withWrite { info in

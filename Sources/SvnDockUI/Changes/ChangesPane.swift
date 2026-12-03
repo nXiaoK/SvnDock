@@ -50,7 +50,11 @@ struct ChangesPane: View {
                                selection: model.selection, expansion: model.expansion, sectionReveal: model.pendingSectionReveal,
                                checksEnabled: model.acceptsDraftEdits, onFocusChanged: onOutlineFocus,
                                onCreateGroup: { groupSheet = .create($0) },
-                               onRenameGroup: { groupSheet = .rename($0) })
+                               onRenameGroup: { groupSheet = .rename($0) },
+                               onOpenFile: { path in
+                                   guard let app else { return }
+                                   DiffInspectorWindows.shared.openWorkingCopyFile(path, in: copy, app: app)
+                               })
                 if model.outline.roots.isEmpty { empty }
             }
             CommitComposer(message: Binding(get: { model.commitMessage }, set: model.setCommitMessage),

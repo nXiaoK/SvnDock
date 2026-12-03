@@ -10,12 +10,27 @@ extension SvnClient {
         return info
     }
 
+    public func listChildren(at repository: URL, revision: RevisionSpec = .head) async throws(SvnError) -> [SVNListEntry] {
+        guard let source = try? SVNCheckout.repositoryURL(from: repository.absoluteString) else {
+            throw SvnError(kind: .other, detail: "invalid repository URL")
+        }
+        let credentials = await session.credential(for: source)
+        let target = source.absoluteString + "@" + revision.commandLineValue
+        let arguments = ["list", "--xml", "--depth", "immediates", "--revision", revision.commandLineValue, "--", target]
+        let result = try await execute(invocation(arguments, directory: FileManager.default.temporaryDirectory),
+                                       workingCopyID: nil, network: !source.isFileURL, credentials: credentials)
+        return try result.parse(SVNXMLParser.parseList)
+    }
+
     func checkout(_ request: CheckoutRequest, events: @escaping @Sendable (TransferEvent) -> Void) async throws -> URL {
         let credentials = await session.credential(for: request.repository)
         let checkout = try SVNCheckout(executableURL: executableURL,
-                                       runner: loggedRunner(workingCopyID: nil, networkCommand: "checkout", credentials: credentials))
+                                       runner: loggedRunner(workingCopyID: nil,
+                                                            networkCommands: ["checkout", "update"],
+                                                            credentials: credentials))
         return try await checkout.run(repositoryURL: request.repository, destinationURL: request.destination,
                                       revision: request.revision, depth: request.depth,
+                                      selectedChildren: request.selectedChildren,
                                       progress: { events(.progress($0)) })
     }
 
@@ -80,9 +95,31 @@ extension SvnClient {
         return try result.parse(SVNXMLParser.parseLog)
     }
 
-    func loggedRunner(workingCopyID: WorkingCopyID?, networkCommand: String? = nil,
+    func updateSparseChildren(include: [String], exclude: [String], in copy: WorkingCopy,
+                              credentials: SvnCredentials?,
+                              events: @escaping @Sendable (TransferEvent) -> Void) async throws(SvnError) -> UpdateResult {
+        var revision: Int?
+        var items: [UpdateResult.Item] = []
+        if !include.isEmpty {
+            let args = ["update", "--ignore-externals", "--accept", "postpone", "--set-depth", "infinity", "--"]
+                + include.map(SVNCheckout.pegEscaped)
+            let result = try await transfer(args, in: copy, credentials: credentials, events: events)
+            revision = result.revision ?? revision
+            items.append(contentsOf: result.items)
+        }
+        if !exclude.isEmpty {
+            let args = ["update", "--ignore-externals", "--set-depth", "exclude", "--"]
+                + exclude.map(SVNCheckout.pegEscaped)
+            let result = try await transfer(args, in: copy, credentials: credentials, events: events)
+            revision = result.revision ?? revision
+            items.append(contentsOf: result.items)
+        }
+        return UpdateResult(revision: revision, items: items)
+    }
+
+    func loggedRunner(workingCopyID: WorkingCopyID?, networkCommands: Set<String> = [],
                       credentials: SvnCredentials? = nil) -> some ProcessRunning {
-        LoggedRunner(client: self, workingCopyID: workingCopyID, networkCommand: networkCommand, credentials: credentials)
+        LoggedRunner(client: self, workingCopyID: workingCopyID, networkCommands: networkCommands, credentials: credentials)
     }
 
     private func transfer(_ arguments: [String], in copy: WorkingCopy, credentials: SvnCredentials?,
@@ -98,7 +135,7 @@ extension SvnClient {
     private struct LoggedRunner: ProcessRunning {
         let client: SvnClient
         let workingCopyID: WorkingCopyID?
-        let networkCommand: String?
+        let networkCommands: Set<String>
         let credentials: SvnCredentials?
 
         func run(_ invocation: ProcessInvocation) async throws -> ProcessResult {
@@ -112,7 +149,7 @@ extension SvnClient {
 
         private func execute(_ invocation: ProcessInvocation,
                              onOutput: (@Sendable (ProcessOutputChunk) -> Void)?) async throws -> ProcessResult {
-            let network = networkCommand != nil && networkCommand == invocation.arguments.first
+            let network = invocation.arguments.first.map { networkCommands.contains($0) } ?? false
             let paths = network ? [] : Self.targets(in: invocation)
             return try await client.execute(invocation, workingCopyID: workingCopyID, paths: paths, network: network,
                                             credentials: network ? credentials : nil, onOutput: onOutput).process

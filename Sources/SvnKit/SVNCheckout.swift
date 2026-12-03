@@ -41,6 +41,7 @@ public struct SVNCheckout: Sendable {
 
     public func run(repositoryURL: URL, destinationURL: URL,
                     revision: SVNRevision = .head, depth: SVNDepth = .infinity,
+                    selectedChildren: [String] = [],
                     progress: @escaping @Sendable (SVNProgressSnapshot) -> Void = { _ in }) async throws -> URL {
         let source = try Self.repositoryURL(from: repositoryURL.absoluteString)
         switch revision {
@@ -48,6 +49,7 @@ public struct SVNCheckout: Sendable {
         case let .number(number) where number >= 0: break
         default: throw SVNCommandBuilderError.invalidArgument("invalid checkout revision")
         }
+        let children = try Self.validatedChildNames(selectedChildren)
         let destination = try Destination(destinationURL)
         try Task.checkCancellation()
         let stage = destination.parent.appendingPathComponent(".svndock-checkout-\(UUID().uuidString)", isDirectory: true)
@@ -57,10 +59,11 @@ public struct SVNCheckout: Sendable {
         defer { if !published { try? FileManager.default.removeItem(at: stage) } }
         let observer = CheckoutProgress(stage: stage, progress: progress)
         progress(.init())
+        let effectiveDepth: SVNDepth = children.isEmpty ? depth : .empty
         // An explicit peg protects literal @ in repository paths. The local
         // destination is a literal final argument and must not receive a peg.
         let result = try await runner.run(ProcessInvocation(executableURL: executableURL,
-            arguments: ["checkout", "--non-interactive", "--ignore-externals", "--depth", depth.rawValue,
+            arguments: ["checkout", "--non-interactive", "--ignore-externals", "--depth", effectiveDepth.rawValue,
                         "--revision", revision.commandLineValue, "--", source.absoluteString + "@" + revision.commandLineValue,
                         stage.path],
             currentDirectoryURL: destination.parent,
@@ -69,6 +72,18 @@ public struct SVNCheckout: Sendable {
         observer.finish()
         guard result.succeeded else { throw SVNCheckoutError.commandFailed(result.standardErrorString) }
         try Task.checkCancellation()
+        if !children.isEmpty {
+            let updateArgs = ["update", "--non-interactive", "--ignore-externals", "--set-depth", "infinity",
+                              "--revision", revision.commandLineValue, "--"] + children.map(Self.pegEscaped)
+            let updateResult = try await runner.run(ProcessInvocation(executableURL: executableURL,
+                arguments: updateArgs,
+                currentDirectoryURL: stage,
+                environment: ["LC_ALL": "en_US.UTF-8", "LANG": "en_US.UTF-8"],
+                outputRetention: .standardError), onOutput: { observer.consume($0) })
+            observer.finish()
+            guard updateResult.succeeded else { throw SVNCheckoutError.commandFailed(updateResult.standardErrorString) }
+            try Task.checkCancellation()
+        }
         progress(.init(phase: .awaitingServer, processedItemCount: observer.processedCount))
         let builder = try SVNCommandBuilder(executableURL: executableURL)
         let infoResult = try await runner.run(builder.makeInvocation(for: .info, in: WorkingCopy(localPath: stage)))
@@ -82,6 +97,26 @@ public struct SVNCheckout: Sendable {
         try destination.publish(stage)
         published = true
         return destination.url
+    }
+
+    public static func validatedChildNames(_ names: [String]) throws -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for raw in names {
+            guard !raw.isEmpty, raw != ".", raw != "..",
+                  !raw.contains("/"), !raw.contains("\0"),
+                  raw.rangeOfCharacter(from: .controlCharacters) == nil else {
+                throw SVNCommandBuilderError.invalidArgument("invalid child name")
+            }
+            if seen.insert(raw).inserted {
+                result.append(raw)
+            }
+        }
+        return result
+    }
+
+    static func pegEscaped(_ name: String) -> String {
+        name.contains("@") ? name + "@" : name
     }
 
     private struct Destination {
