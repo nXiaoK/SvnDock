@@ -456,13 +456,18 @@ public final class ChangesModel {
     }
 
     func revealFinderSelection() {
+        guard let sections = data?.sections else { return }
+        if let conflicts = sections.first(where: { $0.kind == .conflicts && $0.rows.contains { selection.contains($0.path) } }) {
+            revealSection(conflicts.kind)
+            return
+        }
         if let group = options.groups.first(where: { group in
             selection.contains { canMoveToGroup($0) && group.paths.contains($0) }
         }) {
             revealNode(.group(group.id), section: .changes)
             return
         }
-        if let section = data?.sections.first(where: { section in section.rows.contains { selection.contains($0.path) } }) {
+        if let section = sections.first(where: { section in section.rows.contains { selection.contains($0.path) } }) {
             revealSection(section.kind)
         }
     }
