@@ -6,6 +6,7 @@ import Testing
 import TestSupport
 
 @MainActor
+@Suite(.serialized)
 struct ChangeGroupTests {
     @Test func createsGroupsMovesFilesTogglesAndCommitsOnlyOneGroup() async throws {
         struct Expected: Decodable { let contentChanged: [String]; let added: [String] }
