@@ -299,7 +299,7 @@ struct CommandPaletteView: View {
             ) { openSoftwareUpdate() })
         }
 
-        for record in model.activity.records.prefix(4) where model.canRestoreSnapshot(record) {
+        for record in model.activity.records.filter(model.canRestoreSnapshot).prefix(4) {
             result.append(CommandPaletteAction(
                 id: "restore-\(record.id.uuidString)", group: .snapshot,
                 title: "恢复到「\(ActivityCopy.title(record.action))」前",

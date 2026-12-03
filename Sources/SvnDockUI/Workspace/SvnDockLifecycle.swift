@@ -63,7 +63,17 @@ public final class SvnDockLifecycle: NSObject, NSApplicationDelegate {
     public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         Task {
             await model.flushDrafts()
-            await model.discardSessionSnapshots()
+            // Bound snapshot deletion on quit so large working-copy clones cannot stall termination or soft-update restarts;
+            // any remaining files are cleaned on next launch by purgeEarlierSessions().
+            let cleanup = Task { [model] in await model.discardSessionSnapshots() }
+            let timer = Task { try? await Task.sleep(for: .milliseconds(1500)) }
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { await cleanup.value }
+                group.addTask { await timer.value }
+                await group.next()
+                group.cancelAll()
+            }
+            timer.cancel()
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

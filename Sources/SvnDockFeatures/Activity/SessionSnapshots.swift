@@ -40,6 +40,8 @@ extension ActivityAction {
 /// every clone left by an earlier one.
 actor SessionSnapshotStore {
     static let perCopyLimit = 10
+    private static let externalContainersFile = "external-containers.json"
+    private static let cleanupQueue = DispatchQueue(label: "com.svndock.snapshot-cleanup", qos: .utility)
 
     private struct Entry {
         let copyID: UUID
@@ -56,10 +58,23 @@ actor SessionSnapshotStore {
 
     private var sessionDirectory: URL { base.appendingPathComponent(session.uuidString, isDirectory: true) }
 
-    func purgeEarlierSessions() {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: base.path)) ?? []
-        for name in names where name != session.uuidString {
-            try? FileManager.default.removeItem(at: base.appendingPathComponent(name, isDirectory: true))
+    func purgeEarlierSessions() async {
+        let currentSession = session.uuidString
+        let baseURL = base
+        await Self.runOffPool {
+            let manager = FileManager.default
+            let names = (try? manager.contentsOfDirectory(atPath: baseURL.path)) ?? []
+            for name in names where name != currentSession {
+                let dir = baseURL.appendingPathComponent(name, isDirectory: true)
+                let manifest = dir.appendingPathComponent(Self.externalContainersFile)
+                if let data = try? Data(contentsOf: manifest),
+                   let paths = try? JSONDecoder().decode([String].self, from: data) {
+                    for path in paths {
+                        try? manager.removeItem(atPath: path)
+                    }
+                }
+                try? manager.removeItem(at: dir)
+            }
         }
     }
 
@@ -72,6 +87,7 @@ actor SessionSnapshotStore {
         }
         let container = try manager.url(for: .itemReplacementDirectory, in: .userDomainMask,
                                         appropriateFor: root, create: true)
+        recordExternalContainer(container.path)
         return (container.appendingPathComponent(id.uuidString, isDirectory: true), container)
     }
 
@@ -98,7 +114,8 @@ actor SessionSnapshotStore {
     func discard(_ id: UUID) {
         guard let entry = entries.removeValue(forKey: id) else { return }
         order[entry.copyID]?.removeAll { $0 == id }
-        Self.remove(entry.container ?? entry.url)
+        let target = entry.container ?? entry.url
+        Self.removeInBackground(target)
     }
 
     func discardCopy(_ copyID: UUID) -> [UUID] {
@@ -107,14 +124,44 @@ actor SessionSnapshotStore {
         return ids
     }
 
-    func discardAll() {
-        for entry in entries.values { if let container = entry.container { Self.remove(container) } }
+    func discardAll() async {
+        let targets = entries.values.compactMap(\.container) + [sessionDirectory]
         entries.removeAll()
         order.removeAll()
-        Self.remove(sessionDirectory)
+        await Self.runOffPool {
+            for target in targets {
+                try? FileManager.default.removeItem(at: target)
+            }
+        }
     }
 
-    nonisolated static func remove(_ url: URL) { try? FileManager.default.removeItem(at: url) }
+    nonisolated static func remove(_ url: URL) { removeInBackground(url) }
+
+    private nonisolated static func removeInBackground(_ url: URL) {
+        cleanupQueue.async {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    private nonisolated static func runOffPool(_ work: @escaping @Sendable () -> Void) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            cleanupQueue.async {
+                work()
+                continuation.resume()
+            }
+        }
+    }
+
+    private func recordExternalContainer(_ path: String) {
+        let manifest = sessionDirectory.appendingPathComponent(Self.externalContainersFile)
+        var paths = (try? Data(contentsOf: manifest)).flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
+        if !paths.contains(path) {
+            paths.append(path)
+            if let data = try? JSONEncoder().encode(paths) {
+                try? data.write(to: manifest, options: .atomic)
+            }
+        }
+    }
 
     private static func device(_ url: URL) -> dev_t? {
         var metadata = stat()
