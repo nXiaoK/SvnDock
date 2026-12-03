@@ -3,6 +3,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source Scripts/lib/rebuild-environment.sh
 
+# Release CI sets SVNDOCK_MARKETING_VERSION to override project.yml's version.
+if [[ -n "${SVNDOCK_MARKETING_VERSION:-}" && ! "$SVNDOCK_MARKETING_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "SVNDOCK_MARKETING_VERSION must be MAJOR.MINOR.PATCH." >&2
+  exit 1
+fi
+export SVNDOCK_MARKETING_VERSION="${SVNDOCK_MARKETING_VERSION:-}"
 Scripts/check-source.py
 svndock_locate_xcode
 svndock_isolated /bin/bash -euo pipefail -c '
@@ -13,6 +19,8 @@ svndock_isolated /bin/bash -euo pipefail -c '
   build="$(git rev-list --count HEAD)"
   derived="$PWD/.build/app"
   arch="$(uname -m)"
+  version=()
+  if [[ -n "$SVNDOCK_MARKETING_VERSION" ]]; then version=(MARKETING_VERSION="$SVNDOCK_MARKETING_VERSION"); fi
   # Keep the task runner inside the same sandbox as the xcodebuild process.
   export SWIFTBUILD_LAUNCH_IN_PROCESS=YES DisableExecutionPolicyExceptionRegistration=YES
   xcodegen generate --spec project.yml
@@ -24,7 +32,7 @@ svndock_isolated /bin/bash -euo pipefail -c '
     -destination "platform=macOS,arch=$arch" -derivedDataPath "$derived" \
     ARCHS="$arch" ONLY_ACTIVE_ARCH=YES CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= \
     OTHER_SWIFT_FLAGS="\$(inherited) -Xfrontend -disable-sandbox" \
-    CURRENT_PROJECT_VERSION="$build" SVNDOCK_SOURCE_REVISION="$revision" > "$log" 2>&1 || result=$?
+    CURRENT_PROJECT_VERSION="$build" SVNDOCK_SOURCE_REVISION="$revision" ${version[@]+"${version[@]}"} > "$log" 2>&1 || result=$?
   cat "$log"
   if (( result != 0 )); then
     # Xcode 27 schedules Launch Services registration after signing. Accept

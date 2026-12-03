@@ -2,19 +2,23 @@ name: Release SvnDock
 
 on:
   push:
-    tags:
-      - 'v[0-9]*'
+    branches:
+      - main
+    paths-ignore:
+      - '**.md'
+      - 'Docs/**'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
 jobs:
   release:
-    if: github.event.deleted != true
+    if: github.ref == 'refs/heads/main'
     runs-on: xcode-27
     timeout-minutes: 40
     permissions:
@@ -26,19 +30,28 @@ jobs:
         shell: bash
 
     steps:
-      - name: Check out the tagged source
+      - name: Check out the pushed source
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Check that the tag matches the app version
+      - name: Choose the next patch version
+        id: version
         run: |
-          version="$(sed -nE "s/^    MARKETING_VERSION: '([0-9]+\.[0-9]+\.[0-9]+)'$/\1/p" project.yml)"
-          test -n "$version"
-          test "$GITHUB_REF_NAME" = "v$version"
+          # A rerun after a later commit shipped must not release older source under a newer version.
+          released="$(git tag --contains HEAD --list 'v[0-9]*' | paste -sd ' ' -)"
+          if [[ -n "$released" ]]; then
+            echo "This commit is already included in $released."
+            echo 'skip=true' >> "$GITHUB_OUTPUT"
+          else
+            version="$(Scripts/release-version.sh)"
+            echo "Releasing v$version."
+            printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Install build and fixture tools
+        if: steps.version.outputs.skip != 'true'
         run: |
           if ! command -v svnserve >/dev/null; then
             brew install subversion
@@ -48,32 +61,47 @@ jobs:
           fi
 
       - name: Run Release tests and isolated benchmarks
+        if: steps.version.outputs.skip != 'true'
         run: Scripts/test.sh -c release
 
       - name: Package the verified app and Finder extension
+        if: steps.version.outputs.skip != 'true'
         id: package
+        env:
+          SVNDOCK_MARKETING_VERSION: ${{ steps.version.outputs.version }}
         run: |
           Scripts/package.sh | tee "$RUNNER_TEMP/svndock-package.txt"
           printf 'directory=%s\n' "$(tail -1 "$RUNNER_TEMP/svndock-package.txt")" >> "$GITHUB_OUTPUT"
 
       - name: Upload and publish the versioned package
+        if: steps.version.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SVNDOCK_PACKAGE: ${{ steps.package.outputs.directory }}
+          SVNDOCK_TAG: v${{ steps.version.outputs.version }}
         run: |
           shopt -s nullglob
           archives=("$SVNDOCK_PACKAGE"/SvnDock-*.zip)
           test "${#archives[@]}" -eq 1
           test -f "$SVNDOCK_PACKAGE/SHA256SUMS"
           test -f "$SVNDOCK_PACKAGE/package.json"
-          if draft="$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null)"; then
+          python3 - "$SVNDOCK_PACKAGE/package.json" "${SVNDOCK_TAG#v}" "$GITHUB_SHA" <<'PY'
+          import json
+          import sys
+
+          path, version, revision = sys.argv[1:]
+          package = json.load(open(path))
+          assert package["version"] == version and package["sourceRevision"] == revision, package
+          PY
+          if draft="$(gh release view "$SVNDOCK_TAG" --json isDraft --jq .isDraft 2>/dev/null)"; then
             if [[ "$draft" != true ]]; then
-              echo "Release $GITHUB_REF_NAME is already published." >&2
+              echo "Release $SVNDOCK_TAG is already published." >&2
               exit 1
             fi
-          else
-            gh release create "$GITHUB_REF_NAME" --verify-tag --draft --generate-notes
+            # A draft left by a failed run may target an older commit.
+            gh release delete "$SVNDOCK_TAG" --yes
           fi
-          gh release upload "$GITHUB_REF_NAME" --clobber \
+          gh release create "$SVNDOCK_TAG" --target "$GITHUB_SHA" --draft --generate-notes
+          gh release upload "$SVNDOCK_TAG" --clobber \
             "${archives[0]}" "$SVNDOCK_PACKAGE/SHA256SUMS" "$SVNDOCK_PACKAGE/package.json"
-          gh release edit "$GITHUB_REF_NAME" --draft=false
+          gh release edit "$SVNDOCK_TAG" --draft=false

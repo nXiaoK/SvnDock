@@ -34,6 +34,6 @@ Scripts/test.sh -c release
 Scripts/build.sh
 ```
 
-构建完成后会打印 `.build/app/` 下已签名应用的路径。测试使用临时仓库、隔离的用户目录和私有 SVN 配置。推送版本标签后，发布工作流测试并打包该标签的提交。
+构建完成后会打印 `.build/app/` 下已签名应用的路径。测试使用临时仓库、隔离的用户目录和私有 SVN 配置。每次推送到 `main`（仅改文档的除外）都会运行发布工作流：在最新的 `v*` 标签基础上把补丁号加 1，测试并打包该提交，然后打标签发布。要升级次版本或主版本，修改 `project.yml` 中的 `MARKETING_VERSION`。
 
 参见[架构](Docs/Architecture.md)、[设计](DESIGN.md)、[重建规范](Docs/Rebuild/README.md)和[贡献指南](CONTRIBUTING.md)。

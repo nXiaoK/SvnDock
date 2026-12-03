@@ -303,7 +303,7 @@ BASE 的行尾符全部是同一种 X；工作文件的行尾符全部是另一�
 
 ## 8. 构建与打包
 
-- 版本号只在 `project.yml` 定义：`MARKETING_VERSION`（预览期间 0.9.x，正式版从 1.0.0 开始），构建号取 `git rev-list --count HEAD`。
+- 版本号基线在 `project.yml` 定义：`MARKETING_VERSION`（预览期间 0.9.x，正式版从 1.0.0 开始），构建号取 `git rev-list --count HEAD`。发布时由 `Scripts/release-version.sh` 取最新 `v*` 标签的下一个补丁号；若 `MARKETING_VERSION` 更新，则使用它。
 - `Scripts/build.sh`：`xcodegen generate` 后 `xcodebuild`（Release，`CODE_SIGN_STYLE=Manual`、`CODE_SIGN_IDENTITY=-`、
   Hardened Runtime）。应用产物位于 `.build/app/Build/Products/Release/SvnDock.app`，CI 和打包脚本读取构建的最后一行获取路径。
   应用不带 App Group 权利；扩展使用沙盒加
@@ -330,8 +330,8 @@ BASE 的行尾符全部是同一种 X；工作文件的行尾符全部是另一�
 - 删除：`build-local-signed-app.sh`、`build-release-app.sh`、`package-dist.sh`、`test-app-regressions.sh`、
   `test-finder-regressions.sh`、`check-test-registration.py` 及其辅助脚本；同步更新 `AGENTS.md` 中的脚本名。
 - CI（`.github/workflows/ci.yml`）：使用带 Xcode 27.2 的 runner；触发于 `main`、`rebuild/**` 的 push 和 PR；
-  步骤为 Release 测试、构建、签名校验和隔离自检。版本标签触发 `.github/workflows/release.yml`，使用同一种 runner
-  执行 `Scripts/test.sh -c release` 和 `Scripts/package.sh`，将 ZIP、校验和与包清单上传到该标签的发行页。
+  步骤为 Release 测试、构建、签名校验和隔离自检。每次推送到 `main`（仅改文档的除外）触发 `.github/workflows/release.yml`，使用同一种 runner
+  执行 `Scripts/test.sh -c release` 和以下一个补丁号构建的 `Scripts/package.sh`，创建该版本标签并将 ZIP、校验和与包清单上传到发行页。
 - 应用更新由 `SvnDockFeatures` 通过 `nXiaoK/SvnDock` 的公开 GitHub Releases 最新版链接按需查询，请求不包含 SVN 地址、路径或凭据。
   使用正式版标签和 `package.json` 判断版本、架构和最低系统版本，使用该标签下的 `SHA256SUMS` 核对 ZIP。网络会话仅接受 GitHub 的 HTTPS 发行服务。
   压缩包由系统保存面板交付给用户。应用的安装和替换遵循现有的 ad-hoc 分发流程。

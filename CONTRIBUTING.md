@@ -18,4 +18,4 @@ Use disposable fixtures from `Scripts/fixtures/make-fixtures.py`. Tests run in t
 
 ## Release
 
-The version is defined in `project.yml`. A matching version tag runs the release checks and publishes the ZIP, its checksum, and package metadata. Release packages use ad-hoc signing. See [build and packaging](Docs/Rebuild/03-Architecture.md#8-构建与打包) for the isolated build and self-check.
+Every push to `main` that changes more than documentation runs the release checks and publishes the ZIP, its checksum, and package metadata under the next patch version after the newest `v*` tag. `MARKETING_VERSION` in `project.yml` is the minimum release version; raise it for a new minor or major version. Release packages use ad-hoc signing. See [build and packaging](Docs/Rebuild/03-Architecture.md#8-构建与打包) for the isolated build and self-check.

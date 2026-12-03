@@ -56,7 +56,8 @@
   `SHA256SUMS` and `package.json`, and verifies the package. Use an isolated
   clean checkout when unrelated changes are present. Preserve existing packages
   and never commit build artifacts.
-- Version tags run the Release tests and package the exact tagged commit in CI.
+- Each push to `main` runs the Release tests in CI, packages that commit under the
+  next patch version, and publishes it as a tagged release.
 - Check the package's architecture, App and any embedded Finder extension signatures, and
   embedded source revision. Verify the ZIP can be extracted with its App
   signature intact. Package the intended committed code only; preserve unrelated
