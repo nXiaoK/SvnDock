@@ -130,7 +130,10 @@ extension AppModel {
         do {
             return try await copyManager.listChildren(at: repository, revision: spec).map(RepositoryChildItem.init)
         } catch {
-            if let issue = CopyIssue(error: error, action: .checkout) { offerAuthentication(issue) }
+            if let issue = CopyIssue(error: error, action: .checkout,
+                                     recoveryRepository: RepositoryDisplay.withoutUserInfo(repository)) {
+                offerAuthentication(issue)
+            }
             throw error
         }
     }
