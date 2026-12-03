@@ -39,9 +39,10 @@ jobs:
       - name: Choose the next patch version
         id: version
         run: |
-          released="$(git tag --points-at HEAD --list 'v[0-9]*')"
+          # A rerun after a later commit shipped must not release older source under a newer version.
+          released="$(git tag --contains HEAD --list 'v[0-9]*' | paste -sd ' ' -)"
           if [[ -n "$released" ]]; then
-            echo "This commit is already released as $released."
+            echo "This commit is already included in $released."
             echo 'skip=true' >> "$GITHUB_OUTPUT"
           else
             version="$(Scripts/release-version.sh)"
