@@ -2,6 +2,7 @@ import SwiftUI
 import SvnDockFeatures
 
 struct OverviewPane: View {
+    @Environment(\.svndockTheme) private var theme
     let copy: WorkingCopyModel
     var activity: ActivityCenter?
 
@@ -32,9 +33,9 @@ struct OverviewPane: View {
         VStack(alignment: .leading, spacing: DesignMetrics.normal) {
             HStack(spacing: DesignMetrics.normal) {
                 Image(systemName: "folder")
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(theme.accent)
                     .frame(width: DesignMetrics.overviewIconSize, height: DesignMetrics.overviewIconSize)
-                    .background(DesignColor.incomingFill, in: .rect(cornerRadius: DesignMetrics.controlRadius))
+                    .background(theme.incomingFill, in: .rect(cornerRadius: DesignMetrics.controlRadius))
                     .accessibilityHidden(true)
                 Text(copy.name)
                     .font(DesignType.detailTitle)
@@ -96,7 +97,7 @@ struct OverviewPane: View {
                     Spacer(minLength: 0)
                     if let count, count > 0 {
                         Image(systemName: "chevron.right")
-                            .font(DesignType.secondary).foregroundStyle(Color.accentColor)
+                            .font(DesignType.secondary).foregroundStyle(theme.accent)
                             .accessibilityHidden(true)
                     }
                 }
@@ -104,7 +105,7 @@ struct OverviewPane: View {
             }
             .padding(.horizontal, DesignMetrics.normal)
             .frame(maxWidth: .infinity, minHeight: DesignMetrics.overviewCardHeight, alignment: .leading)
-            .background(DesignColor.paneChrome, in: .rect(cornerRadius: DesignMetrics.cardRadius))
+            .background(theme.paneChrome, in: .rect(cornerRadius: DesignMetrics.cardRadius))
             .overlay {
                 RoundedRectangle(cornerRadius: DesignMetrics.cardRadius).strokeBorder(DesignColor.separator)
             }
@@ -133,7 +134,7 @@ struct OverviewPane: View {
                 }
             }
             .font(DesignType.body)
-            .buttonStyle(.link)
+            .buttonStyle(.themedLink)
             .accessibilityIdentifier("server-status")
         }
     }
@@ -176,7 +177,7 @@ struct OverviewPane: View {
 
     private func tip(_ title: String, detail: String) -> some View {
         HStack(alignment: .top, spacing: DesignMetrics.small) {
-            Image(systemName: "info.circle").foregroundStyle(Color.accentColor).accessibilityHidden(true)
+            Image(systemName: "info.circle").foregroundStyle(theme.accent).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: DesignMetrics.tight) {
                 Text(title).font(DesignType.paneTitle)
                 Text(detail).font(DesignType.body).foregroundStyle(.secondary)
@@ -184,12 +185,13 @@ struct OverviewPane: View {
         }
         .padding(DesignMetrics.normal)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(DesignColor.paneChrome, in: .rect(cornerRadius: DesignMetrics.cardRadius))
+        .background(theme.paneChrome, in: .rect(cornerRadius: DesignMetrics.cardRadius))
         .accessibilityElement(children: .combine)
     }
 }
 
 struct MultiSelectionPane: View {
+    @Environment(\.svndockTheme) private var theme
     let copy: WorkingCopyModel
     private var selection: Set<ChangePath> { copy.changes.selection }
     private var summary: [SelectedStatusCount] { copy.changes.selectionSummary }
@@ -221,7 +223,7 @@ struct MultiSelectionPane: View {
                             .accessibilityElement(children: .combine)
                         }
                     }
-                    .background(DesignColor.paneChrome, in: .rect(cornerRadius: DesignMetrics.cardRadius))
+                    .background(theme.paneChrome, in: .rect(cornerRadius: DesignMetrics.cardRadius))
                     .overlay(RoundedRectangle(cornerRadius: DesignMetrics.cardRadius).strokeBorder(DesignColor.separator))
                 }
                 VStack(alignment: .leading, spacing: DesignMetrics.small) {

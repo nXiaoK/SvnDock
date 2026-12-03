@@ -8,12 +8,14 @@ struct HistoryList: NSViewRepresentable {
     let listID: UUID
     let selection: Set<Int>
     var reveal: HistoryReveal?
+    @Environment(\.svndockTheme) private var theme
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
     func makeNSView(context: Context) -> NSScrollView { context.coordinator.makeScrollView() }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.apply(theme)
         context.coordinator.update(items, id: listID, selection: selection, reveal: reveal)
     }
 
@@ -24,6 +26,7 @@ struct HistoryList: NSViewRepresentable {
         private let model: HistoryModel
         private weak var scroll: NSScrollView?
         private weak var table: HistoryListTable?
+        private var theme = DesignTheme.native
         private var items: [HistoryListItem] = []
         private var indexes: [HistoryListItem.ID: Int] = [:]
         private var listID: UUID?
@@ -72,6 +75,11 @@ struct HistoryList: NSViewRepresentable {
             NotificationCenter.default.removeObserver(self)
             scroll = nil
             table = nil
+        }
+
+        func apply(_ theme: DesignTheme) {
+            self.theme = theme
+            table?.applyDesignTheme(theme)
         }
 
         func update(_ items: [HistoryListItem], id: UUID, selection: Set<Int>, reveal: HistoryReveal?) {
@@ -135,7 +143,8 @@ struct HistoryList: NSViewRepresentable {
 
         func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
             let background = HistoryListRowView()
-            if items[row].id == .workingCopy { background.backgroundColor = .controlBackgroundColor }
+            background.theme = theme
+            if items[row].id == .workingCopy { background.backgroundColor = theme.chromeSwatch.ns }
             return background
         }
 
@@ -187,7 +196,7 @@ struct HistoryList: NSViewRepresentable {
 
 final class HistoryListTable: NSTableView {}
 
-private final class HistoryListRowView: NSTableRowView {
+private final class HistoryListRowView: ThemedRowView {
     override var isEmphasized: Bool {
         get { true }
         set { super.isEmphasized = true }

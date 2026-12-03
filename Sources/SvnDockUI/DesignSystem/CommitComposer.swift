@@ -3,6 +3,7 @@ import SwiftUI
 import SvnDockFeatures
 
 struct CommitComposer: View {
+    @Environment(\.svndockTheme) private var theme
     @Binding var message: String
     var checkedCount: Int
     var disabledReason: String?
@@ -46,7 +47,7 @@ struct CommitComposer: View {
         }
         .font(DesignType.body)
         .frame(minHeight: DesignMetrics.composerMinimumHeight)
-        .background(DesignColor.canvas)
+        .background(theme.canvas)
         .overlay(alignment: .top) { Divider().allowsHitTesting(false) }
     }
 
@@ -63,11 +64,11 @@ struct CommitComposer: View {
             }
         }
         .frame(height: clamped(editorHeight - dragOffset))
-        .background(DesignColor.canvas, in: .rect(cornerRadius: DesignMetrics.controlRadius))
+        .background(theme.canvas, in: .rect(cornerRadius: DesignMetrics.controlRadius))
         .clipShape(.rect(cornerRadius: DesignMetrics.controlRadius))
         .overlay {
             RoundedRectangle(cornerRadius: DesignMetrics.controlRadius)
-                .strokeBorder(editorFocused ? Color.accentColor : DesignColor.separator)
+                .strokeBorder(editorFocused ? theme.accent : DesignColor.separator)
                 .allowsHitTesting(false)
         }
     }
@@ -145,7 +146,7 @@ struct CommitComposer: View {
                 Spacer(minLength: 0)
                 Text(disabledReason).font(DesignType.secondary).foregroundStyle(.secondary)
                 if let recovery {
-                    Button(recovery.title, action: recovery.perform).buttonStyle(.link)
+                    Button(recovery.title, action: recovery.perform).buttonStyle(.themedLink)
                         .font(DesignType.secondary).fixedSize()
                 }
                 submitButton
@@ -188,7 +189,7 @@ struct CommitComposer: View {
             }
         }
         .buttonStyle(.borderedProminent)
-        .tint(.accentColor)
+        .tint(theme.accent)
         .fixedSize()
         .disabled(disabledReason != nil)
         .accessibilityLabel(title)

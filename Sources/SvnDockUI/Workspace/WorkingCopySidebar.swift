@@ -6,6 +6,7 @@ struct WorkingCopySidebar: View {
     let model: AppModel
     let chooseFolders: () -> Void
     @State private var query = ""
+    @Environment(\.svndockTheme) private var theme
 
     var body: some View {
         VStack(spacing: 0) {
@@ -36,6 +37,8 @@ struct WorkingCopySidebar: View {
                 }
             }
             .listStyle(.sidebar)
+            .scrollContentBackground(theme.isNative ? .automatic : .hidden)
+            .background(theme.isNative ? Color.clear : theme.window)
             .accessibilityLabel("工作副本")
             HStack {
                 Menu {
@@ -84,6 +87,7 @@ struct WorkingCopySidebar: View {
 }
 
 private struct WorkingCopyRow: View {
+    @Environment(\.svndockTheme) private var theme
     let copy: WorkingCopyModel
     let selected: Bool
 
@@ -91,7 +95,7 @@ private struct WorkingCopyRow: View {
         HStack(spacing: DesignMetrics.small) {
             Image(systemName: "folder")
                 .font(.system(size: DesignMetrics.sidebarIconSize))
-                .foregroundStyle(selected ? Color.accentColor : .secondary)
+                .foregroundStyle(selected ? theme.accent : .secondary)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: DesignMetrics.groupSpacing) {
                 Text(copy.name).font(DesignType.rowTitle).foregroundStyle(Color(nsColor: .labelColor))

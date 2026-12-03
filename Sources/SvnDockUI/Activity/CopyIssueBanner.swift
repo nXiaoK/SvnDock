@@ -39,7 +39,7 @@ struct CopyIssueBanner: View {
                     Button(showAll ? "收起其它问题" : "还有 \(DesignFormat.count(issues.count - 1)) 条") {
                         showAll.toggle()
                     }
-                    .buttonStyle(.link)
+                    .buttonStyle(.themedLink)
                     .font(DesignType.secondary)
                     .padding(.horizontal, DesignMetrics.normal)
                     .padding(.vertical, DesignMetrics.tight)
@@ -59,7 +59,7 @@ struct CopyIssueBanner: View {
                        action: { recover(issue) },
                        actionEnabled: canRecover(issue), tintsBackground: false)
                 Button(details.contains(issue.id) ? "收起" : "详情") { toggle(issue.id) }
-                    .buttonStyle(.link).fixedSize()
+                    .buttonStyle(.themedLink).fixedSize()
                 Button { dismiss(issue) } label: { DesignIcon("xmark", label: "关闭问题") }
                     .buttonStyle(.borderless)
                     .foregroundStyle(.secondary)

@@ -9,6 +9,10 @@ struct GridTheme: Equatable, Sendable {
     let dark: Bool
     let increased: Bool
     let foldLabel: NSColor = .labelColor
+    var design = DesignTheme.native
+
+    var chrome: NSColor { design.chromeSwatch.ns }
+    var accent: NSColor { design.accentSwatch.ns }
 
     func surface(_ role: DesignColor.ComparisonSurface) -> NSColor {
         NSColor(DesignColor.comparison(role, dark: dark, increased: increased))

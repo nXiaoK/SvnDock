@@ -2,6 +2,7 @@ import SwiftUI
 import SvnDockFeatures
 
 struct OtherConflictPane: View {
+    @Environment(\.svndockTheme) private var theme
     let content: OtherConflictContent
     let model: MergeModel
 
@@ -25,7 +26,7 @@ struct OtherConflictPane: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(DesignColor.canvas)
+        .background(theme.canvas)
         .disabled(!model.isEditable)
     }
 
@@ -91,7 +92,7 @@ struct OtherConflictPane: View {
             }
         }
         .padding(DesignMetrics.medium)
-        .background(DesignColor.paneChrome, in: .rect(cornerRadius: DesignMetrics.cardRadius))
+        .background(theme.paneChrome, in: .rect(cornerRadius: DesignMetrics.cardRadius))
         .accessibilityIdentifier("conflict-property")
     }
 
@@ -136,7 +137,7 @@ struct OtherConflictPane: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(DesignMetrics.medium)
-        .background(DesignColor.paneChrome, in: .rect(cornerRadius: DesignMetrics.cardRadius))
+        .background(theme.paneChrome, in: .rect(cornerRadius: DesignMetrics.cardRadius))
     }
 
     private func choiceButton(_ title: String, selected: Bool, perform: @escaping () -> Void) -> some View {

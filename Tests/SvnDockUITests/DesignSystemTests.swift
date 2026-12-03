@@ -58,7 +58,7 @@ private struct ComponentsGallery: View {
         }
         .padding(DesignMetrics.large)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(DesignColor.canvas)
+        .background(DesignTheme.native.canvas)
     }
 
     private var changes: some View {
@@ -93,7 +93,7 @@ private struct ComponentsGallery: View {
             SectionHeader(title, count: count, check: check, note: note)
         }
         .padding(.horizontal, DesignMetrics.normal)
-        .background(DesignColor.paneChrome)
+        .background(DesignTheme.native.paneChrome)
         .overlay(alignment: .bottom) { Divider() }
     }
 

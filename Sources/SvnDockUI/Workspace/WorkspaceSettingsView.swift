@@ -7,11 +7,12 @@ typealias CheckoutDirectoryPresenter = @MainActor (NSWindow, URL?, @escaping @Ma
 
 struct WorkspaceSettingsView: View {
     enum Page: String, CaseIterable {
-        case general, compare, commit, finder, svn, advanced
+        case general, appearance, compare, commit, finder, svn, advanced
 
         var label: String {
             switch self {
             case .general: "通用"
+            case .appearance: "外观"
             case .compare: "比较"
             case .commit: "提交"
             case .finder: "Finder"
@@ -23,6 +24,7 @@ struct WorkspaceSettingsView: View {
         var symbol: String {
             switch self {
             case .general: "gearshape"
+            case .appearance: "paintpalette"
             case .compare: "rectangle.split.2x1"
             case .commit: "arrow.up.document"
             case .finder: "folder"
@@ -68,6 +70,7 @@ struct WorkspaceSettingsView: View {
         .frame(width: DesignMetrics.settingsSize.width, height: DesignMetrics.settingsSize.height)
         .navigationTitle("设置")
         .onAppear { systemSettings.refresh() }
+        .designTheme(model.workspacePreferences)
         .onChange(of: page, initial: true) { _, selected in
             if selected == .svn {
                 executablePath = model.workspacePreferences.svn.executablePath
@@ -95,12 +98,32 @@ struct WorkspaceSettingsView: View {
     @ViewBuilder private func form(for item: Page) -> some View {
         switch item {
         case .general: general
+        case .appearance: appearance
         case .compare: compare
         case .commit: commit
         case .finder: finder
         case .svn: svn
         case .advanced: advanced
         }
+    }
+
+    private var appearance: some View {
+        Form {
+            Section {
+                Picker("主题", selection: setting(\.theme)) {
+                    ForEach(InterfaceTheme.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .accessibilityIdentifier("interface-theme")
+                Picker("外观", selection: setting(\.appearance)) {
+                    ForEach(InterfaceAppearance.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("interface-appearance")
+            } footer: {
+                instruction("“系统”主题使用 macOS 的颜色；Linear、Raycast 和 Vercel 只更换底色和强调色，状态颜色保持不变。")
+            }
+        }
+        .formStyle(.grouped)
     }
 
     private var general: some View {
@@ -375,6 +398,27 @@ private struct CheckoutDirectoryButton: NSViewRepresentable {
             control.present(window, directory.wrappedValue) { url in
                 directory.wrappedValue = url.standardizedFileURL
             }
+        }
+    }
+}
+
+private extension InterfaceTheme {
+    var title: String {
+        switch self {
+        case .native: "系统"
+        case .linear: "Linear"
+        case .raycast: "Raycast"
+        case .vercel: "Vercel"
+        }
+    }
+}
+
+private extension InterfaceAppearance {
+    var title: String {
+        switch self {
+        case .system: "跟随系统"
+        case .light: "浅色"
+        case .dark: "深色"
         }
     }
 }

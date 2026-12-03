@@ -13,12 +13,14 @@ struct ChangesOutline: NSViewRepresentable {
     var checksEnabled = true
     var onFocusChanged: (Bool) -> Void = { _ in }
     @UsesIncreasedContrast private var increasedContrast
+    @Environment(\.svndockTheme) private var theme
 
     func makeCoordinator() -> Coordinator { Coordinator(copy: copy) }
 
     func makeNSView(context: Context) -> NSScrollView { context.coordinator.makeScrollView() }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.apply(theme)
         context.coordinator.update(projection, phase: phase, selection: selection, expansion: expansion,
                                    tree: model.style == .tree, sectionReveal: sectionReveal, checksEnabled: checksEnabled,
                                    increasedContrast: increasedContrast, onFocusChanged: onFocusChanged)
@@ -36,6 +38,7 @@ struct ChangesOutline: NSViewRepresentable {
         private var model: ChangesModel { copy.changes }
         private weak var scroll: NSScrollView?
         private weak var outline: ChangesOutlineTable?
+        private var theme = DesignTheme.native
         private var presentation: ChangesProjection?
         private var roots: [Item] = []
         private var currentFilter = ""
@@ -100,6 +103,11 @@ struct ChangesOutline: NSViewRepresentable {
             self.scroll = scroll
             outline = table
             return scroll
+        }
+
+        func apply(_ theme: DesignTheme) {
+            self.theme = theme
+            outline?.applyDesignTheme(theme)
         }
 
         func detach() {
@@ -266,7 +274,8 @@ struct ChangesOutline: NSViewRepresentable {
 
         func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
             let row = OutlineRowView()
-            if (item as? Item)?.isSection == true { row.backgroundColor = .windowBackgroundColor }
+            row.theme = theme
+            if (item as? Item)?.isSection == true { row.backgroundColor = theme.windowSwatch.ns }
             return row
         }
 

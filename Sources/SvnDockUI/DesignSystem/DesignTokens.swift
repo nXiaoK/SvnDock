@@ -131,21 +131,13 @@ enum DesignType {
 }
 
 enum DesignColor {
-    static let window = Color(nsColor: .windowBackgroundColor)
-    static let canvas = Color(nsColor: .textBackgroundColor)
-    static let paneChrome = Color(nsColor: .controlBackgroundColor)
     static let separator = Color(nsColor: .separatorColor)
     static let neutralPill = Color(nsColor: .quaternaryLabelColor)
     static let sidebarSelection = Color(nsColor: .unemphasizedSelectedContentBackgroundColor)
     static let selectedLabel = Color(nsColor: .alternateSelectedControlTextColor)
     static let selectedSecondary = selectedLabel.opacity(0.85)
     static let selectedBadge = selectedLabel.opacity(0.24)
-    static let incomingFill = Color.accentColor.opacity(0.12)
     static let panelShadow = Color.black.opacity(0.18)
-
-    static func blameFill(recency: Double) -> Color {
-        Color.accentColor.opacity(0.04 + 0.14 * max(0, min(1, recency)))
-    }
 
     struct Palette: Equatable {
         let foreground: Color

@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 
 @MainActor
 struct MainWindow: View {
+    @Environment(\.svndockTheme) private var theme
     let model: AppModel
     var restoresColumns = false
     var openTerminal: @MainActor (String) -> Bool = TerminalCertificateGuide.open
@@ -18,6 +19,7 @@ struct MainWindow: View {
         navigation
         .navigationSplitViewStyle(.balanced)
         .frame(minWidth: DesignMetrics.windowMinimum.width, minHeight: DesignMetrics.windowMinimum.height)
+        .designTheme(model.workspacePreferences)
         .background { HunkUndoRegistration(copy: model.selected, token: model.selected?.hunkUndoID).frame(width: 0, height: 0) }
         .overlay(alignment: .topTrailing) {
             if model.activity.isPanelPresented {
@@ -94,13 +96,13 @@ struct MainWindow: View {
                                           resized: model.rememberColumnWidths)
                     }
                 }
-                .background(DesignColor.canvas)
+                .background(theme.canvas)
                 .navigationSplitViewColumnWidth(min: DesignMetrics.contentMinimum, ideal: DesignMetrics.contentIdeal,
                                                 max: DesignMetrics.contentMaximum)
             } detail: {
                 WorkspaceDetail(model: model)
                     .frame(minWidth: DesignMetrics.detailMinimum)
-                    .background(DesignColor.canvas)
+                    .background(theme.canvas)
             }
         }
     }
@@ -186,7 +188,7 @@ struct MainWindow: View {
                 HistoryPane(copy: copy, app: model).id(copy.id)
             }
         } else {
-            DesignColor.canvas
+            theme.canvas
         }
     }
 
@@ -225,7 +227,7 @@ struct MainWindow: View {
                     HStack(spacing: DesignMetrics.tight) {
                         Text(WorkspaceCopy.update)
                         if count > 0 {
-                            Text(DesignFormat.count(count)).monospacedDigit().foregroundStyle(Color.accentColor)
+                            Text(DesignFormat.count(count)).monospacedDigit().foregroundStyle(theme.accent)
                         }
                     }
                 } icon: {
@@ -429,7 +431,7 @@ public struct SvnDockScene: Scene {
                     FirstRunGuide(systemSettings: lifecycle.systemSettings) { showsFirstRunGuide = false }
                 }
                 .onChange(of: model.workingCopies.filter { $0.merge.isPresented }.map(\.id), initial: true) {
-                    mergeWindows.synchronize(model.workingCopies)
+                    mergeWindows.synchronize(model.workingCopies, app: model)
                 }
         }
         .defaultSize(width: DesignMetrics.windowIdeal.width, height: DesignMetrics.windowIdeal.height)
@@ -448,6 +450,7 @@ public struct SvnDockScene: Scene {
         }
         MenuBarExtra(WorkspaceCopy.productName, systemImage: "square.stack.3d.up", isInserted: menuBarVisible) {
             MenuBarPanel(model: model, openMainWindow: lifecycle.openMainWindow, quit: lifecycle.quit)
+                .designTheme(model.workspacePreferences)
         }
         .menuBarExtraStyle(.window)
         Window("软件更新", id: SoftwareUpdateView.windowID) {

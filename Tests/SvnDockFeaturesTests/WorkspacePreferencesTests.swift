@@ -78,4 +78,19 @@ struct WorkspacePreferencesTests {
         #expect(reopened.selected?.changes.recentCommitMessages == ["Message 5", "Message 4"])
         #expect(reopened.selected?.changes.commitMessage == "Preserve this draft")
     }
+
+    @Test func interfaceThemeDefaultsToNativeAndRoundTrips() throws {
+        let defaults = try JSONEncoder().encode(WorkspacePreferences())
+        #expect(!String(decoding: defaults, as: UTF8.self).contains("Theme"))
+        let legacy = try JSONDecoder().decode(WorkspacePreferences.self, from: defaults)
+        #expect(legacy.theme == .native)
+        #expect(legacy.appearance == .system)
+
+        var preferences = WorkspacePreferences()
+        preferences.theme = .raycast
+        preferences.appearance = .dark
+        let decoded = try JSONDecoder().decode(WorkspacePreferences.self, from: JSONEncoder().encode(preferences))
+        #expect(decoded.theme == .raycast)
+        #expect(decoded.appearance == .dark)
+    }
 }

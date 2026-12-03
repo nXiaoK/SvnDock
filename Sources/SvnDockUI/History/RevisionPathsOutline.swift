@@ -10,12 +10,16 @@ struct RevisionPathsOutline: NSViewRepresentable {
     let collapsed: Set<RevisionFileNode.ID>
     let statistics: [ChangePath: LineDiff.Statistics]
     let style: ChangeViewStyle
+    @Environment(\.svndockTheme) private var theme
 
     func makeCoordinator() -> Coordinator { Coordinator(copy: copy) }
 
     func makeNSView(context: Context) -> NSScrollView { context.coordinator.makeView() }
 
-    func updateNSView(_ view: NSScrollView, context: Context) { context.coordinator.update(self) }
+    func updateNSView(_ view: NSScrollView, context: Context) {
+        context.coordinator.apply(theme)
+        context.coordinator.update(self)
+    }
 
     @MainActor
     final class Coordinator: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
@@ -35,6 +39,7 @@ struct RevisionPathsOutline: NSViewRepresentable {
         private let copy: WorkingCopyModel
         private var model: RevisionDetailModel { copy.history.detail }
         private weak var table: RevisionPathsTable?
+        private var theme = DesignTheme.native
         private var roots: [Item] = []
         private var paths: [ChangePath: Item] = [:]
         private var filesID: UUID?
@@ -72,6 +77,11 @@ struct RevisionPathsOutline: NSViewRepresentable {
             scroll.backgroundColor = .textBackgroundColor
             scroll.documentView = outline
             return scroll
+        }
+
+        func apply(_ theme: DesignTheme) {
+            self.theme = theme
+            table?.applyDesignTheme(theme)
         }
 
         func update(_ view: RevisionPathsOutline) {
@@ -137,7 +147,9 @@ struct RevisionPathsOutline: NSViewRepresentable {
         }
 
         func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
-            RevisionFileRowView()
+            let row = RevisionFileRowView()
+            row.theme = theme
+            return row
         }
 
         func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
@@ -208,7 +220,7 @@ final class RevisionPathsTable: NSOutlineView {
     }
 }
 
-private final class RevisionFileRowView: NSTableRowView {
+private final class RevisionFileRowView: ThemedRowView {
     override var isEmphasized: Bool {
         get { true }
         set { super.isEmphasized = true }

@@ -18,6 +18,7 @@ struct BlameTable: NSViewRepresentable {
 
     @MainActor
     final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+        @Environment(\.svndockTheme) private var theme
         private var rows: [BlameRow] = []
         private var id: UUID?
         private var options = ComparisonOptions()
@@ -100,7 +101,7 @@ struct BlameTable: NSViewRepresentable {
             label.alignment = identifier.rawValue == "line" ? .right : .left
             label.textColor = identifier.rawValue == "revision" && line.revision != nil ? .linkColor : .secondaryLabelColor
             label.drawsBackground = identifier.rawValue == "revision" && line.revision != nil
-            if label.drawsBackground { label.backgroundColor = NSColor(DesignColor.blameFill(recency: line.recency)) }
+            if label.drawsBackground { label.backgroundColor = NSColor(theme.blameFill(recency: line.recency)) }
             let text = switch identifier.rawValue {
             case "line": DesignFormat.count(line.number)
             case "revision": line.revision.map(DesignFormat.revision) ?? "—"

@@ -2,6 +2,7 @@ import SwiftUI
 import SvnDockFeatures
 
 struct ConflictDetailPane: View {
+    @Environment(\.svndockTheme) private var theme
     let copy: WorkingCopyModel
     let path: ChangePath
 
@@ -37,7 +38,7 @@ struct ConflictDetailPane: View {
                     .accessibilityLabel("正在读取冲突说明")
             }
         }
-        .background(DesignColor.canvas)
+        .background(theme.canvas)
         .accessibilityIdentifier("conflict-description")
     }
 }

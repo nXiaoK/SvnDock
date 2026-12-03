@@ -29,6 +29,7 @@ struct ActivityToolbarIcon: View {
 }
 
 struct ActivityPanel: View {
+    @Environment(\.svndockTheme) private var theme
     let center: ActivityCenter
     var openUpdate: ((ActivityRecord) -> Void)?
     var canRestore: (ActivityRecord) -> Bool = { _ in false }
@@ -121,11 +122,11 @@ struct ActivityPanel: View {
                                              set: { center.setExpanded(item.id, expanded: $0) })) {
             VStack(alignment: .leading, spacing: DesignMetrics.small) {
                 if item.update != nil, let openUpdate {
-                    Button("查看更新结果") { openUpdate(item) }.buttonStyle(.link).font(DesignType.toolbar)
+                    Button("查看更新结果") { openUpdate(item) }.buttonStyle(.themedLink).font(DesignType.toolbar)
                 }
                 if restore != nil, center.restorable.contains(item.id) {
                     Button(ActivityCopy.restoreAction + "…") { pendingRestore = item }
-                        .buttonStyle(.link).font(DesignType.toolbar)
+                        .buttonStyle(.themedLink).font(DesignType.toolbar)
                         .disabled(!canRestore(item))
                 }
                 if item.action == .archiveLegacyData, let directory = item.detail {
@@ -146,13 +147,13 @@ struct ActivityPanel: View {
                     }
                 }
                 Button("复制详情") { WorkspaceCopy.copyToPasteboard(ActivityCopy.details(item)) }
-                    .buttonStyle(.link)
+                    .buttonStyle(.themedLink)
                     .font(DesignType.toolbar)
             }
             .font(DesignType.monospacedSecondary)
             .padding(DesignMetrics.small)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(DesignColor.paneChrome, in: .rect(cornerRadius: DesignMetrics.controlRadius))
+            .background(theme.paneChrome, in: .rect(cornerRadius: DesignMetrics.controlRadius))
         } label: {
             ActivityRecordLabel(record: item, includeCopy: true)
         }

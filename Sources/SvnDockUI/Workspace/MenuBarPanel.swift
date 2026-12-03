@@ -2,6 +2,7 @@ import SwiftUI
 import SvnDockFeatures
 
 struct MenuBarPanel: View {
+    @Environment(\.svndockTheme) private var theme
     let model: AppModel
     let openMainWindow: (UUID?) -> Void
     let quit: () -> Void
@@ -45,7 +46,7 @@ struct MenuBarPanel: View {
             .padding(DesignMetrics.normal)
         }
         .frame(width: DesignMetrics.menuBarPanelWidth, alignment: .topLeading)
-        .background(DesignColor.window)
+        .background(theme.window)
     }
 
     private func columnTitle(_ title: String) -> some View {
