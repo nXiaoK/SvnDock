@@ -9,6 +9,7 @@ SvnDock is a native macOS Subversion client for developers who manage multiple w
 - Browse and search revision history, compare revisions, annotate files, reverse a revision, or restore an individual file.
 - Resolve text conflicts in the built-in three-way editor and review binary, property, and tree conflicts.
 - Restore a working copy to its state before any local operation from Activity. SvnDock clones the working copy before updates, conflict resolution, reverts and similar edits; the clones last only until the app quits and need an APFS volume.
+- Switch between the System, Linear, Raycast and Vercel themes and force light or dark appearance in Settings → Appearance. Status colors stay the same in every theme.
 - Use Finder badges and contextual actions. Keep the app available in the background or from the menu bar.
 
 ## Install or upgrade
