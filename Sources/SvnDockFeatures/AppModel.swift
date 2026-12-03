@@ -254,6 +254,9 @@ public final class AppModel {
     public func canRestoreSnapshot(_ record: ActivityRecord) -> Bool {
         guard activity.restorable.contains(record.id),
               let copy = workingCopies.first(where: { $0.id == record.copyID }) else { return false }
+        // Swapping a parent tree would also replace a registered working copy nested inside it.
+        let prefix = copy.localPath.hasSuffix("/") ? copy.localPath : copy.localPath + "/"
+        guard !workingCopies.contains(where: { $0.id != copy.id && $0.localPath.hasPrefix(prefix) }) else { return false }
         return copy.isManaged && copy.operation == nil
     }
 

@@ -117,6 +117,29 @@ struct SessionSnapshotTests {
         #expect(!FileManager.default.fileExists(atPath: later.path))
     }
 
+    @Test func doesNotRestoreAParentOfAnotherRegisteredCopy() async throws {
+        let sandbox = try Sandbox()
+        let fixture = try await sandbox.fixture(.missing)
+        let nested = try await sandbox.fixture(.incoming)
+        let inner = fixture.workingCopy.appendingPathComponent("inner", isDirectory: true)
+        try FileManager.default.moveItem(at: nested.workingCopy, to: inner)
+        try await WorkingCopyRegistry(location: .init(paths: sandbox.paths)).save([
+            .init(id: UUID(), path: fixture.workingCopy.path, name: "outer", order: 0),
+            .init(id: UUID(), path: inner.path, name: "inner", order: 1)
+        ])
+        let app = AppModel(paths: sandbox.paths, svnConfigDirectory: sandbox.configDirectory, localCommitAuthor: "fixture")
+        await app.start()
+        let outer = try #require(app.workingCopies.first { $0.name == "outer" })
+        let innerCopy = try #require(app.workingCopies.first { $0.name == "inner" })
+        await outer.performLocal(.cleanup)?.value
+        await innerCopy.performLocal(.cleanup)?.value
+        let outerRecord = try #require(app.activity.records.first { $0.action == .cleanup && $0.copyID == outer.id })
+        let innerRecord = try #require(app.activity.records.first { $0.action == .cleanup && $0.copyID == innerCopy.id })
+        #expect(app.activity.restorable.contains(outerRecord.id))
+        #expect(!app.canRestoreSnapshot(outerRecord))
+        #expect(app.canRestoreSnapshot(innerRecord))
+    }
+
     private func state(_ fixture: Fixture) async throws -> String {
         let info = try await fixture.svn(["info", "-R", "--show-item", "last-changed-revision"]).standardOutput
         let revisions = try await fixture.svn(["info", "-R", "--show-item", "revision"]).standardOutput
