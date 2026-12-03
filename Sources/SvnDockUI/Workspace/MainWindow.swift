@@ -455,6 +455,7 @@ public struct SvnDockScene: Scene {
         .menuBarExtraStyle(.window)
         Window("软件更新", id: SoftwareUpdateView.windowID) {
             SoftwareUpdateView()
+                .designTheme(model.workspacePreferences)
         }
         .windowResizability(.contentSize)
         .defaultPosition(.center)

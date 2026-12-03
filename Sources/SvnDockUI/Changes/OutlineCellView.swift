@@ -11,9 +11,12 @@ struct OutlineCellContent: View {
     var quickActions: [FileRowAction] = []
     var resolveInOrder: (() -> Void)?
     var increasedContrast: Bool?
+    var theme = DesignTheme.native
 
     var body: some View {
-        rowContent.environment(\.svndockIncreasedContrast, increasedContrast)
+        rowContent
+            .environment(\.svndockIncreasedContrast, increasedContrast)
+            .environment(\.svndockTheme, theme)
     }
 
     @ViewBuilder private var rowContent: some View {
