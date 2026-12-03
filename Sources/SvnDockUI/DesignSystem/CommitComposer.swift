@@ -163,15 +163,40 @@ struct CommitComposer: View {
         }
     }
 
+    @ViewBuilder
     private var recent: some View {
-        Menu("最近说明") {
-            ForEach(recentMessages, id: \.self) { item in
-                Button(item.split(whereSeparator: \.isNewline).first.map(String.init) ?? item) { message = item }
+        let disabled = !isEditable || recentMessages.isEmpty
+        if theme.isNative {
+            Menu("最近说明") {
+                ForEach(recentMessages, id: \.self) { item in
+                    Button(item.split(whereSeparator: \.isNewline).first.map(String.init) ?? item) { message = item }
+                }
             }
+            .controlSize(.small)
+            .fixedSize()
+            .disabled(disabled)
+        } else {
+            Menu {
+                ForEach(recentMessages, id: \.self) { item in
+                    Button(item.split(whereSeparator: \.isNewline).first.map(String.init) ?? item) { message = item }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text("最近说明")
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+                }
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(disabled ? Color.secondary.opacity(0.65) : Color.primary)
+                .padding(.horizontal, 8)
+                .frame(height: 22)
+                .background(theme.surface2, in: .rect(cornerRadius: theme.controlRadius))
+                .overlay(RoundedRectangle(cornerRadius: theme.controlRadius).strokeBorder(theme.line, lineWidth: 1))
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .disabled(disabled)
         }
-        .controlSize(.small)
-        .fixedSize()
-        .disabled(!isEditable || recentMessages.isEmpty)
     }
 
     private var checked: some View {

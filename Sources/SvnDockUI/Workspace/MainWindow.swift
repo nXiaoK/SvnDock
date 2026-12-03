@@ -254,30 +254,99 @@ struct MainWindow: View {
             .fixedSize()
         }
         ToolbarItemGroup(placement: .primaryAction) {
-            Button { model.selected?.update() } label: {
-                let count = model.selected?.incoming?.count ?? 0
-                Label {
-                    HStack(spacing: DesignMetrics.tight) {
-                        Text(WorkspaceCopy.update)
-                        if count > 0 {
-                            Text(DesignFormat.count(count)).monospacedDigit().foregroundStyle(theme.accent)
+            if theme.isNative {
+                Button { model.selected?.update() } label: {
+                    let count = model.selected?.incoming?.count ?? 0
+                    Label {
+                        HStack(spacing: DesignMetrics.tight) {
+                            Text(WorkspaceCopy.update)
+                            if count > 0 {
+                                Text(DesignFormat.count(count)).monospacedDigit().foregroundStyle(theme.accent)
+                            }
                         }
+                    } icon: {
+                        Image(systemName: "arrow.down")
                     }
-                } icon: {
-                    Image(systemName: "arrow.down")
+                    .labelStyle(.titleAndIcon)
+                    .accessibilityLabel(count > 0 ? "更新，\(DesignFormat.count(count)) 个传入更改" : WorkspaceCopy.update)
                 }
-                .labelStyle(.titleAndIcon)
-                .accessibilityLabel(count > 0 ? "更新，\(DesignFormat.count(count)) 个传入更改" : WorkspaceCopy.update)
-            }
-            .disabled(model.selected?.canUpdate != true)
-            .help(WorkspaceCopy.update)
-            .accessibilityIdentifier("toolbar-update")
-            Button { changes?.requestCommitFocus() } label: {
-                Label(WorkspaceCopy.commit, systemImage: "arrow.up").labelStyle(.titleAndIcon)
-            }
+                .disabled(model.selected?.canUpdate != true)
+                .help(WorkspaceCopy.update)
+                .accessibilityIdentifier("toolbar-update")
+                Button { changes?.requestCommitFocus() } label: {
+                    Label(WorkspaceCopy.commit, systemImage: "arrow.up").labelStyle(.titleAndIcon)
+                }
                 .disabled(changes?.acceptsDraftEdits != true)
                 .help(WorkspaceCopy.commit)
                 .accessibilityIdentifier("toolbar-commit")
+            } else {
+                Button { showsCommandPalette.toggle() } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                        Text(theme.kind == .raycast ? "搜索命令、文件或修订…" : "搜索文件、修订、命令…")
+                            .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                        Keycap("⌘K")
+                    }
+                    .fixedSize()
+                    .padding(.horizontal, 8)
+                    .frame(height: 26)
+                    .background(theme.surface2, in: .rect(cornerRadius: theme.controlRadius))
+                    .overlay(RoundedRectangle(cornerRadius: theme.controlRadius).strokeBorder(theme.line, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .environment(\.svndockTheme, theme)
+                .help("打开命令面板 (⌘K)")
+                .accessibilityIdentifier("toolbar-command-palette")
+
+                Button { model.selected?.update() } label: {
+                    let count = model.selected?.incoming?.count ?? 0
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.down").font(.system(size: 11.5))
+                        Text(WorkspaceCopy.update)
+                        if count > 0 {
+                            Text(DesignFormat.count(count))
+                                .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(theme.kind == .linear ? theme.accent : .primary)
+                        }
+                    }
+                    .fixedSize()
+                }
+                .buttonStyle(.themedSecondary)
+                .environment(\.svndockTheme, theme)
+                .disabled(model.selected?.canUpdate != true)
+                .help(WorkspaceCopy.update)
+                .accessibilityIdentifier("toolbar-update")
+
+                Button {
+                    if let copy = model.selected { revisionCopy = copy }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "scope").font(.system(size: 11.5))
+                        Text(WorkspaceCopy.updateRevision)
+                    }
+                    .fixedSize()
+                }
+                .buttonStyle(.themedSecondary)
+                .environment(\.svndockTheme, theme)
+                .disabled(model.selected?.canUpdate != true)
+                .help(WorkspaceCopy.updateRevision)
+                .accessibilityIdentifier("toolbar-update-revision")
+
+                Button { changes?.requestCommitFocus() } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.up").font(.system(size: 11.5))
+                        Text(WorkspaceCopy.commit)
+                        Keycap("⌘↩", onAccent: true)
+                    }
+                    .fixedSize()
+                }
+                .buttonStyle(.themedPrimary)
+                .environment(\.svndockTheme, theme)
+                .disabled(changes?.acceptsDraftEdits != true)
+                .help(WorkspaceCopy.commit)
+                .accessibilityIdentifier("toolbar-commit")
+            }
         }
         ToolbarItemGroup(placement: .primaryAction) {
             if let update = softwareUpdate?.availableUpdate, let openSoftwareUpdate {
@@ -292,25 +361,6 @@ struct MainWindow: View {
                 }
                 .help("打开软件更新窗口")
                 .accessibilityIdentifier("toolbar-software-update")
-            }
-            if !theme.isNative {
-                Button { showsCommandPalette.toggle() } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "command").font(.system(size: 11))
-                        Text("命令").font(.system(size: 11.5, weight: .medium))
-                        Keycap("⌘K")
-                    }
-                    .fixedSize()
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(theme.surface2, in: .rect(cornerRadius: theme.controlRadius))
-                    .overlay(RoundedRectangle(cornerRadius: theme.controlRadius).strokeBorder(theme.line, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-                .fixedSize()
-                .environment(\.svndockTheme, theme)
-                .help("打开命令面板 (⌘K)")
-                .accessibilityIdentifier("toolbar-command-palette")
             }
             Button { model.selected?.requestRefresh() } label: { DesignIcon("arrow.clockwise", label: WorkspaceCopy.refresh) }
                 .disabled(model.selected == nil)

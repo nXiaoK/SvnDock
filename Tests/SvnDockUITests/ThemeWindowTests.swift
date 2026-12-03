@@ -67,4 +67,27 @@ struct ThemeWindowTests {
         #expect(root.descendants(of: NSTextField.self).contains { $0.placeholderString == "输入命令、工作副本或主题…" })
         try await snapshot.save("theme-raycast-command-palette", milestone: "Themes")
     }
+
+    @Test func selectedRowsKeepNormalInteriorContrastInSoftSelectionThemes() async throws {
+        let sandbox = try Sandbox()
+        let app = try await fixtureApp(sandbox)
+        let copy = try #require(app.selected)
+        let firstPath = try #require(copy.changes.sections.first?.rows.first?.path)
+        copy.changes.setSelection([firstPath])
+        for theme in [InterfaceTheme.vercel, .linear] {
+            var preferences = app.workspacePreferences
+            preferences.theme = theme
+            app.setWorkspacePreferences(preferences)
+            let snapshot = WindowSnapshot(MainWindow(model: app), appearance: .light)
+            defer { snapshot.close() }
+            await snapshot.layout()
+            let root = try #require(snapshot.window.contentView)
+            let outline = try #require(root.descendants(of: ChangesOutlineTable.self).first)
+            let selectedRow = outline.selectedRow
+            #expect(selectedRow >= 0)
+            let rowView = try #require(outline.rowView(atRow: selectedRow, makeIfNecessary: false) as? ThemedRowView)
+            #expect(rowView.interiorBackgroundStyle == .normal)
+            try await snapshot.save("theme-\(theme.rawValue)-selected", milestone: "Themes")
+        }
+    }
 }

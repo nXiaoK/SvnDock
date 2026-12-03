@@ -40,8 +40,17 @@ struct ActivityPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
+            HStack(spacing: DesignMetrics.small) {
+                if !theme.isNative {
+                    Image(systemName: "waveform.path.ecg")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
                 Text("活动").font(DesignType.windowTitle).accessibilityAddTraits(.isHeader)
+                if !theme.isNative {
+                    Text("本次运行").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                }
                 Spacer()
                 Button { center.setPanelPresented(false) } label: { DesignIcon("xmark", label: "关闭活动面板") }
                     .buttonStyle(.borderless).foregroundStyle(.secondary)
@@ -67,9 +76,15 @@ struct ActivityPanel: View {
             }
             .frame(height: DesignMetrics.activityListHeight)
             Rectangle().fill(theme.line).frame(height: 1)
-            HStack {
-                if exportFailed { Text("无法导出诊断").foregroundStyle(.secondary) }
-                Spacer()
+            HStack(spacing: DesignMetrics.small) {
+                if exportFailed {
+                    Text("无法导出诊断").foregroundStyle(.secondary)
+                } else if !theme.isNative {
+                    Image(systemName: "camera").font(.system(size: 11)).foregroundStyle(.secondary).accessibilityHidden(true)
+                    Text("快照仅本次运行有效，每副本最多 10 个")
+                        .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
                 Button("导出诊断…") { exporting = true }
                     .disabled(center.records.isEmpty)
             }

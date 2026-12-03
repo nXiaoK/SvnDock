@@ -46,14 +46,14 @@ struct CommandPaletteView: View {
         let radius: CGFloat = theme.isNative ? DesignMetrics.cardRadius : (theme.kind == .raycast ? 14 : theme.cardRadius)
 
         VStack(spacing: 0) {
-            HStack(spacing: DesignMetrics.small) {
+            HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 13))
+                    .font(.system(size: 15))
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
                 TextField("输入命令、工作副本或主题…", text: $query)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 13.5))
+                    .font(.system(size: 15))
                     .focused($queryFocused)
                     .onSubmit { execute(filtered, at: clampedIndex) }
                     .accessibilityIdentifier("command-palette-input")
@@ -64,8 +64,8 @@ struct CommandPaletteView: View {
                 }
                 Keycap("ESC")
             }
-            .padding(.horizontal, DesignMetrics.normal)
-            .padding(.vertical, 10)
+            .padding(.horizontal, 16)
+            .frame(height: 48)
 
             Rectangle().fill(theme.line).frame(height: 1)
 
@@ -111,25 +111,27 @@ struct CommandPaletteView: View {
             Rectangle().fill(theme.line).frame(height: 1)
 
             HStack(spacing: DesignMetrics.normal) {
-                HStack(spacing: 4) {
-                    Keycap("↑")
-                    Keycap("↓")
-                    Text("选择").font(.system(size: 11)).foregroundStyle(.secondary)
-                }
-                HStack(spacing: 4) {
-                    Keycap("↩")
-                    Text("执行").font(.system(size: 11)).foregroundStyle(.secondary)
+                HStack(spacing: 5) {
+                    Image(systemName: "folder").font(.system(size: 11.5)).foregroundStyle(.secondary).accessibilityHidden(true)
+                    Text(WorkspaceCopy.productName).font(.system(size: 11.5, weight: .medium)).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
-                Text("共 \(DesignFormat.count(filtered.count)) 项")
-                    .font(.system(size: 11).monospacedDigit())
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 4) {
+                    Text("选择").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Keycap("↑")
+                    Keycap("↓")
+                }
+                Rectangle().fill(theme.line).frame(width: 1, height: 14)
+                HStack(spacing: 4) {
+                    Text("执行").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Keycap("↩")
+                }
             }
-            .padding(.horizontal, DesignMetrics.normal)
-            .padding(.vertical, 7)
-            .background(theme.isNative ? Color.clear : theme.surface2.opacity(0.6))
+            .padding(.horizontal, 16)
+            .frame(height: 38)
+            .background(theme.isNative ? Color.clear : theme.canvas)
         }
-        .frame(width: 520)
+        .frame(width: 580)
         .background {
             if theme.isNative {
                 RoundedRectangle(cornerRadius: radius).fill(.regularMaterial)
@@ -160,11 +162,12 @@ struct CommandPaletteView: View {
     }
 
     private func row(_ action: CommandPaletteAction, selected: Bool) -> some View {
-        HStack(spacing: DesignMetrics.small) {
+        HStack(spacing: 10) {
             Image(systemName: action.symbol)
                 .font(.system(size: 12))
                 .foregroundStyle(selected ? (theme.kind == .raycast ? theme.highlight : theme.accent) : .secondary)
-                .frame(width: 20, alignment: .center)
+                .frame(width: 24, height: 24)
+                .background(theme.isNative ? Color.clear : theme.surface4, in: .rect(cornerRadius: 6))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(action.title)
