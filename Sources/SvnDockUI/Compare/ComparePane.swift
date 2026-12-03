@@ -31,15 +31,19 @@ struct ComparePane: View {
     let copy: WorkingCopyModel
     let app: AppModel
     var context: CompareContext = .changes
+    var modelOverride: CompareModel?
+    var historyFileOverride: RevisionFileChange?
     private var model: CompareModel {
+        if let modelOverride { return modelOverride }
         switch context {
-        case .changes: copy.changes.compare
-        case .update: copy.updateResults.compare
-        case .history: copy.history.detail.compare
+        case .changes: return copy.changes.compare
+        case .update: return copy.updateResults.compare
+        case .history: return copy.history.detail.compare
         }
     }
     private var isLocalComparison: Bool { context == .changes }
     private var historyFile: RevisionFileChange? {
+        if let historyFileOverride { return historyFileOverride }
         if case .history = context { return copy.history.detail.selectedFile }
         return nil
     }
@@ -120,6 +124,29 @@ struct ComparePane: View {
             }
             if let file = historyFile, copy.history.scope?.isDirectory == false, !file.isDirectory {
                 Button("追溯") { copy.history.showBlame(for: file) }.controlSize(.small).fixedSize()
+            }
+            if modelOverride == nil {
+                if isLocalComparison {
+                    Button {
+                        DiffInspectorWindows.shared.openWorkingCopyFile(row.path, in: copy, app: app)
+                    } label: {
+                        DesignIcon("arrow.up.left.and.arrow.down.right", label: "在新窗口中查看差异")
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .help("在新窗口中查看差异")
+                    .accessibilityIdentifier("open-file-diff-window")
+                } else if let file = historyFile {
+                    Button {
+                        DiffInspectorWindows.shared.openHistoryFile(file, from: copy.history.detail, in: copy, app: app)
+                    } label: {
+                        DesignIcon("arrow.up.left.and.arrow.down.right", label: "在新窗口中查看差异")
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .help("在新窗口中查看差异")
+                    .accessibilityIdentifier("open-file-diff-window")
+                }
             }
             Menu {
                 if isLocalComparison && hasWorkingFile(row) {

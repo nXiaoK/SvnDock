@@ -555,6 +555,10 @@ public struct SvnDockScene: Scene {
                 .onChange(of: model.workingCopies.filter { $0.merge.isPresented }.map(\.id), initial: true) {
                     mergeWindows.synchronize(model.workingCopies, app: model)
                 }
+                .onChange(of: model.workingCopies.map(\.id)) { oldIDs, newIDs in
+                    let removed = Set(oldIDs).subtracting(newIDs)
+                    for id in removed { DiffInspectorWindows.shared.closeWindows(for: id) }
+                }
         }
         .defaultSize(width: DesignMetrics.windowIdeal.width, height: DesignMetrics.windowIdeal.height)
         .windowResizability(.contentMinSize)

@@ -21,7 +21,11 @@ struct ChangesPane: View {
             ZStack {
                 ChangesOutline(copy: copy, projection: model.outline, phase: model.phase,
                                selection: model.selection, expansion: model.expansion, sectionReveal: model.pendingSectionReveal,
-                               checksEnabled: model.acceptsDraftEdits, onFocusChanged: onOutlineFocus)
+                               checksEnabled: model.acceptsDraftEdits, onFocusChanged: onOutlineFocus,
+                               onOpenFile: { path in
+                                   guard let app else { return }
+                                   DiffInspectorWindows.shared.openWorkingCopyFile(path, in: copy, app: app)
+                               })
                 if model.outline.roots.isEmpty { empty }
             }
             CommitComposer(message: Binding(get: { model.commitMessage }, set: model.setCommitMessage),

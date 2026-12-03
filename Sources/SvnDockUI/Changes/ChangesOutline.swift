@@ -12,14 +12,16 @@ struct ChangesOutline: NSViewRepresentable {
     let sectionReveal: ChangeSectionReveal?
     var checksEnabled = true
     var onFocusChanged: (Bool) -> Void = { _ in }
+    var onOpenFile: (ChangePath) -> Void = { _ in }
     @UsesIncreasedContrast private var increasedContrast
     @Environment(\.svndockTheme) private var theme
 
-    func makeCoordinator() -> Coordinator { Coordinator(copy: copy) }
+    func makeCoordinator() -> Coordinator { Coordinator(copy: copy, onOpenFile: onOpenFile) }
 
     func makeNSView(context: Context) -> NSScrollView { context.coordinator.makeScrollView() }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.onOpenFile = onOpenFile
         context.coordinator.apply(theme)
         context.coordinator.update(projection, phase: phase, selection: selection, expansion: expansion,
                                    tree: model.style == .tree, sectionReveal: sectionReveal, checksEnabled: checksEnabled,
@@ -35,6 +37,7 @@ struct ChangesOutline: NSViewRepresentable {
         private typealias Item = ChangeOutlineNode
 
         private let copy: WorkingCopyModel
+        var onOpenFile: (ChangePath) -> Void
         private var model: ChangesModel { copy.changes }
         private weak var scroll: NSScrollView?
         private weak var outline: ChangesOutlineTable?
@@ -55,7 +58,10 @@ struct ChangesOutline: NSViewRepresentable {
         private(set) var cellWork: Duration = .zero
         private(set) var createdCells = 0
 
-        init(copy: WorkingCopyModel) { self.copy = copy }
+        init(copy: WorkingCopyModel, onOpenFile: @escaping (ChangePath) -> Void = { _ in }) {
+            self.copy = copy
+            self.onOpenFile = onOpenFile
+        }
 
         func makeScrollView() -> NSScrollView {
             let table = ChangesOutlineTable()
@@ -79,6 +85,8 @@ struct ChangesOutline: NSViewRepresentable {
             table.autoresizesOutlineColumn = false
             table.dataSource = self
             table.delegate = self
+            table.target = self
+            table.doubleAction = #selector(didDoubleClick)
             table.rowMenu = { [weak self] row in self?.makeMenu(for: row) }
             table.onResolve = { [weak copy] in
                 guard let copy, copy.changes.selection.count == 1,
@@ -407,12 +415,30 @@ struct ChangesOutline: NSViewRepresentable {
             scroll.reflectScrolledClipView(scroll.contentView)
         }
 
+        @objc private func didDoubleClick() {
+            guard let outline else { return }
+            let row = outline.clickedRow
+            guard row >= 0, let item = outline.item(atRow: row) as? Item, case let .path(path) = item.id else { return }
+            if model.isConflicted(path) {
+                copy.openConflictResolution()
+            } else {
+                onOpenFile(path)
+            }
+        }
+
+        @objc private func openInNewWindow(_ sender: NSMenuItem) {
+            guard let path = sender.representedObject as? ChangePath else { return }
+            onOpenFile(path)
+        }
+
         private func makeMenu(for row: Int) -> NSMenu? {
             guard let outline, let item = outline.item(atRow: row) as? Item, case let .path(path) = item.id else { return nil }
             let paths = outline.selectedRowIndexes.contains(row) ? model.selection : [path]
             let menu = NSMenu()
             if paths.count == 1, model.isConflicted(path) {
                 menu.addItem(menuItem(ConflictCopy.resolve, action: #selector(showConflict(_:)), value: path))
+            } else if paths.count == 1 {
+                menu.addItem(menuItem("在新窗口中查看差异", action: #selector(openInNewWindow(_:)), value: path))
             }
             if let includes = model.toggleIncludes(paths) {
                 menu.addItem(menuItem(includes ? "勾选" : "取消勾选", action: #selector(togglePaths(_:)), value: paths))

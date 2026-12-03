@@ -38,6 +38,7 @@ public final class RevisionDetailModel {
     public private(set) var fileStatistics: [ChangePath: LineDiff.Statistics] = [:]
     public private(set) var isCopyingPatch = false
     public let compare: CompareModel
+    private let root: URL
 
     /// Keeps the previous selection's views mounted and hidden while the next one loads.
     public var layoutEntry: RevisionEntry? { entry ?? retained?.entry }
@@ -57,6 +58,7 @@ public final class RevisionDetailModel {
     @ObservationIgnored var onFinished: ((ActivityAction, Result<Void, any Error>) -> Void)?
 
     init(root: URL, reader: (any RevisionHistoryReading)?, activity: CopyActivity) {
+        self.root = root
         self.reader = reader
         self.activity = activity
         compare = CompareModel(root: root, reader: nil, activity: activity)
@@ -250,6 +252,24 @@ public final class RevisionDetailModel {
             guard !Task.isCancelled else { return }
             self?.files = files
         }
+    }
+
+    public func setComparisonOptions(_ options: ComparisonOptions) {
+        compare.apply(options)
+    }
+
+    public func makeStandaloneFileCompare(for change: RevisionFileChange) -> CompareModel? {
+        guard let reader, let entry else { return nil }
+        let prefix = (change.path.value + "/").utf8
+        let count = change.isDirectory ? entry.changes.count { $0.path.value.utf8.starts(with: prefix) } : 0
+        let request = RevisionComparisonRequest(repository: entry.repository, change: change, descendantCount: count,
+                                                useWorkingCopy: usesWorkingCopy)
+        let standalone = CompareModel(root: root, reader: nil, activity: activity)
+        standalone.apply(compare.options)
+        standalone.showCaptured(change.compareRow, action: .historyComparison) { limit in
+            try await reader.compareRevisionFile(request, limit: limit)
+        }
+        return standalone
     }
 
     private func showComparison() {

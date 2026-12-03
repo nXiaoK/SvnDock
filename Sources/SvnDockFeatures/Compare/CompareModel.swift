@@ -55,7 +55,7 @@ public final class CompareModel {
     @ObservationIgnored private var input: Input?
     @ObservationIgnored private var rendered: Rendered?
     @ObservationIgnored private var choices = DecodingChoices()
-    @ObservationIgnored private var options = ComparisonOptions()
+    @ObservationIgnored public private(set) var options = ComparisonOptions()
     @ObservationIgnored private var forceLoad = false
     @ObservationIgnored private var firstVisibleRow = 0
     @ObservationIgnored var onFinished: ((ActivityAction, ChangePath, Result<Void, any Error>) -> Void)?
@@ -151,7 +151,7 @@ public final class CompareModel {
         }
     }
 
-    func apply(_ options: ComparisonOptions) {
+    public func apply(_ options: ComparisonOptions) {
         let old = self.options
         self.options = options
         if old.diff != options.diff || old.sideBySide != options.sideBySide || old.context != options.context {

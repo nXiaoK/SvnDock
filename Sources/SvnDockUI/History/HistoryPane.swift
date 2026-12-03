@@ -50,7 +50,10 @@ struct HistoryPane: View {
                 empty
             } else {
                 HistoryList(model: history, items: history.items, listID: history.listID, selection: history.selection,
-                            reveal: history.pendingReveal)
+                            reveal: history.pendingReveal,
+                            onOpenRevision: { revision in
+                                DiffInspectorWindows.shared.openRevision(revision, in: copy, app: app)
+                            })
                     .overlay(alignment: .bottomTrailing) { pageStatus }
             }
         }
