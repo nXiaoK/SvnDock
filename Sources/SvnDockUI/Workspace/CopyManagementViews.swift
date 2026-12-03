@@ -152,6 +152,11 @@ struct CheckoutSheet: View {
             selectedChildren = []
             childrenError = nil
         }
+        .onChange(of: revisionText) { _, _ in
+            loadedChildren = nil
+            selectedChildren = []
+            childrenError = nil
+        }
         .fileImporter(isPresented: $choosingDirectory, allowedContentTypes: [.folder]) { result in
             if case let .success(url) = result { destinationOverride = url.path }
         }
