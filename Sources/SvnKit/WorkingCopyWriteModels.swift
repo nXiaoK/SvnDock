@@ -51,7 +51,7 @@ public struct LineEndingRecovery: Sendable {
 }
 
 public struct UpdateResult: Sendable {
-    public enum Action: Sendable { case updated, added, deleted, replaced, merged, conflicted, obstructed }
+    public enum Action: Sendable { case updated, added, deleted, replaced, merged, conflicted, obstructed, skipped }
 
     public struct Item: Sendable {
         public let path: RelativePath
@@ -168,7 +168,7 @@ public struct ConflictResolution: Sendable {
     }
 
     public enum BinarySide: Sendable { case mine, theirs }
-    public enum TreeStrategy: Sendable { case keepWorking, acceptIncomingDeletion }
+    public enum TreeStrategy: Sendable { case keepWorking, acceptIncomingDeletion, keepLocalOverIncoming }
 
     public struct Property: Sendable {
         public let name: String
