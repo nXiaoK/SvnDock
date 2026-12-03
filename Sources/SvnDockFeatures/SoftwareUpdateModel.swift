@@ -65,12 +65,17 @@ public final class SoftwareUpdateModel {
         }
     }
 
-    public func restartToApply(terminate: () -> Void) {
+    public func restartToApply(terminationTimeout: Duration = .seconds(5), terminate: () -> Void) {
         guard case .readyToRestart(let staged) = installPhase else { return }
         do {
             try service.launchRestartAndInstall(staged)
             installPhase = .restarting
             terminate()
+            Task { [weak self] in
+                try? await Task.sleep(for: terminationTimeout)
+                guard let self, self.installPhase == .restarting else { return }
+                self.installPhase = .readyToRestart(staged)
+            }
         } catch {
             installPhase = .failed(error as? SoftwareUpdateError ?? .installFailed)
         }

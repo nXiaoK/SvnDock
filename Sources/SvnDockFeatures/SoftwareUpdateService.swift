@@ -120,27 +120,45 @@ public struct SoftwareUpdateService: Sendable {
         let (temporary, response) = try await session.download(from: url)
         defer { try? FileManager.default.removeItem(at: temporary) }
         try Self.requireAssetResponse(response)
-        let data = try Data(contentsOf: temporary, options: .mappedIfSafe)
-        let sha256 = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        let sha256 = try Self.streamingSHA256(of: temporary)
         guard sha256 == update.expectedSHA256 else { throw SoftwareUpdateError.verificationFailed }
-        return data
+        return try Data(contentsOf: temporary, options: .mappedIfSafe)
     }
 
-    /// Downloads, verifies, extracts, and validates the updated app bundle into a temporary staging folder.
+    /// Downloads, verifies, extracts, and validates the updated app bundle into a same-volume staging folder.
     public func stageInstall(_ update: SoftwareUpdate) async throws -> StagedSoftwareUpdate {
-        guard canInstallInPlace else { throw SoftwareUpdateError.installUnsupported }
-        let data = try await download(update)
-        try Task.checkCancellation()
+        guard canInstallInPlace, let targetApp = currentAppURL else { throw SoftwareUpdateError.installUnsupported }
+        let url = Self.assetURL(tag: "v\(update.version)", name: update.archiveName)
+        let (temporary, response) = try await session.download(from: url)
+        let stagedTemp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("SvnDock-Download-\(UUID().uuidString).zip")
+        do {
+            try Self.requireAssetResponse(response)
+            try FileManager.default.moveItem(at: temporary, to: stagedTemp)
+        } catch {
+            try? FileManager.default.removeItem(at: temporary)
+            try? FileManager.default.removeItem(at: stagedTemp)
+            throw error
+        }
+        do {
+            try Task.checkCancellation()
+        } catch {
+            try? FileManager.default.removeItem(at: stagedTemp)
+            throw error
+        }
         return try await Task.detached(priority: .userInitiated) {
+            defer { try? FileManager.default.removeItem(at: stagedTemp) }
             let fileManager = FileManager.default
-            let staging = fileManager.temporaryDirectory
-                .appendingPathComponent("SvnDock-Update-\(UUID().uuidString)", isDirectory: true)
-            let archiveURL = staging.appendingPathComponent(update.archiveName)
+            let sha256 = try Self.streamingSHA256(of: stagedTemp)
+            guard sha256 == update.expectedSHA256 else { throw SoftwareUpdateError.verificationFailed }
+            let staging = (try? fileManager.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                                appropriateFor: targetApp, create: true))
+                ?? fileManager.temporaryDirectory
+                    .appendingPathComponent("SvnDock-Update-\(UUID().uuidString)", isDirectory: true)
             let extractDir = staging.appendingPathComponent("extracted", isDirectory: true)
             do {
                 try fileManager.createDirectory(at: extractDir, withIntermediateDirectories: true)
-                try data.write(to: archiveURL, options: .atomic)
-                guard Self.runTool("/usr/bin/ditto", arguments: ["-x", "-k", archiveURL.path, extractDir.path]) else {
+                guard Self.runTool("/usr/bin/ditto", arguments: ["-x", "-k", stagedTemp.path, extractDir.path]) else {
                     throw SoftwareUpdateError.extractionFailed
                 }
                 guard let appURL = Self.findAppBundle(in: extractDir) else {
@@ -159,13 +177,22 @@ public struct SoftwareUpdateService: Sendable {
                         throw SoftwareUpdateError.verificationFailed
                     }
                 }
-                try? fileManager.removeItem(at: archiveURL)
                 return StagedSoftwareUpdate(update: update, appURL: appURL, stagingDirectory: staging)
             } catch {
                 try? fileManager.removeItem(at: staging)
                 throw error
             }
         }.value
+    }
+
+    private static func streamingSHA256(of url: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while let chunk = try handle.read(upToCount: 256 * 1024), !chunk.isEmpty {
+            hasher.update(data: chunk)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     /// Spawns a detached helper that waits for the current process to exit, atomically replaces the app bundle, and relaunches it.

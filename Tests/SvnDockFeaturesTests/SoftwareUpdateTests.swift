@@ -132,6 +132,51 @@ struct SoftwareUpdateTests {
         #expect(model.availableUpdate?.version == SoftwareReleaseFixture.version)
     }
 
+    @MainActor
+    @Test func restartToApplyRecoversIfTerminationDoesNotOccur() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("SvnDock-RestartRecover-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let installedApp = root.appendingPathComponent("SvnDock.app", isDirectory: true)
+        try makeDummyApp(at: installedApp, version: "1.0.9")
+        let sourceDir = root.appendingPathComponent("source", isDirectory: true)
+        let newApp = sourceDir.appendingPathComponent("SvnDock.app", isDirectory: true)
+        try makeDummyApp(at: newApp, version: "1.0.10")
+        let zipURL = root.appendingPathComponent("SvnDock-1.0.10-abcdef0-arm64.zip")
+        let ditto = Process()
+        ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        ditto.arguments = ["-c", "-k", "--keepParent", newApp.path, zipURL.path]
+        try ditto.run()
+        ditto.waitUntilExit()
+        #expect(ditto.terminationStatus == 0)
+        let zipData = try Data(contentsOf: zipURL)
+
+        let session = CustomArchiveProtocol.session(archive: zipData)
+        defer { session.invalidateAndCancel() }
+        let updater = SoftwareUpdateService(currentVersion: "1.0.9", architecture: "arm64",
+                                            macOSVersion: .init(majorVersion: 14, minorVersion: 0, patchVersion: 0),
+                                            session: session, currentAppURL: installedApp,
+                                            expectedBundleIdentifier: "com.svndock.app", verifiesSignature: false)
+        let model = SoftwareUpdateModel(service: updater)
+        await model.check()
+        let update = try #require(model.availableUpdate)
+        await model.install(update)
+        guard case .readyToRestart(let staged) = model.installPhase else {
+            Issue.record("Expected readyToRestart phase.")
+            return
+        }
+        defer { updater.cleanupStaged(staged) }
+
+        var terminated = false
+        model.restartToApply(terminationTimeout: .milliseconds(100)) { terminated = true }
+        #expect(terminated)
+        #expect(model.installPhase == .restarting)
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(model.installPhase == .readyToRestart(staged))
+    }
+
     private func makeDummyApp(at appURL: URL, version: String) throws {
         let contents = appURL.appendingPathComponent("Contents", isDirectory: true)
         try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)

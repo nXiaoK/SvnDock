@@ -61,6 +61,25 @@ struct SessionSnapshotTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
     }
 
+    @Test func purgesRecordedExternalContainersFromEarlierSessions() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("SvnDock-SnapPurge-\(UUID().uuidString)", isDirectory: true)
+        let snapshotsBase = root.appendingPathComponent("Snapshots", isDirectory: true)
+        let earlierSession = snapshotsBase.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let externalContainer = root.appendingPathComponent("ExternalContainer", isDirectory: true)
+        try FileManager.default.createDirectory(at: earlierSession, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: externalContainer, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let manifest = earlierSession.appendingPathComponent("external-containers.json")
+        try JSONEncoder().encode([externalContainer.path]).write(to: manifest)
+
+        let store = SessionSnapshotStore(base: snapshotsBase)
+        await store.purgeEarlierSessions()
+        #expect(!FileManager.default.fileExists(atPath: earlierSession.path))
+        #expect(!FileManager.default.fileExists(atPath: externalContainer.path))
+    }
+
     @Test func restoresRevisionsAndConflictsFromBeforeAnUpdate() async throws {
         let fixture = try await Sandbox().fixture(.incoming)
         let app = try await writeFixtureApp([fixture])
