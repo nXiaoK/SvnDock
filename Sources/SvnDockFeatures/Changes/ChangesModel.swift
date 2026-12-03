@@ -20,6 +20,7 @@ public final class ChangesModel {
     public var style: ChangeViewStyle { options.style }
     public var sort: ChangeSortOrder { options.sort }
     public var showIgnored: Bool { options.showIgnored }
+    public var groups: [ChangeGroup] { options.groups }
     public var commitMessage: String { draft.message }
     public var recentCommitMessages: [String] { draft.recentMessages }
     public var keepsRepositoryLineEndings: Bool { draft.keepRepositoryLineEndings ?? commitPreferences.preservesRepositoryLineEndings }
@@ -250,6 +251,93 @@ public final class ChangesModel {
         requestCommitFocus()
         isProjectingCommitScope = true
         return rebuildProjection()
+    }
+
+    public func canMoveToGroup(_ path: ChangePath) -> Bool {
+        guard let candidates = data?.commitCandidates else { return false }
+        return candidates.actual.contains(path) || candidates.noise.contains(path)
+    }
+
+    @discardableResult
+    public func createGroup(named rawName: String, initialPaths: Set<ChangePath> = []) -> ChangeGroup? {
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return nil }
+        let movable = initialPaths.filter(canMoveToGroup)
+        for index in options.groups.indices {
+            options.groups[index].paths.subtract(movable)
+        }
+        let group = ChangeGroup(name: name, paths: movable)
+        options.groups.append(group)
+        options.expansion[.group(group.id)] = true
+        onStateChanged?()
+        rebuildProjection()
+        return group
+    }
+
+    @discardableResult
+    public func renameGroup(_ id: UUID, to rawName: String) -> Task<Void, Never>? {
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, let index = options.groups.firstIndex(where: { $0.id == id }),
+              options.groups[index].name != name else { return nil }
+        options.groups[index].name = name
+        onStateChanged?()
+        return rebuildProjection()
+    }
+
+    @discardableResult
+    public func deleteGroup(_ id: UUID) -> Task<Void, Never>? {
+        guard let index = options.groups.firstIndex(where: { $0.id == id }) else { return nil }
+        options.groups.remove(at: index)
+        options.expansion.removeValue(forKey: .group(id))
+        onStateChanged?()
+        return rebuildProjection()
+    }
+
+    @discardableResult
+    public func movePaths(_ paths: Set<ChangePath>, toGroup targetID: UUID?) -> Task<Void, Never>? {
+        let movable = paths.filter(canMoveToGroup)
+        guard !movable.isEmpty else { return nil }
+        if let targetID, !options.groups.contains(where: { $0.id == targetID }) { return nil }
+        var changed = false
+        for index in options.groups.indices {
+            if options.groups[index].id == targetID {
+                let before = options.groups[index].paths.count
+                options.groups[index].paths.formUnion(movable)
+                if options.groups[index].paths.count != before { changed = true }
+            } else {
+                let before = options.groups[index].paths.count
+                options.groups[index].paths.subtract(movable)
+                if options.groups[index].paths.count != before { changed = true }
+            }
+        }
+        guard changed else { return nil }
+        if let targetID {
+            options.expansion[.group(targetID)] = true
+        } else {
+            options.expansion[.section(.changes)] = true
+        }
+        onStateChanged?()
+        return rebuildProjection()
+    }
+
+    public func committablePaths(inGroup id: UUID) -> Set<ChangePath> {
+        guard let group = options.groups.first(where: { $0.id == id }),
+              let candidates = data?.commitCandidates else { return [] }
+        return candidates.eligible(group.paths)
+    }
+
+    @discardableResult
+    public func toggleGroup(_ id: UUID) -> Task<Void, Never>? {
+        let paths = committablePaths(inGroup: id)
+        guard !paths.isEmpty else { return nil }
+        return toggleCommitPaths(paths)
+    }
+
+    @discardableResult
+    public func commitOnlyGroup(_ id: UUID) -> Task<Void, Never>? {
+        let paths = committablePaths(inGroup: id)
+        guard !paths.isEmpty else { return nil }
+        return onlyCommitPaths(paths)
     }
 
     public func setFilter(_ filter: String) {

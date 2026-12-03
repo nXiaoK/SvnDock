@@ -10,6 +10,7 @@ struct OutlineCellContent: View {
     var toggle: (() -> Void)?
     var quickActions: [FileRowAction] = []
     var resolveInOrder: (() -> Void)?
+    var commitGroupOnly: (() -> Void)?
     var increasedContrast: Bool?
     var theme = DesignTheme.native
 
@@ -28,6 +29,19 @@ struct OutlineCellContent: View {
                               toggle: toggle)
                 if kind == .conflicts, let resolveInOrder {
                     Button(ConflictCopy.resolveInOrder, action: resolveInOrder)
+                        .buttonStyle(.themedLink)
+                        .font(DesignType.secondary)
+                }
+            }
+            .padding(.leading, flat ? DesignMetrics.medium : 0)
+            .padding(.trailing, DesignMetrics.small)
+            .overlay(alignment: .bottom) { Divider() }
+        case let .group(_, name, count, mark):
+            HStack(spacing: DesignMetrics.tight) {
+                SectionHeader(name, count: count, check: mark.checkState, note: count == 0 ? "拖入文件" : nil,
+                              processing: false, conflict: false, toggle: count > 0 ? toggle : nil)
+                if count > 0, let commitGroupOnly {
+                    Button("仅提交此分组", action: commitGroupOnly)
                         .buttonStyle(.themedLink)
                         .font(DesignType.secondary)
                 }
