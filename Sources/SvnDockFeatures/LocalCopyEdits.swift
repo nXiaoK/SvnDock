@@ -179,6 +179,13 @@ extension WorkingCopyModel {
     }
 
     @discardableResult
+    func restoreSnapshot(before id: UUID) -> Task<Void, Never>? {
+        guard operation == nil else { return nil }
+        hunkUndo = nil
+        return runLocal(.restoreSnapshot) { try await self.activity.restore(id) }
+    }
+
+    @discardableResult
     func runLocal(_ action: ActivityAction, path: ChangePath? = nil, retryAuthentication: Bool = false,
                   recoveryRepository: URL? = nil,
                   perform: @escaping @MainActor () async throws -> Void) -> Task<Void, Never>? {

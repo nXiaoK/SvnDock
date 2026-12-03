@@ -405,7 +405,8 @@ public final class WorkingCopyModel: Identifiable {
                                 recoveryRepository: issue.recoveryRepository, perform: localEdit)
             }
             return changes.refresh()
-        case .registerCopy, .checkout, .stopManaging, .resolveConflict, .finderCommand, .archiveLegacyData:
+        case .registerCopy, .checkout, .stopManaging, .resolveConflict, .finderCommand, .archiveLegacyData,
+             .restoreSnapshot:
             return nil
         }
     }

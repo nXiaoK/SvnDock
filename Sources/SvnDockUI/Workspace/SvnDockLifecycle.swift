@@ -63,6 +63,7 @@ public final class SvnDockLifecycle: NSObject, NSApplicationDelegate {
     public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         Task {
             await model.flushDrafts()
+            await model.discardSessionSnapshots()
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

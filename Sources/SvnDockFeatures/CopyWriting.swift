@@ -55,7 +55,7 @@ public struct CopyWriteProgress: Equatable, Sendable {
     public let processed: Int
     public let total: Int?
     public let path: String?
-    public var canStop: Bool { ![.editingWorkingCopy, .stopping, .verifyingCommit, .refreshingAfterWrite].contains(stage) }
+    public var canStop: Bool { ![.editingWorkingCopy, .stopping, .verifyingCommit, .refreshingAfterWrite, .savingSnapshot].contains(stage) }
 }
 
 @MainActor

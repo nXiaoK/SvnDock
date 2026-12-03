@@ -25,7 +25,8 @@ struct MainWindow: View {
                     Color.clear.contentShape(Rectangle())
                         .onTapGesture { model.activity.setPanelPresented(false) }
                         .accessibilityHidden(true)
-                    ActivityPanel(center: model.activity, openUpdate: model.openUpdateResult)
+                    ActivityPanel(center: model.activity, openUpdate: model.openUpdateResult,
+                                  canRestore: model.canRestoreSnapshot, restore: { model.restoreSnapshot($0) })
                         .padding(.top, DesignMetrics.small)
                         .padding(.trailing, DesignMetrics.searchWidth + DesignMetrics.normal)
                         .onExitCommand { model.activity.setPanelPresented(false) }

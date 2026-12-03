@@ -283,6 +283,8 @@ public actor WorkingCopyEngine {
         return info
     }
 
+    func forgetRootIdentity() { identity = nil }
+
     func confirmRelocation(from source: URL, to destination: URL, checkout: URL) async throws -> Bool {
         let (info, current) = try await readRootIdentity()
         guard let identity, identity.device == current.device, identity.inode == current.inode,
