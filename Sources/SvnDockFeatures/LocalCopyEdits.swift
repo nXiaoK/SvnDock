@@ -182,7 +182,10 @@ extension WorkingCopyModel {
     func restoreSnapshot(before id: UUID) -> Task<Void, Never>? {
         guard operation == nil else { return nil }
         hunkUndo = nil
-        return runLocal(.restoreSnapshot) { try await self.activity.restore(id) }
+        return runLocal(.restoreSnapshot) {
+            try await self.activity.restore(id)
+            self.forgetUpdateResult()
+        }
     }
 
     @discardableResult

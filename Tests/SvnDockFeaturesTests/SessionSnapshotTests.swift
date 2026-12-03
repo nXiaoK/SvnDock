@@ -73,11 +73,13 @@ struct SessionSnapshotTests {
         let updated = try await state(fixture)
         #expect(updated != before)
         #expect(updated.contains("C"))
+        #expect(copy.latestUpdate != nil)
         let record = try #require(app.activity.records.first { $0.action == .update })
         #expect(app.canRestoreSnapshot(record))
 
         await app.restoreSnapshot(record)?.value
         #expect(copy.issues.isEmpty)
+        #expect(copy.latestUpdate == nil)
         #expect(try await state(fixture) == before)
         #expect(try String(contentsOf: page, encoding: .utf8) == "local page\n")
     }
