@@ -34,6 +34,6 @@ Scripts/test.sh -c release
 Scripts/build.sh
 ```
 
-The build prints the path to the signed app under `.build/app/`. Tests use disposable repositories, an isolated home and private SVN configuration. Version tags trigger the release workflow, which tests and packages the exact tagged commit.
+The build prints the path to the signed app under `.build/app/`. Tests use disposable repositories, an isolated home and private SVN configuration. Every push to `main` that changes more than documentation runs the release workflow: it picks the next patch version after the newest `v*` tag, tests and packages that commit, and publishes it as a tagged release. Raise `MARKETING_VERSION` in `project.yml` to start a new minor or major version.
 
 See the [architecture](Docs/Architecture.md), [design](DESIGN.md), [rebuild specification](Docs/Rebuild/README.md), and [contribution guide](CONTRIBUTING.md).
