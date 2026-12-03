@@ -43,8 +43,9 @@ extension WorkingCopyEngine {
                 oldProperties = snapshot.working
                 edits = requested.filter { snapshot.working[$0.name] != $0.bytes }
             case .tree(let snapshot, .keepWorking):
+                let current = try observeTreeConflict(description, entry: entry)
                 guard remaining.remove(.tree) != nil, snapshot.description == description, snapshot.entry == entry,
-                      try observeTreeConflict(description, entry: entry).isPresent == snapshot.isPresent else { throw changed }
+                      current.isPresent == snapshot.isPresent, !current.isLocalObstruction else { throw changed }
             default: throw changed
             }
         }

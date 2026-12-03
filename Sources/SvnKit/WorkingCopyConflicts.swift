@@ -161,7 +161,12 @@ extension WorkingCopyEngine {
         guard current.isPresent == snapshot.isPresent else { throw SvnError(kind: .changedOnDisk, paths: [path]) }
         switch choice {
         case .keepWorking:
+            guard !current.isLocalObstruction else { throw SvnError(kind: .conflicted, paths: [path]) }
             try await markResolved(path, accepting: .working)
+        case .keepLocalOverIncoming:
+            guard snapshot.isLocalObstruction, current.isLocalObstruction
+            else { throw SvnError(kind: .changedOnDisk, paths: [path]) }
+            try await keepLocalOverIncoming(path)
         case .acceptIncomingDeletion:
             guard let file = snapshot.removableFile, current.removableFile == file
             else { throw SvnError(kind: .changedOnDisk, paths: [path]) }

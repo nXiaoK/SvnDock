@@ -6,7 +6,7 @@ struct UpdateResultBanner: View {
 
     var body: some View {
         if let result = copy.latestUpdate {
-            Banner(result.conflictCount > 0 ? .warning : .info, UpdateCopy.summary(result),
+            Banner(result.conflictCount > 0 || result.skippedCount > 0 ? .warning : .info, UpdateCopy.summary(result),
                    actionTitle: "查看", action: { copy.showUpdateResult(result) })
                 .accessibilityIdentifier("update-result-banner")
         }
@@ -81,12 +81,14 @@ enum UpdateCopy {
     static func summary(_ result: CopyUpdateReport) -> String {
         let count = "\(DesignFormat.count(result.count)) 个文件"
         let suffix = result.conflictCount > 0 ? " · \(DesignFormat.count(result.conflictCount)) 个冲突" : ""
-        return title(result) + " · " + count + suffix
+        let skipped = result.skippedCount > 0 ? " · \(DesignFormat.count(result.skippedCount)) 个未更新（仍有冲突）" : ""
+        return title(result) + " · " + count + suffix + skipped
     }
 
     static func action(_ action: CopyUpdateAction) -> String {
         switch action {
         case .conflicted: "冲突"
+        case .skipped: "未更新（仍有冲突）"
         case .obstructed: "受阻"
         case .updated: "已更新"
         case .merged: "已合并"
@@ -98,7 +100,7 @@ enum UpdateCopy {
 
     static func badge(_ action: CopyUpdateAction) -> StatusBadge.Kind {
         switch action {
-        case .conflicted, .obstructed: .conflict
+        case .conflicted, .skipped, .obstructed: .conflict
         case .updated, .merged: .modified
         case .added: .added
         case .deleted: .deleted

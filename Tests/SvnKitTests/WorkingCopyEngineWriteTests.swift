@@ -187,6 +187,96 @@ struct WorkingCopyEngineWriteTests {
         #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("docs/page5.md").path))
     }
 
+    @Test func keepsLocalObstructionsWithoutSchedulingIncomingAdditionsForDeletion() async throws {
+        let fixture = try await Sandbox().fixture(.incoming)
+        let engine = try makeWriteEngine(fixture)
+        let other = fixture.root.appendingPathComponent("other", isDirectory: true)
+        let assets = other.appendingPathComponent("assets", isDirectory: true)
+        try FileManager.default.createDirectory(at: assets.appendingPathComponent("nested"), withIntermediateDirectories: true)
+        for name in ["a.txt", "b.txt", "nested/c.txt"] {
+            try Data("incoming \(name)\n".utf8).write(to: assets.appendingPathComponent(name))
+        }
+        _ = try await fixture.sandbox.svn(["add", "-q", "--", "assets"], in: other)
+        _ = try await fixture.sandbox.svn(["commit", "-q", "-m", "incoming assets", "--", "assets"], in: other)
+        let file = try RelativePath("docs/page9.md")
+        let directory = try RelativePath("assets")
+        let local: [String: String] = ["docs/page9.md": "local page\n", "assets/a.txt": "local a\n",
+                                       "assets/nested/c.txt": "local c\n", "assets/u.txt": "only local\n"]
+        try FileManager.default.createDirectory(at: fixture.workingCopy.appendingPathComponent("assets/nested"),
+                                                withIntermediateDirectories: true)
+        for (path, text) in local { try Data(text.utf8).write(to: fixture.workingCopy.appendingPathComponent(path)) }
+
+        let result = try await engine.update(to: .head)
+        #expect(result.items.contains { $0.path == file && $0.action == .conflicted })
+        #expect(result.items.contains { $0.path == directory && $0.action == .conflicted })
+        for path in [file, directory] {
+            guard case let .tree(snapshot) = try await engine.conflictForResolution(at: path) else {
+                Issue.record("Expected a tree conflict at \(path.value)"); return
+            }
+            #expect(snapshot.isLocalObstruction)
+            await withSvnError(.conflicted) { try await engine.resolve(.init(path: path, choice: .tree(snapshot, .keepWorking))) }
+            try await engine.resolve(.init(path: path, choice: .tree(snapshot, .keepLocalOverIncoming)))
+        }
+
+        let entries = try await engine.status().entries
+        let states = Dictionary(uniqueKeysWithValues: entries.compactMap { entry in entry.relativePath.map { ($0.value, entry.status) } })
+        #expect(states["docs/page9.md"] == .modified)
+        #expect(states["assets/a.txt"] == .modified)
+        #expect(states["assets/nested/c.txt"] == .modified)
+        #expect(states["assets/u.txt"] == .unversioned)
+        #expect(states["assets/b.txt"] == nil)
+        #expect(!entries.contains { $0.status == .deleted || $0.isTreeConflicted })
+        #expect(!entries.contains { $0.relativePath?.value.contains(".svndock-local-") == true })
+        for (path, text) in local {
+            #expect(try String(contentsOf: fixture.workingCopy.appendingPathComponent(path), encoding: .utf8) == text)
+        }
+        #expect(try String(contentsOf: fixture.workingCopy.appendingPathComponent("assets/b.txt"), encoding: .utf8)
+                == "incoming b.txt\n")
+    }
+
+    @Test func refusesToKeepLocalObstructionsWhoseNodeKindsDiffer() async throws {
+        let fixture = try await Sandbox().fixture(.incoming)
+        let engine = try makeWriteEngine(fixture)
+        let other = fixture.root.appendingPathComponent("other", isDirectory: true)
+        let kinds = other.appendingPathComponent("kinds", isDirectory: true)
+        try FileManager.default.createDirectory(at: kinds.appendingPathComponent("sub"), withIntermediateDirectories: true)
+        try Data("incoming f\n".utf8).write(to: kinds.appendingPathComponent("f"))
+        try Data("incoming g\n".utf8).write(to: kinds.appendingPathComponent("sub/g"))
+        _ = try await fixture.sandbox.svn(["add", "-q", "--", "kinds"], in: other)
+        _ = try await fixture.sandbox.svn(["commit", "-q", "-m", "incoming kinds", "--", "kinds"], in: other)
+        let local = fixture.workingCopy.appendingPathComponent("kinds", isDirectory: true)
+        try FileManager.default.createDirectory(at: local.appendingPathComponent("f"), withIntermediateDirectories: true)
+        try Data("local inside f\n".utf8).write(to: local.appendingPathComponent("f/x"))
+        try Data("local sub\n".utf8).write(to: local.appendingPathComponent("sub"))
+        let path = try RelativePath("kinds")
+
+        _ = try await engine.update(to: .head)
+        guard case let .tree(snapshot) = try await engine.conflictForResolution(at: path) else {
+            Issue.record("Expected a tree conflict"); return
+        }
+        #expect(snapshot.isLocalObstruction)
+        await withSvnError(.conflicted) { try await engine.resolve(.init(path: path, choice: .tree(snapshot, .keepLocalOverIncoming))) }
+        let entries = try await engine.status().entries
+        #expect(entries.contains { $0.relativePath == path && $0.isTreeConflicted })
+        #expect(!entries.contains { $0.relativePath?.value.contains(".svndock-local-") == true })
+        #expect(try String(contentsOf: local.appendingPathComponent("f/x"), encoding: .utf8) == "local inside f\n")
+        #expect(try String(contentsOf: local.appendingPathComponent("sub"), encoding: .utf8) == "local sub\n")
+    }
+
+    @Test func reportsNodesThatUpdateSkipsWhileTheyRemainConflicted() async throws {
+        let fixture = try await Sandbox().fixture(.incoming)
+        let engine = try makeWriteEngine(fixture)
+        let page = try RelativePath("docs/page0.md")
+        let first = try await engine.update(to: .head)
+        #expect(first.items.contains { $0.path == page && $0.action == .conflicted })
+        let other = fixture.root.appendingPathComponent("other", isDirectory: true)
+        try Data("# page 0\n\nchanged upstream again\n".utf8).write(to: other.appendingPathComponent(page.value))
+        _ = try await fixture.sandbox.svn(["commit", "-q", "-m", "second upstream edit"], in: other)
+        let second = try await engine.update(to: .head)
+        #expect(second.revision == 3)
+        #expect(second.items.contains { $0.path == page && $0.action == .skipped })
+    }
+
     @Test func relocatesABranchAfterTheOldAddressIsGoneAndPreservesLocalChanges() async throws {
         let fixture = try await Sandbox().fixture(.incoming)
         let branchName = "fixture branch"

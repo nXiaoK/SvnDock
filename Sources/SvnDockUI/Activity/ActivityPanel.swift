@@ -31,7 +31,10 @@ struct ActivityToolbarIcon: View {
 struct ActivityPanel: View {
     let center: ActivityCenter
     var openUpdate: ((ActivityRecord) -> Void)?
+    var canRestore: (ActivityRecord) -> Bool = { _ in false }
+    var restore: ((ActivityRecord) -> Void)?
     @State private var exporting = false
+    @State private var pendingRestore: ActivityRecord?
     @State private var exportFailed = false
 
     var body: some View {
@@ -76,6 +79,14 @@ struct ActivityPanel: View {
         .overlay(RoundedRectangle(cornerRadius: DesignMetrics.cardRadius).strokeBorder(DesignColor.separator))
         .shadow(color: DesignColor.panelShadow, radius: DesignMetrics.controlRadius, y: DesignMetrics.tight)
         .accessibilityIdentifier("activity-panel")
+        .confirmationDialog(ActivityCopy.restoreTitle, isPresented: Binding(get: { pendingRestore != nil },
+                                                                           set: { if !$0 { pendingRestore = nil } }),
+                            presenting: pendingRestore) { record in
+            Button(ActivityCopy.restoreAction, role: .destructive) { restore?(record) }
+            Button("取消", role: .cancel) {}
+        } message: { _ in
+            Text(ActivityCopy.restoreConsequence)
+        }
         .fileExporter(isPresented: $exporting, document: DiagnosticFile(records: center.records),
                       contentType: .json, defaultFilename: "SvnDock-Diagnostics") { result in
             if case .failure = result { exportFailed = true } else { exportFailed = false }
@@ -110,6 +121,11 @@ struct ActivityPanel: View {
             VStack(alignment: .leading, spacing: DesignMetrics.small) {
                 if item.update != nil, let openUpdate {
                     Button("查看更新结果") { openUpdate(item) }.buttonStyle(.link).font(DesignType.toolbar)
+                }
+                if restore != nil, center.restorable.contains(item.id) {
+                    Button(ActivityCopy.restoreAction + "…") { pendingRestore = item }
+                        .buttonStyle(.link).font(DesignType.toolbar)
+                        .disabled(!canRestore(item))
                 }
                 if item.action == .archiveLegacyData, let directory = item.detail {
                     Text("备份目录").font(DesignType.secondaryHeading)
@@ -178,6 +194,7 @@ enum ActivityCopy {
         case .blame: "追溯文件"
         case .reverseRevision: "撤销修订"
         case .restoreHistoryFile: "恢复文件的历史版本"
+        case .restoreSnapshot: "恢复到操作前"
         case .checkServer: WorkspaceCopy.checkServer
         case .compare: "读取比较"
         case .copyPatch: "复制补丁"
@@ -227,6 +244,7 @@ enum ActivityCopy {
         case .stopping: "正在停止"
         case .verifyingCommit: "正在核对提交结果"
         case .refreshingAfterWrite: "正在刷新变更"
+        case .savingSnapshot: "正在保存操作前快照"
         }
     }
 
@@ -236,6 +254,10 @@ enum ActivityCopy {
         let revision = DesignFormat.revision(commit.revision)
         return commit.verified ? "已确认提交为 \(revision)" : "提交 \(revision)"
     }
+
+    static let restoreTitle = "恢复到此操作前？"
+    static let restoreAction = "恢复到此操作前"
+    static let restoreConsequence = "工作副本（包括 SVN 记录）将恢复到此操作开始前的状态，之后的所有本地修改都会被替换，包括在其他编辑器中所做的修改。恢复前会自动保存当前状态，可在活动中再次恢复。已提交到仓库的内容不受影响。快照仅在本次运行期间保留。"
 
     static func count(_ write: CopyWriteProgress) -> String {
         let processed = DesignFormat.count(write.processed)

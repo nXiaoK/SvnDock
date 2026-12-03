@@ -6,14 +6,14 @@ import SvnKit
 public enum ActivityAction: String, Codable, Sendable {
     case refresh, checkServer, compare, copyPatch, commit, update, history, readConflict, resolveConflict
     case revisionDetail, revisionRange, historyComparison, revisionPatch, blame
-    case reverseRevision, restoreHistoryFile
+    case reverseRevision, restoreHistoryFile, restoreSnapshot
     case add, revert, markDeleted, restoreMissing, clearMissingAddition, ignore, restoreLineEndings, cleanup, revertHunk, undoHunk
     case registerCopy, checkout, relocate, stopManaging, upgrade, finderCommand, archiveLegacyData
 }
 public enum ActivityStage: Equatable, Sendable {
     case readingStatus, classifying, checkingServer, readingFile, comparing, readingPatch, readingHistory, readingBlame
     case preparingCommit, preparingUpdate, preparingCheckout, sendingFiles, updatingFiles, checkingOutFiles, transferring, awaitingServer
-    case editingWorkingCopy, stopping, verifyingCommit, refreshingAfterWrite
+    case editingWorkingCopy, stopping, verifyingCommit, refreshingAfterWrite, savingSnapshot
 }
 public enum ActivityResult: String, Codable, Sendable { case succeeded, failed, cancelled }
 
@@ -106,6 +106,8 @@ struct CopyActivity {
     let begin: (ActivityAction, ActivityStage, String?, @escaping @MainActor () -> Void) async -> UUID
     let advance: (UUID, ActivityStage, CopyWriteProgress?) -> Void
     let finish: (UUID, ActivityResult, ActivityWriteDetail?) async -> Void
+    var capture: (UUID, CopyWriteProgress) async -> Void = { _, _ in }
+    var restore: (UUID) async throws -> Void = { _ in throw SessionSnapshotUnavailable() }
 
     func perform<Value: Sendable>(_ action: ActivityAction, stage: ActivityStage, detail: String? = nil,
                                   stop: @escaping @MainActor () -> Void,
@@ -130,7 +132,10 @@ struct CopyActivity {
                      perform: @MainActor () async -> (ActivityResult, ActivityWriteDetail?)) async {
         let id = await begin(progress.action, progress.stage, nil, stop)
         advance(id, progress.stage, progress)
-        let scoped: nonisolated(nonsending) () async -> (ActivityResult, ActivityWriteDetail?) = { await perform() }
+        let scoped: nonisolated(nonsending) () async -> (ActivityResult, ActivityWriteDetail?) = {
+            if progress.action.takesSessionSnapshot { await capture(id, progress) }
+            return await perform()
+        }
         let (result, detail) = await SvnActivityScope.$id.withValue(id, operation: scoped)
         await finish(id, result, detail)
     }
@@ -152,6 +157,8 @@ public final class ActivityCenter {
     public private(set) var isPanelPresented = false
     public private(set) var expanded: Set<UUID> = []
     public private(set) var hasRunningOperations = false
+    /// Records whose pre-operation working copy clone is still available in this app session.
+    public private(set) var restorable: Set<UUID> = []
     public var hasUnreadFailures: Bool { !unread.isEmpty }
 
     private var unread: Set<UUID> = []
@@ -160,10 +167,23 @@ public final class ActivityCenter {
     private let store: WorkingCopyStateStore
     private let log: ActivityInvocationLog
     private let saveTask = LatestTask()
+    private let snapshots: SessionSnapshotStore?
+    private var pinnedSnapshots: Set<UUID> = []
 
-    init(store: WorkingCopyStateStore, log: ActivityInvocationLog) {
+    init(store: WorkingCopyStateStore, log: ActivityInvocationLog, snapshotDirectory: URL? = nil) {
         self.store = store
         self.log = log
+        snapshots = snapshotDirectory.map(SessionSnapshotStore.init)
+    }
+
+    func purgeEarlierSnapshots() async { await snapshots?.purgeEarlierSessions() }
+
+    func pinSnapshot(_ id: UUID) { pinnedSnapshots.insert(id) }
+    func unpinSnapshot(_ id: UUID) { pinnedSnapshots.remove(id) }
+
+    func discardSnapshots() async {
+        restorable.removeAll()
+        await snapshots?.discardAll()
     }
 
     func restore() async {
@@ -210,8 +230,8 @@ public final class ActivityCenter {
 
     func renameCopy(_ id: UUID, to name: String) { renamedCopies[id] = name }
 
-    func scope(copyID: UUID, name: String) -> CopyActivity {
-        CopyActivity { [weak self] action, stage, detail, stop in
+    func scope(copyID: UUID, name: String, snapshotter: (any WorkingCopySnapshotting)? = nil) -> CopyActivity {
+        var activity = CopyActivity { [weak self] action, stage, detail, stop in
             let id = UUID()
             if let self {
                 running.append(ActivityProgress(id: id, copyID: copyID, copyName: renamedCopies[copyID] ?? name, action: action,
@@ -229,6 +249,43 @@ public final class ActivityCenter {
         } finish: { [weak self] id, result, detail in
             await self?.finish(id, result: result, detail: detail)
         }
+        guard let snapshots, let snapshotter else { return activity }
+        let advance = activity.advance
+        activity.capture = { [weak self] id, progress in
+            advance(id, .savingSnapshot, progress)
+            await self?.capture(id, copyID: copyID, from: snapshotter, into: snapshots)
+            advance(id, progress.stage, progress)
+        }
+        activity.restore = { [weak self] id in
+            guard let self else { throw SessionSnapshotUnavailable() }
+            try await restore(id, into: snapshotter, from: snapshots)
+        }
+        return activity
+    }
+
+    private func capture(_ id: UUID, copyID: UUID, from snapshotter: any WorkingCopySnapshotting,
+                         into snapshots: SessionSnapshotStore) async {
+        guard let target = try? await snapshots.reserve(id, near: snapshotter.snapshotRoot) else { return }
+        do {
+            try await snapshotter.captureSnapshot(to: target.url)
+        } catch {
+            SessionSnapshotStore.remove(target.container ?? target.url)
+            return
+        }
+        let dropped = await snapshots.register(id, copyID: copyID, url: target.url, container: target.container,
+                                               keeping: pinnedSnapshots)
+        restorable.insert(id)
+        restorable.subtract(dropped)
+    }
+
+    private func restore(_ id: UUID, into snapshotter: any WorkingCopySnapshotting,
+                         from snapshots: SessionSnapshotStore) async throws {
+        // Replacing the working copy is only allowed once its current state has been cloned, so the restore can be undone.
+        guard let current = SvnActivityScope.id, restorable.contains(current),
+              restorable.contains(id), let source = await snapshots.location(id),
+              let displaced = await snapshots.displacedLocation(for: id) else { throw SessionSnapshotUnavailable() }
+        try await snapshotter.restoreSnapshot(from: source, displaced: displaced)
+        Task.detached(priority: .utility) { SessionSnapshotStore.remove(displaced) }
     }
 
     private func finish(_ id: UUID, result: ActivityResult, detail: ActivityWriteDetail?) async {
@@ -252,6 +309,7 @@ public final class ActivityCenter {
         if records.count > 50 {
             let oldest = records.removeLast()
             expiredUpdate = oldest.update?.id
+            if restorable.remove(oldest.id) != nil { await snapshots?.discard(oldest.id) }
             unread.remove(oldest.id)
             expanded.remove(oldest.id)
         }

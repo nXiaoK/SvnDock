@@ -92,7 +92,8 @@ public final class AppModel {
         fileEventSource = fileEvents
         finderInbox = finderIdentity.map { FinderInboxReceiver(location: location, identity: $0) }
         store = WorkingCopyStateStore(paths: paths)
-        activity = ActivityCenter(store: store, log: log)
+        activity = ActivityCenter(store: store, log: log,
+                                  snapshotDirectory: paths.state.appendingPathComponent("Snapshots", isDirectory: true))
         self.localCommitAuthor = localCommitAuthor
         self.copyManager = copyManager
         credentials = CredentialsCoordinator(service: copyManager as? any RepositorySigningIn)
@@ -112,6 +113,7 @@ public final class AppModel {
             comparisonOptions = await store.loadComparisonOptions()
             columnWidths = await store.loadColumnWidths()
             await activity.restore()
+            Task { [activity] in await activity.purgeEarlierSnapshots() }
             let restored = await store.load(startup.copies)
             try Task.checkCancellation()
             workingCopies = restored.map(makeCopy)
@@ -135,7 +137,8 @@ public final class AppModel {
     func makeCopy(_ copy: RestoredCopy) -> WorkingCopyModel {
         let reader = makeReader(copy.registration, copy.state.snapshot?.classification.cache)
         let model = WorkingCopyModel(restored: copy, reader: reader, store: store, slots: slots,
-                                activity: activity.scope(copyID: copy.registration.id, name: copy.registration.name),
+                                activity: activity.scope(copyID: copy.registration.id, name: copy.registration.name,
+                                                         snapshotter: reader as? any WorkingCopySnapshotting),
                                 localCommitAuthor: localCommitAuthor, includesFinderStatus: badgePublisher != nil)
         model.changes.applyCommitPreferences(workspacePreferences.commit)
         model.onIssue = { [weak self, weak model] issue in
@@ -247,6 +250,33 @@ public final class AppModel {
             await activity.waitForPersistence()
         }
     }
+
+    public func canRestoreSnapshot(_ record: ActivityRecord) -> Bool {
+        guard activity.restorable.contains(record.id),
+              let copy = workingCopies.first(where: { $0.id == record.copyID }) else { return false }
+        // Swapping a parent tree would also replace a registered working copy nested inside it.
+        let prefix = copy.localPath.hasSuffix("/") ? copy.localPath : copy.localPath + "/"
+        guard !workingCopies.contains(where: { $0.id != copy.id && $0.localPath.hasPrefix(prefix) }) else { return false }
+        return copy.isManaged && copy.operation == nil
+    }
+
+    @discardableResult
+    public func restoreSnapshot(_ record: ActivityRecord) -> Task<Void, Never>? {
+        guard canRestoreSnapshot(record), let copy = workingCopies.first(where: { $0.id == record.copyID }) else { return nil }
+        select(copy.id)
+        activity.pinSnapshot(record.id)
+        guard let task = copy.restoreSnapshot(before: record.id) else {
+            activity.unpinSnapshot(record.id)
+            return nil
+        }
+        return Task { [activity] in
+            await task.value
+            activity.unpinSnapshot(record.id)
+        }
+    }
+
+    /// Clones exist only for the running process; quitting removes them.
+    public func discardSessionSnapshots() async { await activity.discardSnapshots() }
 
     public func openUpdateResult(_ record: ActivityRecord) {
         guard let report = record.update, let copy = workingCopies.first(where: { $0.id == record.copyID }) else { return }

@@ -26,6 +26,9 @@ public struct TreeConflictSnapshot: Sendable {
     public let description: ConflictDescription
     public let isPresent: Bool
     public let isScheduledAddition: Bool
+    /// Unversioned local content occupies the path an update added. Marking the working state
+    /// resolved would schedule the incoming node for deletion in the next commit.
+    public let isLocalObstruction: Bool
     public var allowsIncomingDeletion: Bool { removableFile != nil }
     let entry: StatusEntry
     let removableFile: ConflictFileObservation?
@@ -118,7 +121,11 @@ extension WorkingCopyEngine {
         } else {
             removable = nil
         }
+        let kind = metadata.st_mode & S_IFMT
+        let obstruction = description.kinds == [.tree] && present && (kind == S_IFREG || kind == S_IFDIR)
+            && entry.status == .deleted && source?.reason == "unversioned" && source?.action == "add"
+            && (source?.operation == "update" || source?.operation == "switch")
         return .init(description: description, isPresent: present, isScheduledAddition: entry.status == .added,
-                     entry: entry, removableFile: removable)
+                     isLocalObstruction: obstruction, entry: entry, removableFile: removable)
     }
 }

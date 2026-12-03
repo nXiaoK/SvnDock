@@ -77,6 +77,36 @@ struct OtherConflictWindowTests {
         #expect(copy.changes.sections.contains { $0.rows.contains { $0.path == ChangePath(path) && $0.status == .added } })
     }
 
+    @Test(arguments: WindowSnapshot.testDarkModes)
+    func capturesAndResolvesLocalObstruction(dark: Bool) async throws {
+        let path = "docs/page9.md"
+        let fixture = try await Sandbox().fixture(.incoming)
+        let file = fixture.workingCopy.appendingPathComponent(path)
+        try Data("local page\n".utf8).write(to: file)
+        let app = try await appWithFixtures([fixture])
+        let copy = try #require(app.selected)
+        await copy.update()?.value
+        copy.showConflict(.init(path))
+        await copy.conflict.waitForDescription()
+        copy.openConflictResolution()
+        await copy.merge.waitForContent()
+        let model = copy.merge
+        guard case .tree(let tree) = model.otherConflict else {
+            Issue.record("Expected a tree conflict")
+            return
+        }
+        #expect(tree.isLocalObstruction)
+        #expect(tree.choices == [.keepLocalOverIncoming])
+        model.chooseTree(.keepWorking)
+        #expect(!copy.canSaveConflict)
+        model.chooseTree(.keepLocalOverIncoming)
+        try await captureOtherConflict("conflict-tree-obstruction", copy: copy, dark: dark)
+        await copy.saveConflict()?.value
+        #expect(try String(contentsOf: file, encoding: .utf8) == "local page\n")
+        #expect(!copy.changes.isConflicted(ChangePath(path)))
+        #expect(copy.changes.sections.contains { $0.rows.contains { $0.path == ChangePath(path) && $0.status == .modified } })
+    }
+
     private func openOtherConflict(at path: String) async throws -> (Fixture, WorkingCopyModel) {
         let fixture = try await Sandbox().fixture(.conflicts)
         let app = try await appWithFixtures([fixture])

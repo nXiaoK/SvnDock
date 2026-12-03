@@ -465,8 +465,7 @@ public final class MergeModel {
     }
 
     public func chooseTree(_ choice: TreeConflictChoice) {
-        guard isEditable, case .tree(let tree) = otherConflict,
-              choice != .takeIncomingDeletion || tree.allowsIncomingDeletion else { return }
+        guard isEditable, case .tree(let tree) = otherConflict, tree.choices.contains(choice) else { return }
         treeChoice = choice
     }
 
@@ -539,7 +538,12 @@ public final class MergeModel {
             choice = .propertyConflict(properties, edits: edits)
         case .tree(let tree):
             guard let treeChoice else { throw MergeLoadError.unavailable }
-            choice = .tree(tree, treeChoice == .keepWorking ? .keepWorking : .acceptIncomingDeletion)
+            let strategy: ConflictResolution.TreeStrategy = switch treeChoice {
+            case .keepWorking: .keepWorking
+            case .takeIncomingDeletion: .acceptIncomingDeletion
+            case .keepLocalOverIncoming: .keepLocalOverIncoming
+            }
+            choice = .tree(tree, strategy)
         case .combined:
             throw MergeLoadError.unavailable
         }

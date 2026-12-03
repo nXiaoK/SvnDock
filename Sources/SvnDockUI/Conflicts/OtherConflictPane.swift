@@ -110,13 +110,20 @@ struct OtherConflictPane: View {
 
     private func treeOptions(_ tree: OtherConflictContent.Tree) -> some View {
         VStack(alignment: .leading, spacing: DesignMetrics.normal) {
-            treeOption(.keepWorking, title: "保留当前工作状态",
-                       consequence: tree.isScheduledAddition
-                       ? "文件留在此路径，并保留重新加入仓库的本地记录。"
-                       : (tree.isPresent ? "保留此路径下的本地内容和现有的 SVN 变更。" : "此路径保持缺失，清除 SVN 的冲突标记。"))
-            if tree.allowsIncomingDeletion {
-                treeOption(.takeIncomingDeletion, title: "采用仓库的删除结果",
-                           consequence: "删除此路径下的本地文件，并取消将该文件重新加入仓库的记录。")
+            ForEach(tree.choices, id: \.self) { choice in
+                switch choice {
+                case .keepWorking:
+                    treeOption(choice, title: "保留当前工作状态",
+                               consequence: tree.isScheduledAddition
+                               ? "文件留在此路径，并保留重新加入仓库的本地记录。"
+                               : (tree.isPresent ? "保留此路径下的本地内容和现有的 SVN 变更。" : "此路径保持缺失，清除 SVN 的冲突标记。"))
+                case .takeIncomingDeletion:
+                    treeOption(choice, title: "采用仓库的删除结果",
+                               consequence: "删除此路径下的本地文件，并取消将该文件重新加入仓库的记录。")
+                case .keepLocalOverIncoming:
+                    treeOption(choice, title: "接收仓库新增内容并保留本地文件",
+                               consequence: "仓库新增的内容放回此路径；同名的本地文件覆盖其上并显示为修改，仅本地存在的文件保持未纳管。不会在提交时删除仓库中的内容。")
+                }
             }
         }
         .accessibilityIdentifier("conflict-tree")

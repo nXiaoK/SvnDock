@@ -266,6 +266,12 @@ public final class WorkingCopyModel: Identifiable {
 
     public func dismissUpdateResult() { updateResults.show(nil) }
 
+    /// The last update report no longer describes the tree once a snapshot replaces it.
+    func forgetUpdateResult() {
+        latestUpdate = nil
+        dismissUpdateResult()
+    }
+
     private func dismissOperationDetail() {
         dismissCommitSummary()
         dismissUpdateResult()
@@ -405,7 +411,8 @@ public final class WorkingCopyModel: Identifiable {
                                 recoveryRepository: issue.recoveryRepository, perform: localEdit)
             }
             return changes.refresh()
-        case .registerCopy, .checkout, .stopManaging, .resolveConflict, .finderCommand, .archiveLegacyData:
+        case .registerCopy, .checkout, .stopManaging, .resolveConflict, .finderCommand, .archiveLegacyData,
+             .restoreSnapshot:
             return nil
         }
     }
