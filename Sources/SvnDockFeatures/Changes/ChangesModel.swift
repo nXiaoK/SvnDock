@@ -438,19 +438,42 @@ public final class ChangesModel {
     }
 
     public func revealSection(_ section: ChangeSectionKind) {
-        guard data?.sections.contains(where: { $0.kind == section }) == true else { return }
-        filterTask.cancel()
-        options.filter = ""
-        applyFilter("")
-        options.expansion[.section(section)] = true
-        sectionReveal = .init(section: section)
-        onStateChanged?()
+        guard let sectionData = data?.sections.first(where: { $0.kind == section }) else { return }
+        let targetNode: ChangeNodeID
+        if section.allowsCommit {
+            let groupedPaths = options.groups.reduce(into: Set<ChangePath>()) { $0.formUnion($1.paths) }
+            let hasUngrouped = sectionData.rows.contains { !groupedPaths.contains($0.path) }
+            if !hasUngrouped,
+               let group = options.groups.first(where: { group in sectionData.rows.contains { group.paths.contains($0.path) } }) {
+                targetNode = .group(group.id)
+            } else {
+                targetNode = .section(section)
+            }
+        } else {
+            targetNode = .section(section)
+        }
+        revealNode(targetNode, section: section)
     }
 
     func revealFinderSelection() {
+        if let group = options.groups.first(where: { group in
+            selection.contains { canMoveToGroup($0) && group.paths.contains($0) }
+        }) {
+            revealNode(.group(group.id), section: .changes)
+            return
+        }
         if let section = data?.sections.first(where: { section in section.rows.contains { selection.contains($0.path) } }) {
             revealSection(section.kind)
         }
+    }
+
+    private func revealNode(_ node: ChangeNodeID, section: ChangeSectionKind) {
+        filterTask.cancel()
+        options.filter = ""
+        applyFilter("")
+        options.expansion[node] = true
+        sectionReveal = .init(section: section, node: node)
+        onStateChanged?()
     }
 
     public func didRevealSection(_ request: ChangeSectionReveal) {

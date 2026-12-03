@@ -224,7 +224,7 @@ struct ChangesOutline: NSViewRepresentable {
                 appliedSelection = selection
                 appliedExpansion = expansion
             }
-            if projection.filter.isEmpty, let sectionReveal, let item = presentation?.node(.section(sectionReveal.section)),
+            if projection.filter.isEmpty, let sectionReveal, let item = presentation?.node(sectionReveal.node),
                outline.row(forItem: item) >= 0 {
                 restoreScroll(.init(node: item.id, offset: 0))
                 model.rememberScroll(anchor)

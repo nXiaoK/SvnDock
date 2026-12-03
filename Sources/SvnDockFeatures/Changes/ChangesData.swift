@@ -76,6 +76,12 @@ public struct SelectedStatusCount: Identifiable, Equatable, Sendable {
 public struct ChangeSectionReveal: Equatable, Sendable {
     public let id = UUID()
     public let section: ChangeSectionKind
+    public let node: ChangeNodeID
+
+    public init(section: ChangeSectionKind, node: ChangeNodeID? = nil) {
+        self.section = section
+        self.node = node ?? .section(section)
+    }
 }
 
 public struct ChangeSection: Equatable, Sendable {

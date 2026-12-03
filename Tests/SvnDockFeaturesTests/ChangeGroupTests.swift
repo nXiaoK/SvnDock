@@ -150,4 +150,30 @@ struct ChangeGroupTests {
         #expect(changes.outline.node(.group(group.id)) != nil)
         #expect(changes.outline.node(.section(.unversioned)) != nil)
     }
+
+    @Test func revealActionsExpandAndTargetCustomGroupsForGroupedFiles() async throws {
+        let fixture = try await Sandbox().fixture(.eolNoise, small: true)
+        let app = try await writeFixtureApp([fixture])
+        let copy = try #require(app.selected)
+        let changes = copy.changes
+
+        let lineEndingPaths = Set((changes.sections.first { $0.kind == .lineEndings }?.rows ?? []).map(\.path))
+        #expect(!lineEndingPaths.isEmpty)
+        let group = try #require(changes.createGroup(named: "全部换行符"))
+        await changes.movePaths(lineEndingPaths, toGroup: group.id)?.value
+
+        // Collapse the group and reveal via Finder selection.
+        changes.setExpanded(.group(group.id), to: false)
+        let sample = try #require(lineEndingPaths.first)
+        changes.setSelection([sample])
+        changes.revealFinderSelection()
+        #expect(changes.expansion[.group(group.id)] == true)
+        #expect(changes.pendingSectionReveal?.node == .group(group.id))
+
+        // Collapse again and reveal the lineEndings section from Overview when all line-ending files are grouped.
+        changes.setExpanded(.group(group.id), to: false)
+        changes.revealSection(.lineEndings)
+        #expect(changes.expansion[.group(group.id)] == true)
+        #expect(changes.pendingSectionReveal?.node == .group(group.id))
+    }
 }
