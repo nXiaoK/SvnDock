@@ -143,7 +143,7 @@ struct BackgroundWorkspaceTests {
         login.status = .requiresApproval
         systems.refresh()
         let raster = try await captureSettings(.general, fixture: fixture, systems: systems, dark: dark, name: "settings-general")
-        #expect(raster.switchDirections(startingAt: 101) == [1, 1, 1, 1])
+        #expect(raster.switchDirections(startingAt: 101) == [1, 1, 1, 1, 1])
     }
 
     @Test(arguments: WindowSnapshot.testDarkModes)

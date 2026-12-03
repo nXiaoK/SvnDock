@@ -8,6 +8,8 @@ struct MainWindow: View {
     @Environment(\.svndockTheme) private var theme
     let model: AppModel
     var restoresColumns = false
+    var softwareUpdate: SoftwareUpdateModel?
+    var openSoftwareUpdate: (@MainActor () -> Void)?
     var openTerminal: @MainActor (String) -> Bool = TerminalCertificateGuide.open
     @State private var visibility = NavigationSplitViewVisibility.all
     @State private var outlineFocusedCopyID: UUID?
@@ -247,6 +249,19 @@ struct MainWindow: View {
                 .accessibilityIdentifier("toolbar-commit")
         }
         ToolbarItemGroup(placement: .primaryAction) {
+            if let update = softwareUpdate?.availableUpdate, let openSoftwareUpdate {
+                Button(action: openSoftwareUpdate) {
+                    let ready: Bool = {
+                        if case .readyToRestart = softwareUpdate?.installPhase { return true }
+                        return false
+                    }()
+                    Label(ready ? "重启更新 \(update.version)" : "新版本 \(update.version)",
+                          systemImage: ready ? "arrow.clockwise.circle.fill" : "arrow.down.circle")
+                        .labelStyle(.titleAndIcon)
+                }
+                .help("打开软件更新窗口")
+                .accessibilityIdentifier("toolbar-software-update")
+            }
             Button { model.selected?.requestRefresh() } label: { DesignIcon("arrow.clockwise", label: WorkspaceCopy.refresh) }
                 .disabled(model.selected == nil)
             activityButton
@@ -413,6 +428,7 @@ public struct SvnDockScene: Scene {
     private let model: AppModel
     @Environment(\.openWindow) private var openWindow
     @State private var mergeWindows = MergeWindows()
+    @State private var softwareUpdate = SoftwareUpdateModel()
     @State private var showsFirstRunGuide = false
 
     public init(lifecycle: SvnDockLifecycle) {
@@ -422,10 +438,15 @@ public struct SvnDockScene: Scene {
 
     public var body: some Scene {
         Window(WorkspaceCopy.productName, id: "main") {
-            MainWindow(model: model, restoresColumns: true)
+            MainWindow(model: model, restoresColumns: true, softwareUpdate: softwareUpdate,
+                       openSoftwareUpdate: showSoftwareUpdate)
                 .onAppear { [openWindow] in lifecycle.bindMainWindow { openWindow(id: "main") } }
                 .onChange(of: model.loadState, initial: true) {
                     if model.claimFirstRunGuide() { showsFirstRunGuide = true }
+                }
+                .task(id: model.loadState == .ready && model.workspacePreferences.automaticallyChecksForUpdates) {
+                    guard model.loadState == .ready, model.workspacePreferences.automaticallyChecksForUpdates else { return }
+                    await softwareUpdate.checkAutomaticallyIfNeeded(enabled: true)
                 }
                 .sheet(isPresented: $showsFirstRunGuide) {
                     FirstRunGuide(systemSettings: lifecycle.systemSettings) { showsFirstRunGuide = false }
@@ -454,8 +475,19 @@ public struct SvnDockScene: Scene {
         }
         .menuBarExtraStyle(.window)
         Window("软件更新", id: SoftwareUpdateView.windowID) {
-            SoftwareUpdateView()
-                .designTheme(model.workspacePreferences)
+            SoftwareUpdateView(
+                model: softwareUpdate,
+                automaticallyChecks: Binding(
+                    get: { model.workspacePreferences.automaticallyChecksForUpdates },
+                    set: { value in
+                        var preferences = model.workspacePreferences
+                        preferences.automaticallyChecksForUpdates = value
+                        model.setWorkspacePreferences(preferences)
+                    }
+                ),
+                hasRunningOperations: model.activity.hasRunningOperations
+            )
+            .designTheme(model.workspacePreferences)
         }
         .windowResizability(.contentSize)
         .defaultPosition(.center)
