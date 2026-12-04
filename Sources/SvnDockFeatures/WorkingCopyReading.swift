@@ -220,8 +220,9 @@ extension EngineReader {
                                             comparisonDirectory: comparisonDirectory, events: events)
     }
 
-    func listRemoteChildren() async throws -> (entries: [SVNListEntry], checkedOut: Set<String>) {
-        try await workingCopyEngine().listRemoteChildren()
+    func listRemoteChildren(at subpath: String?) async throws
+        -> (entries: [SVNListEntry], checkedOut: Set<String>, partial: Set<String>) {
+        try await workingCopyEngine().listRemoteChildren(at: subpath)
     }
 
     func updateSparseChildren(include: [String], exclude: [String],

@@ -6,30 +6,58 @@ extension WorkingCopyEngine {
         try await client.checkout(request, events: events)
     }
 
-    public func listRemoteChildren() async throws -> (entries: [SVNListEntry], checkedOut: Set<String>) {
-        try await lane.withRead {
+    public func listRemoteChildren(at subpath: String? = nil) async throws
+        -> (entries: [SVNListEntry], checkedOut: Set<String>, partial: Set<String>) {
+        let validatedSubpath: String?
+        if let subpath, !subpath.isEmpty {
+            validatedSubpath = try SVNCheckout.validatedChildNames([subpath]).first
+        } else {
+            validatedSubpath = nil
+        }
+        return try await lane.withRead {
             let info = try await self.validateRoot()
-            guard let url = info.url else { throw SvnError(kind: .pathNotFound) }
-            let entries = try await self.client.listChildren(at: url, revision: .head)
-            let localInfos = try await self.client.immediateChildrenInfo(in: self.copy)
-            let root = Self.physicalPath(self.copy.localPath) + "/"
-            let rawRoot = self.copy.localPath.standardizedFileURL.path + "/"
-            var checkedOut: Set<String> = []
-            for item in localInfos {
-                if item.depth?.lowercased() == "exclude" { continue }
-                let relative: String
-                if item.path.hasPrefix(root) {
-                    relative = String(item.path.dropFirst(root.count))
-                } else if item.path.hasPrefix(rawRoot) {
-                    relative = String(item.path.dropFirst(rawRoot.count))
-                } else {
-                    relative = item.path
-                }
-                if !relative.isEmpty, relative != ".", !relative.contains("/") {
-                    checkedOut.insert(relative)
+            guard var url = info.url else { throw SvnError(kind: .pathNotFound) }
+            if let validatedSubpath {
+                for segment in validatedSubpath.split(separator: "/") {
+                    url = url.appendingPathComponent(String(segment), isDirectory: true)
                 }
             }
-            return (entries, checkedOut)
+            let entries = try await self.client.listChildren(at: url, revision: .head)
+            let localDir = validatedSubpath.map { self.copy.localPath.appendingPathComponent($0) } ?? self.copy.localPath
+            var checkedOut: Set<String> = []
+            var partial: Set<String> = []
+            if FileManager.default.fileExists(atPath: localDir.path) {
+                let localInfos = try await self.client.immediateChildrenInfo(in: self.copy, at: validatedSubpath)
+                let root = Self.physicalPath(self.copy.localPath) + "/"
+                let rawRoot = self.copy.localPath.standardizedFileURL.path + "/"
+                let prefix = validatedSubpath.map { $0 + "/" } ?? ""
+                for item in localInfos {
+                    let depth = item.depth?.lowercased()
+                    if depth == "exclude" { continue }
+                    let relative: String
+                    if item.path.hasPrefix(root) {
+                        relative = String(item.path.dropFirst(root.count))
+                    } else if item.path.hasPrefix(rawRoot) {
+                        relative = String(item.path.dropFirst(rawRoot.count))
+                    } else {
+                        relative = item.path
+                    }
+                    guard !relative.isEmpty, relative != ".", relative != validatedSubpath else { continue }
+                    if !prefix.isEmpty {
+                        guard relative.hasPrefix(prefix) else { continue }
+                        let remainder = relative.dropFirst(prefix.count)
+                        guard !remainder.isEmpty, !remainder.contains("/") else { continue }
+                    } else if relative.contains("/") {
+                        continue
+                    }
+                    if item.kind == .directory, let depth, depth != "infinity" {
+                        partial.insert(relative)
+                    } else {
+                        checkedOut.insert(relative)
+                    }
+                }
+            }
+            return (entries, checkedOut, partial)
         }
     }
 

@@ -129,7 +129,14 @@ struct CheckoutSheet: View {
                     Text("选择要检出的子项目（不勾选则按上方深度检出）")
                         .font(DesignType.secondary)
                         .foregroundStyle(.secondary)
-                    SparseChildChecklistView(items: loadedChildren, selected: $selectedChildren, checkedOut: nil)
+                    SparseChildChecklistView(
+                        items: loadedChildren,
+                        selected: $selectedChildren,
+                        checkedOut: nil,
+                        onLoadChildren: { subpath in
+                            try await model.listRepositoryChildren(at: address, subpath: subpath, revision: revision)
+                        }
+                    )
                 }
             }
             HStack(spacing: DesignMetrics.small) {

@@ -44,9 +44,13 @@ struct SparseCheckoutTests {
     }
 
     @Test func rejectsInvalidSparseChildNames() throws {
-        #expect(try SVNCheckout.validatedChildNames(["A", "B", "A", "JGBAPPKpbxt XC", "zzxs验收测试版本"])
-                == ["A", "B", "JGBAPPKpbxt XC", "zzxs验收测试版本"])
-        for invalid in ["", ".", "..", "a/b", "/abs", "bad\0name", "bad\nname"] {
+        #expect(try SVNCheckout.validatedChildNames(["A", "B", "A", "JGBAPPKpbxt XC", "trunk/sourcecode/zzxs验收测试版本"])
+                == ["A", "B", "JGBAPPKpbxt XC", "trunk/sourcecode/zzxs验收测试版本"])
+        #expect(SVNCheckout.collapsedPaths(["trunk", "trunk/sourcecode/AppA", "branches/v1"])
+                == ["trunk", "branches/v1"])
+        #expect(SVNCheckout.ancestorLevels(for: ["trunk/sourcecode/AppA", "trunk/sourcecode/AppB", "branches/v1/Other"])
+                == [["branches", "trunk"], ["branches/v1", "trunk/sourcecode"]])
+        for invalid in ["", ".", "..", "a/../b", "a/./b", "a//b", "/abs", "a/", "bad\0name", "bad\nname"] {
             #expect(throws: SVNCommandBuilderError.self) {
                 _ = try SVNCheckout.validatedChildNames([invalid])
             }
@@ -173,5 +177,73 @@ struct SparseCheckoutTests {
         }
         #expect(FileManager.default.fileExists(atPath: ignoredFile.path))
         try FileManager.default.removeItem(at: ignoredFile)
+    }
+
+    @Test func nestedSparseCheckoutPullsOnlySelectedSubtreesAndListsRecursively() async throws {
+        let fixture = try await Sandbox().fixture(.incoming)
+        let client = try makeClient(fixture.sandbox, log: DefaultSvnLog(directory: fixture.sandbox.paths.logs))
+
+        let seedDir = fixture.sandbox.root.appendingPathComponent("nested-seed")
+        _ = try await WorkingCopyEngine.checkout(.init(repository: fixture.repository, destination: seedDir), client: client)
+        let seedEngine = WorkingCopyEngine(root: seedDir, id: UUID(), client: client)
+        let subtrees = [
+            "trunk/sourcecode/AppA",
+            "trunk/sourcecode/AppB",
+            "trunk/sourcecode/AppExcluded",
+            "branches/v1/Other"
+        ]
+        var addedDirs = Set<String>()
+        var seedPaths: [RelativePath] = []
+        for subtree in subtrees {
+            let dir = seedDir.appendingPathComponent(subtree, isDirectory: true)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try Data("nested-\(subtree)\n".utf8).write(to: dir.appendingPathComponent("code.txt"))
+            var walk = ""
+            for segment in subtree.split(separator: "/") {
+                walk = walk.isEmpty ? String(segment) : "\(walk)/\(segment)"
+                if addedDirs.insert(walk).inserted {
+                    seedPaths.append(try RelativePath(walk))
+                }
+            }
+            seedPaths.append(try RelativePath("\(subtree)/code.txt"))
+        }
+        try await seedEngine.add(seedPaths)
+        let seedOutcome = await seedEngine.commit(CommitRequest(
+            paths: seedPaths,
+            message: "Add nested directory layout",
+            author: "tester"
+        ))
+        if case .committed = seedOutcome { } else {
+            Issue.record("Expected nested seed commit to succeed, got \(seedOutcome)")
+        }
+
+        // Sparse checkout only deep subtree trunk/sourcecode/AppA.
+        let sparseRoot = fixture.sandbox.root.appendingPathComponent("nested-sparse")
+        let checkedOutRoot = try await WorkingCopyEngine.checkout(
+            .init(repository: fixture.repository, destination: sparseRoot, selectedChildren: ["trunk/sourcecode/AppA"]),
+            client: client
+        )
+        #expect(FileManager.default.fileExists(atPath: checkedOutRoot.appendingPathComponent("trunk/sourcecode/AppA/code.txt").path))
+        #expect(!FileManager.default.fileExists(atPath: checkedOutRoot.appendingPathComponent("trunk/sourcecode/AppB").path))
+        #expect(!FileManager.default.fileExists(atPath: checkedOutRoot.appendingPathComponent("trunk/sourcecode/AppExcluded").path))
+        #expect(!FileManager.default.fileExists(atPath: checkedOutRoot.appendingPathComponent("branches").path))
+
+        // Recursive remote listing accurately reports partial ancestors and checked-out leaf.
+        let sparseEngine = WorkingCopyEngine(root: checkedOutRoot, id: UUID(), client: client)
+        let rootListing = try await sparseEngine.listRemoteChildren()
+        #expect(rootListing.partial.contains("trunk"))
+        #expect(!rootListing.checkedOut.contains("branches"))
+
+        let trunkListing = try await sparseEngine.listRemoteChildren(at: "trunk")
+        #expect(trunkListing.entries.map(\.name).contains("sourcecode"))
+        #expect(trunkListing.partial.contains("trunk/sourcecode"))
+
+        let sourceListing = try await sparseEngine.listRemoteChildren(at: "trunk/sourcecode")
+        #expect(sourceListing.checkedOut == ["trunk/sourcecode/AppA"])
+
+        // Dynamically include AppB and exclude AppA at nested depth.
+        _ = try await sparseEngine.updateSparseChildren(include: ["trunk/sourcecode/AppB"], exclude: ["trunk/sourcecode/AppA"])
+        #expect(FileManager.default.fileExists(atPath: checkedOutRoot.appendingPathComponent("trunk/sourcecode/AppB/code.txt").path))
+        #expect(!FileManager.default.fileExists(atPath: checkedOutRoot.appendingPathComponent("trunk/sourcecode/AppA").path))
     }
 }

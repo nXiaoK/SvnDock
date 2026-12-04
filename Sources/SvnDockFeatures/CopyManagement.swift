@@ -17,23 +17,27 @@ public enum SparseChildrenError: LocalizedError, Sendable {
 }
 
 public struct RepositoryChildItem: Identifiable, Hashable, Sendable {
-    public var id: String { name }
+    public var id: String { path }
+    public let path: String
     public let name: String
     public let isDirectory: Bool
     public let revision: Int?
     public let author: String?
     public let date: Date?
 
-    init(_ entry: SVNListEntry) {
+    init(_ entry: SVNListEntry, parentPath: String? = nil) {
         name = entry.name
+        path = if let parentPath, !parentPath.isEmpty { "\(parentPath)/\(entry.name)" } else { entry.name }
         isDirectory = entry.kind == .directory
         revision = entry.revision
         author = entry.author
         date = entry.date
     }
 
-    public init(name: String, isDirectory: Bool, revision: Int? = nil, author: String? = nil, date: Date? = nil) {
+    public init(name: String, path: String? = nil, isDirectory: Bool,
+                revision: Int? = nil, author: String? = nil, date: Date? = nil) {
         self.name = name
+        self.path = path ?? name
         self.isDirectory = isDirectory
         self.revision = revision
         self.author = author
@@ -121,14 +125,27 @@ extension AppModel {
     public var canManageCopies: Bool { loadState == .ready && copyManager != nil }
     public var canCheckout: Bool { canManageCopies && checkoutWrite.progress == nil }
 
-    public func listRepositoryChildren(at address: String, revision: Int? = nil) async throws -> [RepositoryChildItem] {
+    public func listRepositoryChildren(at address: String, subpath: String? = nil,
+                                       revision: Int? = nil) async throws -> [RepositoryChildItem] {
         guard let copyManager else { throw SparseChildrenError.workspaceNotReady }
-        guard let repository = try? SVNCheckout.repositoryURL(from: address) else {
+        guard var repository = try? SVNCheckout.repositoryURL(from: address) else {
             throw SparseChildrenError.invalidRepositoryURL
+        }
+        let validatedSubpath: String?
+        if let subpath, !subpath.isEmpty {
+            validatedSubpath = try SVNCheckout.validatedChildNames([subpath]).first
+            if let validatedSubpath {
+                for segment in validatedSubpath.split(separator: "/") {
+                    repository = repository.appendingPathComponent(String(segment), isDirectory: true)
+                }
+            }
+        } else {
+            validatedSubpath = nil
         }
         let spec: RevisionSpec = revision.map(RevisionSpec.number) ?? .head
         do {
-            return try await copyManager.listChildren(at: repository, revision: spec).map(RepositoryChildItem.init)
+            return try await copyManager.listChildren(at: repository, revision: spec)
+                .map { RepositoryChildItem($0, parentPath: validatedSubpath) }
         } catch {
             if let issue = CopyIssue(error: error, action: .checkout,
                                      recoveryRepository: RepositoryDisplay.withoutUserInfo(repository)) {

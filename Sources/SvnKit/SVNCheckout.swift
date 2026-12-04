@@ -73,8 +73,21 @@ public struct SVNCheckout: Sendable {
         guard result.succeeded else { throw SVNCheckoutError.commandFailed(result.standardErrorString) }
         try Task.checkCancellation()
         if !children.isEmpty {
+            let collapsed = Self.collapsedPaths(children)
+            for level in Self.ancestorLevels(for: collapsed) {
+                let ancestorArgs = ["update", "--non-interactive", "--ignore-externals", "--set-depth", "empty",
+                                    "--revision", revision.commandLineValue, "--"] + level.map(Self.pegEscaped)
+                let ancestorResult = try await runner.run(ProcessInvocation(executableURL: executableURL,
+                    arguments: ancestorArgs,
+                    currentDirectoryURL: stage,
+                    environment: ["LC_ALL": "en_US.UTF-8", "LANG": "en_US.UTF-8"],
+                    outputRetention: .standardError), onOutput: { observer.consume($0) })
+                observer.finish()
+                guard ancestorResult.succeeded else { throw SVNCheckoutError.commandFailed(ancestorResult.standardErrorString) }
+                try Task.checkCancellation()
+            }
             let updateArgs = ["update", "--non-interactive", "--ignore-externals", "--set-depth", "infinity",
-                              "--revision", revision.commandLineValue, "--"] + children.map(Self.pegEscaped)
+                              "--revision", revision.commandLineValue, "--"] + collapsed.map(Self.pegEscaped)
             let updateResult = try await runner.run(ProcessInvocation(executableURL: executableURL,
                 arguments: updateArgs,
                 currentDirectoryURL: stage,
@@ -103,9 +116,13 @@ public struct SVNCheckout: Sendable {
         var seen = Set<String>()
         var result: [String] = []
         for raw in names {
-            guard !raw.isEmpty, raw != ".", raw != "..",
-                  !raw.contains("/"), !raw.contains("\0"),
+            guard !raw.isEmpty, !raw.hasPrefix("/"), !raw.hasSuffix("/"),
+                  !raw.contains("\0"),
                   raw.rangeOfCharacter(from: .controlCharacters) == nil else {
+                throw SVNCommandBuilderError.invalidArgument("invalid child name")
+            }
+            let segments = raw.split(separator: "/", omittingEmptySubsequences: false)
+            guard !segments.isEmpty, segments.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else {
                 throw SVNCommandBuilderError.invalidArgument("invalid child name")
             }
             if seen.insert(raw).inserted {
@@ -113,6 +130,41 @@ public struct SVNCheckout: Sendable {
             }
         }
         return result
+    }
+
+    /// Removes paths that are already covered by a selected ancestor directory.
+    public static func collapsedPaths(_ paths: [String]) -> [String] {
+        let sorted = paths.sorted { a, b in
+            let depthA = a.split(separator: "/").count
+            let depthB = b.split(separator: "/").count
+            return depthA != depthB ? depthA < depthB : a < b
+        }
+        var kept: [String] = []
+        for path in sorted {
+            let covered = kept.contains { ancestor in
+                path == ancestor || path.hasPrefix(ancestor + "/")
+            }
+            if !covered { kept.append(path) }
+        }
+        return kept
+    }
+
+    /// Returns intermediate parent directories grouped from shallowest to deepest.
+    public static func ancestorLevels(for paths: [String]) -> [[String]] {
+        let targetSet = Set(paths)
+        var byDepth: [Int: Set<String>] = [:]
+        for path in paths {
+            let parts = path.split(separator: "/")
+            guard parts.count > 1 else { continue }
+            var current = ""
+            for depth in 0..<(parts.count - 1) {
+                current = current.isEmpty ? String(parts[depth]) : current + "/" + parts[depth]
+                if !targetSet.contains(current) {
+                    byDepth[depth + 1, default: []].insert(current)
+                }
+            }
+        }
+        return byDepth.keys.sorted().map { byDepth[$0]!.sorted() }
     }
 
     static func pegEscaped(_ name: String) -> String {
