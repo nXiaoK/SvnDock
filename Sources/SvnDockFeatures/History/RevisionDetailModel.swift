@@ -124,6 +124,10 @@ public final class RevisionDetailModel {
         if value.isFinite, value > 0 { filesHeight = value }
     }
 
+    public func resetFilesHeight() {
+        filesHeight = nil
+    }
+
     public func setFileGroup(_ id: RevisionFileNode.ID, expanded: Bool) {
         if expanded { collapsedGroups.remove(id) }
         else { collapsedGroups.insert(id) }

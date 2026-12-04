@@ -21,7 +21,6 @@ struct CommitComposer: View {
     var didFocus: ((UUID) -> Void)?
     var commit: () -> Void
 
-    @GestureState private var dragOffset: CGFloat = 0
     @State private var editorFocused = false
 
     var body: some View {
@@ -65,7 +64,7 @@ struct CommitComposer: View {
                     .accessibilityHidden(true)
             }
         }
-        .frame(height: clamped(editorHeight - dragOffset))
+        .frame(height: clamped(editorHeight))
         .background(fill, in: .rect(cornerRadius: radius))
         .clipShape(.rect(cornerRadius: radius))
         .overlay {
@@ -117,23 +116,23 @@ struct CommitComposer: View {
     }
 
     private func grabber(_ resize: @escaping (CGFloat) -> Void) -> some View {
-        Capsule().fill(DesignColor.separator)
-            .frame(width: DesignMetrics.composerGrabberWidth, height: DesignMetrics.composerGrabberHeight)
-            .frame(maxWidth: .infinity)
-            .frame(height: DesignMetrics.medium)
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
-                .updating($dragOffset) { value, offset, _ in offset = value.translation.height }
-                .onEnded { resize(clamped(editorHeight - $0.translation.height)) })
-            .accessibilityLabel("提交区高度")
-            .accessibilityAdjustableAction { direction in
-                switch direction {
-                case .increment: resize(clamped(editorHeight + DesignMetrics.large))
-                case .decrement: resize(clamped(editorHeight - DesignMetrics.large))
-                @unknown default: break
-                }
+        VerticalResizeHandle(
+            currentValue: { editorHeight },
+            onDrag: { start, deltaDown in
+                resize(clamped(start - deltaDown))
             }
-            .help("拖动调整提交区高度")
+        )
+        .frame(maxWidth: .infinity)
+        .frame(height: DesignMetrics.medium)
+        .accessibilityLabel("提交区高度")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: resize(clamped(editorHeight + DesignMetrics.large))
+            case .decrement: resize(clamped(editorHeight - DesignMetrics.large))
+            @unknown default: break
+            }
+        }
+        .help("拖动调整提交区高度")
     }
 
     @ViewBuilder

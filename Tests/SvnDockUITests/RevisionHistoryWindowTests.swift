@@ -190,6 +190,29 @@ struct RevisionHistoryWindowTests {
         #expect(FileManager.default.fileExists(atPath: fixture.workingCopy.path))
     }
 
+    @Test func revisionFilesLayoutAllowsDraggingDownRegardlessOfRowCount() {
+        let twoFiles = RevisionFilesLayout(rowCount: 2, rowHeight: 28, availableHeight: 700, rememberedHeight: nil)
+        #expect(twoFiles.defaultHeight == 56)
+        #expect(twoFiles.height == 56)
+        #expect(twoFiles.maximum == 510)
+        #expect(twoFiles.clamped(twoFiles.height + 240) == 296)
+
+        let draggedTwoFiles = RevisionFilesLayout(rowCount: 2, rowHeight: 28, availableHeight: 700, rememberedHeight: 360)
+        #expect(draggedTwoFiles.height == 360)
+
+        let manyFiles = RevisionFilesLayout(rowCount: 40, rowHeight: 28, availableHeight: 700, rememberedHeight: nil)
+        #expect(manyFiles.defaultHeight == 224)
+        #expect(manyFiles.maximum == 510)
+        #expect(manyFiles.clamped(manyFiles.height + 250) == 474)
+        #expect(manyFiles.clamped(900) == 510)
+        #expect(manyFiles.clamped(10) == 56)
+
+        let tinyPane = RevisionFilesLayout(rowCount: 2, rowHeight: 28, availableHeight: 210, rememberedHeight: nil)
+        #expect(tinyPane.minimum <= tinyPane.maximum)
+        #expect(tinyPane.height >= tinyPane.minimum)
+        #expect(tinyPane.height <= tinyPane.maximum)
+    }
+
     private func open(_ revision: Int, in copy: WorkingCopyModel, list: WindowSnapshot, detail: WindowSnapshot) async throws
         -> (Duration, AlignedTextGridView, RevisionPathsTable) {
         let heartbeat = MainActorHeartbeat()

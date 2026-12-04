@@ -212,3 +212,105 @@ struct Footer: View {
         .frame(maxWidth: .infinity)
     }
 }
+
+struct VerticalResizeHandle: NSViewRepresentable {
+    var currentValue: () -> CGFloat
+    var onDrag: (_ startValue: CGFloat, _ deltaDown: CGFloat) -> Void
+    var onEnd: ((_ startValue: CGFloat, _ deltaDown: CGFloat) -> Void)?
+    var onReset: (() -> Void)?
+
+    func makeNSView(context: Context) -> VerticalResizeHandleView {
+        let view = VerticalResizeHandleView()
+        update(view)
+        return view
+    }
+
+    func updateNSView(_ view: VerticalResizeHandleView, context: Context) {
+        update(view)
+    }
+
+    private func update(_ view: VerticalResizeHandleView) {
+        view.currentValue = currentValue
+        view.onDrag = onDrag
+        view.onEnd = onEnd
+        view.onReset = onReset
+    }
+}
+
+final class VerticalResizeHandleView: NSView {
+    var currentValue: (() -> CGFloat)?
+    var onDrag: ((CGFloat, CGFloat) -> Void)?
+    var onEnd: ((CGFloat, CGFloat) -> Void)?
+    var onReset: (() -> Void)?
+    private var isHovered = false
+    private var isDragging = false
+
+    override var acceptsFirstResponder: Bool { false }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas { removeTrackingArea(area) }
+        addTrackingArea(NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        ))
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .resizeUpDown)
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        needsDisplay = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        let width = DesignMetrics.composerGrabberWidth
+        let height = DesignMetrics.composerGrabberHeight
+        let rect = NSRect(
+            x: (bounds.width - width) / 2,
+            y: (bounds.height - height) / 2,
+            width: width,
+            height: height
+        )
+        let alpha: CGFloat = isDragging ? 0.65 : (isHovered ? 0.48 : 0.28)
+        NSColor.secondaryLabelColor.withAlphaComponent(alpha).setFill()
+        NSBezierPath(roundedRect: rect, xRadius: height / 2, yRadius: height / 2).fill()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2, let onReset {
+            onReset()
+            return
+        }
+        guard let window else { return }
+        let startScreenY = NSEvent.mouseLocation.y
+        let startValue = currentValue?() ?? 0
+        var lastDelta: CGFloat = 0
+        isDragging = true
+        needsDisplay = true
+        NSCursor.resizeUpDown.push()
+        defer {
+            NSCursor.pop()
+            isDragging = false
+            needsDisplay = true
+        }
+        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+            if next.type == .leftMouseUp { break }
+            lastDelta = startScreenY - NSEvent.mouseLocation.y
+            onDrag?(startValue, lastDelta)
+        }
+        onEnd?(startValue, lastDelta)
+    }
+}

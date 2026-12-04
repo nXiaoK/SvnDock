@@ -26,8 +26,14 @@ struct RevisionDetailPane: View {
                                 .frame(minWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
                         }
                     } else {
-                        RevisionFilesPane(copy: copy, app: app, detailOverride: detailOverride, fillsHeight: false)
-                        fileComparePane
+                        GeometryReader { proxy in
+                            VStack(spacing: 0) {
+                                RevisionFilesPane(copy: copy, app: app, detailOverride: detailOverride,
+                                                  fillsHeight: false, availableHeight: proxy.size.height)
+                                fileComparePane
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            }
+                        }
                     }
                 }
                 .allowsHitTesting(!replacing)
@@ -159,11 +165,48 @@ struct RevisionDetailPane: View {
     }
 }
 
+struct RevisionFilesLayout {
+    static let minimumCompareHeight: CGFloat = 140
+    static let fallbackMaximumHeight: CGFloat = 480
+
+    let minimum: CGFloat
+    let maximum: CGFloat
+    let defaultHeight: CGFloat
+    let height: CGFloat
+
+    init(rowCount: Int, rowHeight: CGFloat, availableHeight: CGFloat, rememberedHeight: Double?) {
+        let chromeHeight = DesignMetrics.toolbarHeight + DesignMetrics.medium
+        let preferredMinimum = rowHeight * 2
+        let computedMaximum: CGFloat
+        if availableHeight > 0 {
+            let maxRoom = availableHeight - chromeHeight - Self.minimumCompareHeight
+            computedMaximum = max(rowHeight, maxRoom)
+        } else {
+            computedMaximum = max(preferredMinimum, Self.fallbackMaximumHeight)
+        }
+        let minBound = min(preferredMinimum, computedMaximum)
+        let maxBound = max(minBound, computedMaximum)
+        let natural = rowHeight * CGFloat(min(8, max(2, rowCount)))
+        let initial = min(maxBound, max(minBound, natural))
+        self.minimum = minBound
+        self.maximum = maxBound
+        self.defaultHeight = initial
+        let requested = rememberedHeight.map { CGFloat($0) } ?? initial
+        self.height = min(maxBound, max(minBound, requested))
+    }
+
+    func clamped(_ value: CGFloat) -> CGFloat {
+        min(maximum, max(minimum, value))
+    }
+}
+
 private struct RevisionFilesPane: View {
+    @Environment(\.svndockTheme) private var theme
     let copy: WorkingCopyModel
     let app: AppModel
     var detailOverride: RevisionDetailModel?
     var fillsHeight = false
+    var availableHeight: CGFloat = 0
     private var model: RevisionDetailModel { detailOverride ?? copy.history.detail }
 
     var body: some View {
@@ -194,10 +237,19 @@ private struct RevisionFilesPane: View {
                 if fillsHeight {
                     outline.frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    let naturalHeight = DesignMetrics.fileRowHeight * CGFloat(min(8, model.layoutFiles.rowCount))
-                    let height = min(naturalHeight, model.filesHeight ?? naturalHeight)
-                    outline.frame(height: height)
-                    RevisionFilesResizer(height: height, maximum: naturalHeight, resize: model.rememberFilesHeight)
+                    let layout = RevisionFilesLayout(
+                        rowCount: model.layoutFiles.rowCount,
+                        rowHeight: theme.fileRowHeight,
+                        availableHeight: availableHeight,
+                        rememberedHeight: model.filesHeight
+                    )
+                    outline.frame(height: layout.height)
+                    RevisionFilesResizer(
+                        layout: layout,
+                        rowHeight: theme.fileRowHeight,
+                        resize: model.rememberFilesHeight,
+                        reset: model.resetFilesHeight
+                    )
                 }
             } else {
                 Text(model.fileFilter.isEmpty ? "这个修订没有文件变更" : "没有匹配的文件")
@@ -217,37 +269,31 @@ private struct RevisionFilesPane: View {
 
 private struct RevisionFilesResizer: View {
     @Environment(\.svndockTheme) private var theme
-    let height: CGFloat
-    let maximum: CGFloat
+    let layout: RevisionFilesLayout
+    let rowHeight: CGFloat
     let resize: (Double) -> Void
-    @State private var start: CGFloat?
+    let reset: () -> Void
 
     var body: some View {
-        Capsule()
-            .fill(.secondary.opacity(0.28))
-            .frame(width: DesignMetrics.composerGrabberWidth, height: DesignMetrics.composerGrabberHeight)
-            .frame(maxWidth: .infinity)
-            .frame(height: DesignMetrics.medium)
-            .background(theme.paneChrome, ignoresSafeAreaEdges: [])
-            .overlay(alignment: .bottom) { Divider() }
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
-                .onChanged { drag in
-                    if start == nil { start = height }
-                    resize(Double(constrained((start ?? height) + drag.translation.height)))
-                }
-                .onEnded { _ in start = nil })
-            .accessibilityLabel("文件列表高度")
-            .accessibilityAdjustableAction { direction in
-                switch direction {
-                case .increment: resize(Double(constrained(height + DesignMetrics.fileRowHeight)))
-                case .decrement: resize(Double(constrained(height - DesignMetrics.fileRowHeight)))
-                @unknown default: break
-                }
+        VerticalResizeHandle(
+            currentValue: { layout.height },
+            onDrag: { start, deltaDown in
+                resize(Double(layout.clamped(start + deltaDown)))
+            },
+            onReset: reset
+        )
+        .frame(maxWidth: .infinity)
+        .frame(height: DesignMetrics.medium)
+        .background(theme.paneChrome, ignoresSafeAreaEdges: [])
+        .overlay(alignment: .bottom) { Divider() }
+        .accessibilityLabel("文件列表高度")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: resize(Double(layout.clamped(layout.height + rowHeight)))
+            case .decrement: resize(Double(layout.clamped(layout.height - rowHeight)))
+            @unknown default: break
             }
-    }
-
-    private func constrained(_ value: CGFloat) -> CGFloat {
-        min(maximum, max(min(maximum, DesignMetrics.fileRowHeight * 2), value))
+        }
+        .help("拖动调整文件列表高度，双击恢复默认")
     }
 }
