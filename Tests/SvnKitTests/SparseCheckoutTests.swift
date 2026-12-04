@@ -352,5 +352,19 @@ struct SparseCheckoutTests {
         #expect(!fullAfterExcludeRevs.contains(branchRev))
         #expect(fullAfterExcludeRevs.contains(docRev))
         #expect(fullAfterExcludeRevs.contains(uiRev))
+
+        // 6. Paging / jumping to a revision before a newer checked-out subproject existed still returns older subproject history.
+        let newerDir = seedDir.appendingPathComponent("trunk/newer-app", isDirectory: true)
+        try FileManager.default.createDirectory(at: newerDir, withIntermediateDirectories: true)
+        try Data("new\n".utf8).write(to: newerDir.appendingPathComponent("main.txt"))
+        let newerPaths = [try RelativePath("trunk/newer-app"), try RelativePath("trunk/newer-app/main.txt")]
+        try await seedEngine.add(newerPaths)
+        _ = await seedEngine.commit(CommitRequest(paths: newerPaths, message: "Create newer-app", author: "tester"))
+        _ = try await sparseEngine.updateSparseChildren(include: ["trunk/newer-app"], exclude: [])
+
+        let pagedBeforeNewer = try await sparseEngine.log(LogQuery(path: .root, limit: 50, startingRevision: uiRev))
+        let pagedRevs = Set(pagedBeforeNewer.entries.map(\.revision))
+        #expect(pagedRevs.contains(uiRev))
+        #expect(!pagedRevs.contains(branchRev))
     }
 }

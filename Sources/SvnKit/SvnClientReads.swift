@@ -130,6 +130,14 @@ extension SvnClient {
     func countRevisions(from newest: Int, through oldest: Int, in copy: WorkingCopy,
                         repositoryURL: URL? = nil, sparsePaths: [String]? = nil,
                         credentials: SvnCredentials?) async throws(SvnError) -> Int {
+        try await revisionNumbers(from: newest, through: oldest, in: copy,
+                                  repositoryURL: repositoryURL, sparsePaths: sparsePaths,
+                                  credentials: credentials).count
+    }
+
+    func revisionNumbers(from newest: Int, through oldest: Int, in copy: WorkingCopy,
+                         repositoryURL: URL? = nil, sparsePaths: [String]? = nil,
+                         credentials: SvnCredentials?) async throws(SvnError) -> [Int] {
         var arguments = ["log", "--xml", "--quiet", "--revision", "\(newest):\(oldest)", "--"]
         if let repositoryURL, let sparsePaths, !sparsePaths.isEmpty {
             let validated: [String]
@@ -145,7 +153,7 @@ extension SvnClient {
         }
         let command = invocation(arguments, directory: copy.localPath)
         let result = try await execute(command, workingCopyID: copy.id, network: true, credentials: credentials)
-        return try result.parse { try SVNXMLParser.parseLog($0).count }
+        return try result.parse { try SVNXMLParser.parseLog($0).map(\.revision) }
     }
 
     public func revisionSummary(_ number: Int, repositoryRoot: URL, in copy: WorkingCopy,

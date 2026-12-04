@@ -173,28 +173,22 @@ public actor WorkingCopyEngine {
             }
             let entries: [SVNLogEntry]
             let startsAtBase: Bool
-            do {
-                entries = try await self.client.log(
-                    query, in: self.copy, target: target,
-                    repositoryURL: sparseScope?.url, sparsePaths: sparseScope?.paths,
-                    credentials: credentials
+            if let sparseScope {
+                let result = try await self.sparseLog(
+                    query, sparseScope: sparseScope,
+                    baseRevision: info.revision, credentials: credentials
                 )
-                startsAtBase = false
-            } catch let error as SvnError where error.kind == .pathNotFound && pin == nil
-                && query.beforeRevision == nil && query.startingRevision == nil {
-                if let sparseScope, let baseRev = info.revision, baseRev > 0 {
-                    let fallback = LogQuery(path: query.path, limit: query.limit)
-                    entries = try await self.client.log(
-                        fallback, in: self.copy, repositoryURL: sparseScope.url,
-                        sparsePaths: sparseScope.paths, pegRevision: baseRev, credentials: credentials
-                    )
-                    startsAtBase = true
-                } else if query.path != .root {
+                entries = result.entries
+                startsAtBase = result.startsAtBase
+            } else {
+                do {
+                    entries = try await self.client.log(query, in: self.copy, target: target, credentials: credentials)
+                    startsAtBase = false
+                } catch let error as SvnError where error.kind == .pathNotFound && pin == nil
+                    && query.beforeRevision == nil && query.startingRevision == nil && query.path != .root {
                     let fallback = LogQuery(path: query.path, limit: query.limit)
                     entries = try await self.client.log(fallback, in: self.copy, startAtBase: true, credentials: credentials)
                     startsAtBase = true
-                } else {
-                    throw error
                 }
             }
             let candidate = entries.last?.revision
@@ -211,10 +205,24 @@ public actor WorkingCopyEngine {
             if let sparseTargets = try await self.sparseCheckedOutTargets(rootInfo: info) {
                 if sparseTargets.isEmpty { return 0 }
                 guard let url = info.url else { throw SvnError(kind: .notAWorkingCopy) }
-                return try await self.client.countRevisions(
-                    from: newest, through: base + 1, in: self.copy,
-                    repositoryURL: url, sparsePaths: sparseTargets, credentials: credentials
-                )
+                do {
+                    return try await self.client.countRevisions(
+                        from: newest, through: base + 1, in: self.copy,
+                        repositoryURL: url, sparsePaths: sparseTargets, credentials: credentials
+                    )
+                } catch let error as SvnError where error.kind == .pathNotFound {
+                    var seen: Set<Int> = []
+                    for path in sparseTargets {
+                        try Task.checkCancellation()
+                        if let revisions = try? await self.client.revisionNumbers(
+                            from: newest, through: base + 1, in: self.copy,
+                            repositoryURL: url, sparsePaths: [path], credentials: credentials
+                        ) {
+                            seen.formUnion(revisions)
+                        }
+                    }
+                    return seen.count
+                }
             }
             return try await self.client.countRevisions(from: newest, through: base + 1, in: self.copy,
                                                         credentials: credentials)

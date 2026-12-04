@@ -180,6 +180,56 @@ extension WorkingCopyEngine {
         return path
     }
 
+    /// Queries `svn log` for multiple sparse relative paths under `sparseScope.url`.
+    /// Fast path runs a single `svn log URL@REV path1 path2 ...` call; if any path does
+    /// not exist at the requested revision range (e.g. paging or searching before a
+    /// newer subproject was created), falls back to per-path queries and merges results.
+    func sparseLog(
+        _ query: LogQuery,
+        earliestRevision: Int? = nil,
+        sparseScope: (url: URL, paths: [String]),
+        pegRevision: Int? = nil,
+        baseRevision: Int?,
+        credentials: SvnCredentials?
+    ) async throws -> (entries: [SVNLogEntry], startsAtBase: Bool) {
+        do {
+            let entries = try await client.log(
+                query, in: copy, earliestRevision: earliestRevision,
+                repositoryURL: sparseScope.url, sparsePaths: sparseScope.paths,
+                pegRevision: pegRevision, credentials: credentials
+            )
+            return (entries, pegRevision != nil)
+        } catch let error where error.kind == .pathNotFound {
+            var byRevision: [Int: SVNLogEntry] = [:]
+            var startsAtBase = pegRevision != nil
+            for path in sparseScope.paths {
+                try Task.checkCancellation()
+                do {
+                    let entries = try await client.log(
+                        query, in: copy, earliestRevision: earliestRevision,
+                        repositoryURL: sparseScope.url, sparsePaths: [path],
+                        pegRevision: pegRevision, credentials: credentials
+                    )
+                    for entry in entries { byRevision[entry.revision] = entry }
+                } catch let pathError where pathError.kind == .pathNotFound {
+                    if pegRevision == nil, query.beforeRevision == nil, query.startingRevision == nil,
+                       let baseRevision, baseRevision > 0 {
+                        if let entries = try? await client.log(
+                            query, in: copy, earliestRevision: earliestRevision,
+                            repositoryURL: sparseScope.url, sparsePaths: [path],
+                            pegRevision: baseRevision, credentials: credentials
+                        ) {
+                            startsAtBase = true
+                            for entry in entries { byRevision[entry.revision] = entry }
+                        }
+                    }
+                }
+            }
+            let merged = byRevision.values.sorted { $0.revision > $1.revision }
+            return (Array(merged.prefix(query.limit)), startsAtBase)
+        }
+    }
+
     func filteredLog(_ query: LogQuery, info: WorkingCopyInfo, target: RepositoryTarget?,
                      sparseScope: (url: URL, paths: [String])? = nil,
                      credentials: SvnCredentials?) async throws -> LogPage {
@@ -205,33 +255,32 @@ extension WorkingCopyEngine {
         var high = latest
         var matches: [SVNLogEntry] = []
         var startsAtBase = false
-        var sparsePeg: Int?
         while high >= 1 {
             try Task.checkCancellation()
             let low = max(1, high - (window - 1))
             let slice = LogQuery(path: query.path, limit: window, startingRevision: high, search: query.search)
             let entries: [SVNLogEntry]
-            do {
-                entries = try await client.log(
-                    slice, in: copy, earliestRevision: low, target: target,
-                    repositoryURL: sparseScope?.url, sparsePaths: sparseScope?.paths,
-                    pegRevision: sparsePeg, credentials: credentials
+            if let sparseScope {
+                let result = try await sparseLog(
+                    slice, earliestRevision: low, sparseScope: sparseScope,
+                    baseRevision: info.revision, credentials: credentials
                 )
-            } catch let error where error.kind == .pathNotFound && !startsAtBase && target == nil
-                    && query.beforeRevision == nil && query.startingRevision == nil
-                    && high == latest {
-                if sparseScope != nil, let local = info.revision, local > 0, local < high {
+                entries = result.entries
+                if result.startsAtBase { startsAtBase = true }
+            } else {
+                do {
+                    entries = try await client.log(
+                        slice, in: copy, earliestRevision: low, target: target, credentials: credentials
+                    )
+                } catch let error where error.kind == .pathNotFound && !startsAtBase && target == nil
+                        && query.beforeRevision == nil && query.startingRevision == nil
+                        && query.path != .root && high == latest {
+                    let local = try await client.info(at: [query.path], in: copy).first?.revision
+                    guard let local, local < high else { throw error }
                     startsAtBase = true
-                    sparsePeg = local
                     high = local
                     continue
                 }
-                guard query.path != .root else { throw error }
-                let local = try await client.info(at: [query.path], in: copy).first?.revision
-                guard let local, local < high else { throw error }
-                startsAtBase = true
-                high = local
-                continue
             }
             for entry in entries where Self.matchesFilters(entry, query: query) {
                 matches.append(entry)
