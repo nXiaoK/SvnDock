@@ -23,8 +23,9 @@ extension SvnClient {
         return try result.parse(SVNXMLParser.parseInfos)
     }
 
-    public func immediateChildrenInfo(in copy: WorkingCopy) async throws(SvnError) -> [SVNInfo] {
-        let result = try await run(.infoTargets(paths: ["."], depth: .immediates), in: copy, paths: [])
+    public func immediateChildrenInfo(in copy: WorkingCopy, at subpath: String? = nil) async throws(SvnError) -> [SVNInfo] {
+        let target = subpath ?? "."
+        let result = try await run(.infoTargets(paths: [target], depth: .immediates), in: copy, paths: [])
         return try result.parse(SVNXMLParser.parseInfos)
     }
 

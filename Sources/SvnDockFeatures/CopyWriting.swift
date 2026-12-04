@@ -25,7 +25,8 @@ protocol Updating: Sendable {
 }
 
 protocol SparseManaging: Sendable {
-    func listRemoteChildren() async throws -> (entries: [SVNListEntry], checkedOut: Set<String>)
+    func listRemoteChildren(at subpath: String?) async throws
+        -> (entries: [SVNListEntry], checkedOut: Set<String>, partial: Set<String>)
     func updateSparseChildren(include: [String], exclude: [String],
                               events: @escaping @Sendable (TransferEvent) -> Void) async throws -> UpdateResult
 }

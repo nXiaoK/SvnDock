@@ -101,8 +101,18 @@ extension SvnClient {
         var revision: Int?
         var items: [UpdateResult.Item] = []
         if !include.isEmpty {
+            let collapsed = SVNCheckout.collapsedPaths(include)
+            for level in SVNCheckout.ancestorLevels(for: collapsed) {
+                let missing = level.filter { !FileManager.default.fileExists(atPath: copy.localPath.appendingPathComponent($0).path) }
+                guard !missing.isEmpty else { continue }
+                let ancestorArgs = ["update", "--ignore-externals", "--accept", "postpone", "--set-depth", "empty", "--"]
+                    + missing.map(SVNCheckout.pegEscaped)
+                let ancestorResult = try await transfer(ancestorArgs, in: copy, credentials: credentials, events: events)
+                revision = ancestorResult.revision ?? revision
+                items.append(contentsOf: ancestorResult.items)
+            }
             let args = ["update", "--ignore-externals", "--accept", "postpone", "--set-depth", "infinity", "--"]
-                + include.map(SVNCheckout.pegEscaped)
+                + collapsed.map(SVNCheckout.pegEscaped)
             let result = try await transfer(args, in: copy, credentials: credentials, events: events)
             revision = result.revision ?? revision
             items.append(contentsOf: result.items)

@@ -17,6 +17,7 @@ struct UpdateResultPane: View {
     let copy: WorkingCopyModel
     let app: AppModel
     let report: CopyUpdateReport
+    @Environment(\.svndockTheme) private var theme
 
     private var model: UpdateResultsModel { copy.updateResults }
 
@@ -46,30 +47,64 @@ struct UpdateResultPane: View {
         .accessibilityIdentifier("update-result")
     }
 
+    @ViewBuilder
     private var paths: some View {
-        List(selection: Binding(get: { model.selectedPath }, set: model.select)) {
-            ForEach(report.groups) { group in
-                Section {
-                    ForEach(group.items) { item in
-                        FileRow(name: item.path.name, directory: item.path.directory, isDirectory: item.isDirectory,
-                                status: UpdateCopy.badge(item.action))
-                            .tag(item.path)
-                            .listRowInsets(.init(top: 0, leading: DesignMetrics.normal,
-                                                 bottom: 0, trailing: DesignMetrics.normal))
-                    }
-                } header: {
-                    Text(UpdateCopy.action(group.action) + " · " + DesignFormat.count(group.items.count))
-                        .font(DesignType.secondaryHeading)
-                        .accessibilityAddTraits(.isHeader)
+        let height = min(DesignMetrics.updatePathsMaximumHeight,
+                         Double(report.groups.count) * DesignMetrics.sectionHeight
+                         + Double(report.count) * theme.fileRowHeight + DesignMetrics.medium)
+        Group {
+            if theme.isNative {
+                List(selection: Binding(get: { model.selectedPath }, set: model.select)) {
+                    pathSections
                 }
+                .listStyle(.plain)
+            } else {
+                List {
+                    pathSections
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .background(theme.canvas)
             }
         }
-        .listStyle(.plain)
-        .frame(height: min(DesignMetrics.updatePathsMaximumHeight,
-                           Double(report.groups.count) * DesignMetrics.sectionHeight
-                           + Double(report.count) * DesignMetrics.fileRowHeight + DesignMetrics.medium))
+        .frame(height: height)
         .accessibilityLabel("本次更新的文件")
         .accessibilityIdentifier("update-result-files")
+    }
+
+    private var pathSections: some View {
+        ForEach(report.groups) { group in
+            Section {
+                ForEach(group.items) { item in
+                    let isSelected = model.selectedPath == item.path
+                    FileRow(name: item.path.name, directory: item.path.directory, isDirectory: item.isDirectory,
+                            status: UpdateCopy.badge(item.action), selected: isSelected)
+                        .padding(.horizontal, theme.isNative ? 0 : DesignMetrics.small)
+                        .background(
+                            !theme.isNative && isSelected ? theme.selection : Color.clear,
+                            in: .rect(cornerRadius: theme.rowRadius)
+                        )
+                        .overlay(alignment: .leading) {
+                            if !theme.isNative && isSelected && theme.showsSelectionBar {
+                                RoundedRectangle(cornerRadius: 1)
+                                    .fill(theme.accent)
+                                    .frame(width: 2)
+                                    .padding(.vertical, 3)
+                            }
+                        }
+                        .tag(item.path)
+                        .listRowInsets(.init(top: 0, leading: theme.isNative ? DesignMetrics.normal : DesignMetrics.small,
+                                             bottom: 0, trailing: theme.isNative ? DesignMetrics.normal : DesignMetrics.small))
+                        .onTapGesture {
+                            if !theme.isNative { model.select(item.path) }
+                        }
+                }
+            } header: {
+                Text(UpdateCopy.action(group.action) + " · " + DesignFormat.count(group.items.count))
+                    .font(DesignType.secondaryHeading)
+                    .accessibilityAddTraits(.isHeader)
+            }
+        }
     }
 }
 

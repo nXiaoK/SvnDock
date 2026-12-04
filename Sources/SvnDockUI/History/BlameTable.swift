@@ -72,6 +72,7 @@ struct BlameTable: NSViewRepresentable {
             self.rows = rows
             if let table = scroll.documentView as? NSTableView {
                 table.rowHeight = max(DesignMetrics.fileRowHeight, DesignType.codeHeight(options.fontSize) + DesignMetrics.tight)
+                table.applyDesignTheme(theme)
                 table.reloadData()
             }
             measurement?.cancel()
@@ -86,6 +87,12 @@ struct BlameTable: NSViewRepresentable {
         }
 
         func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+
+        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+            let rowView = ThemedRowView()
+            rowView.theme = theme
+            return rowView
+        }
 
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
             guard let identifier = tableColumn?.identifier else { return nil }

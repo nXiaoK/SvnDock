@@ -297,13 +297,14 @@ public final class WorkingCopyModel: Identifiable {
 
     public var canManageSparseChildren: Bool { canUpdate && (updater is any SparseManaging) }
 
-    public func loadSparseChildren() async throws -> (items: [RepositoryChildItem], checkedOut: Set<String>) {
+    public func loadSparseChildren(at subpath: String? = nil) async throws
+        -> (items: [RepositoryChildItem], checkedOut: Set<String>, partial: Set<String>) {
         guard let sparse = updater as? any SparseManaging else {
             throw SparseChildrenError.unsupported
         }
         do {
-            let result = try await sparse.listRemoteChildren()
-            return (result.entries.map(RepositoryChildItem.init), result.checkedOut)
+            let result = try await sparse.listRemoteChildren(at: subpath)
+            return (result.entries.map { RepositoryChildItem($0, parentPath: subpath) }, result.checkedOut, result.partial)
         } catch {
             if let issue = CopyIssue(error: error, action: .update) { onIssue?(issue) }
             throw error
