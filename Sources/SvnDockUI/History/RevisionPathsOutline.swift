@@ -93,8 +93,21 @@ struct RevisionPathsOutline: NSViewRepresentable {
         }
 
         func apply(_ theme: DesignTheme) {
+            let changed = self.theme != theme
             self.theme = theme
-            table?.applyDesignTheme(theme)
+            guard let table else { return }
+            if table.rowHeight != theme.fileRowHeight {
+                table.rowHeight = theme.fileRowHeight
+            }
+            table.applyDesignTheme(theme)
+            if changed {
+                let range = table.rows(in: table.visibleRect)
+                if range.length > 0 {
+                    for row in range.location..<(range.location + range.length) {
+                        (table.view(atColumn: 0, row: row, makeIfNecessary: false) as? RevisionFileCell)?.applyTheme(theme)
+                    }
+                }
+            }
         }
 
         func update(_ view: RevisionPathsOutline) {
@@ -192,7 +205,7 @@ struct RevisionPathsOutline: NSViewRepresentable {
         private func items(of item: Any?) -> [Item] { (item as? Item)?.children ?? roots }
 
         private func configure(_ cell: RevisionFileCell, for item: Item, selected: Bool) {
-            cell.render(item.node, statistics: item.node.change.flatMap { stats[$0.id] }, selected: selected)
+            cell.render(item.node, statistics: item.node.change.flatMap { stats[$0.id] }, selected: selected, theme: theme)
         }
 
         @objc private func didDoubleClick() {
@@ -259,7 +272,7 @@ private final class RevisionFileRowView: ThemedRowView {
     }
 
     override var isSelected: Bool {
-        didSet { if numberOfColumns > 0 { (view(atColumn: 0) as? RevisionFileCell)?.select(isSelected) } }
+        didSet { if numberOfColumns > 0 { (view(atColumn: 0) as? RevisionFileCell)?.select(isSelected, theme: theme) } }
     }
 }
 
@@ -268,6 +281,8 @@ final class RevisionFileCell: NSTableCellView {
     private let directoryField = NSTextField(labelWithString: "")
     private let icon = NSImageView()
     private let decorations = NSHostingView(rootView: RevisionFileDecorations())
+    private var theme = DesignTheme.native
+    private var isRowSelected = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -301,23 +316,41 @@ final class RevisionFileCell: NSTableCellView {
 
     required init?(coder: NSCoder) { nil }
 
-    func render(_ node: RevisionFileNode, statistics: LineDiff.Statistics?, selected: Bool) {
+    func render(_ node: RevisionFileNode, statistics: LineDiff.Statistics?, selected: Bool, theme: DesignTheme) {
+        self.theme = theme
+        isRowSelected = selected
         nameField.stringValue = node.name
         directoryField.stringValue = node.directory
         toolTip = node.change?.displayPath.value ?? node.name
         let isDirectory = node.change?.isDirectory ?? true
         icon.image = NSImage(systemSymbolName: isDirectory ? "folder" : "doc", accessibilityDescription: nil)
         let badge = node.change.map { $0.isMove ? StatusBadge.Kind.replaced : $0.status.badge }
-        decorations.rootView = .init(badge: badge, statistics: statistics, selected: selected)
-        select(selected)
+        decorations.rootView = .init(badge: badge, statistics: statistics, selected: selected, theme: theme)
+        updateSelectionAppearance()
     }
 
-    func select(_ selected: Bool) {
-        nameField.textColor = selected ? .alternateSelectedControlTextColor : .labelColor
-        let secondary: NSColor = selected ? .alternateSelectedControlTextColor : .secondaryLabelColor
+    func select(_ selected: Bool, theme: DesignTheme? = nil) {
+        isRowSelected = selected
+        if let theme { self.theme = theme }
+        updateSelectionAppearance()
+    }
+
+    func applyTheme(_ theme: DesignTheme) {
+        guard self.theme != theme else { return }
+        self.theme = theme
+        updateSelectionAppearance()
+    }
+
+    private func updateSelectionAppearance() {
+        let invert = isRowSelected && !theme.usesSoftSelection
+        nameField.textColor = invert ? .alternateSelectedControlTextColor : .labelColor
+        let secondary: NSColor = invert ? .alternateSelectedControlTextColor : .secondaryLabelColor
         directoryField.textColor = secondary
         icon.contentTintColor = secondary
-        if decorations.rootView.selected != selected { decorations.rootView.selected = selected }
+        if decorations.rootView.selected != isRowSelected || decorations.rootView.theme != theme {
+            decorations.rootView.selected = isRowSelected
+            decorations.rootView.theme = theme
+        }
     }
 }
 
@@ -325,6 +358,7 @@ private struct RevisionFileDecorations: View {
     var badge: StatusBadge.Kind?
     var statistics: LineDiff.Statistics?
     var selected = false
+    var theme = DesignTheme.native
 
     var body: some View {
         HStack(spacing: DesignMetrics.small) {
@@ -334,5 +368,6 @@ private struct RevisionFileDecorations: View {
             if let badge { StatusBadge(badge, selected: selected) }
         }
         .fixedSize()
+        .environment(\.svndockTheme, theme)
     }
 }
