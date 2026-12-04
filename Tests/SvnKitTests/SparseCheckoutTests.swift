@@ -338,5 +338,19 @@ struct SparseCheckoutTests {
         #expect(afterExcludeRevs.contains(uiRev))
         #expect(afterExcludeRevs.contains(newUIRev))
         #expect(!afterExcludeRevs.contains(branchRev))
+
+        // 5. Full (infinity) checkout with an excluded top-level directory also hides excluded history.
+        let fullRoot = fixture.sandbox.root.appendingPathComponent("full-then-exclude-wc")
+        let fullCheckedOut = try await WorkingCopyEngine.checkout(
+            .init(repository: fixture.repository, destination: fullRoot),
+            client: client
+        )
+        let fullEngine = WorkingCopyEngine(root: fullCheckedOut, id: UUID(), client: client)
+        _ = try await fullEngine.updateSparseChildren(include: [], exclude: ["branches"])
+        let fullAfterExclude = try await fullEngine.log(LogQuery(path: .root, limit: 50))
+        let fullAfterExcludeRevs = Set(fullAfterExclude.entries.map(\.revision))
+        #expect(!fullAfterExcludeRevs.contains(branchRev))
+        #expect(fullAfterExcludeRevs.contains(docRev))
+        #expect(fullAfterExcludeRevs.contains(uiRev))
     }
 }

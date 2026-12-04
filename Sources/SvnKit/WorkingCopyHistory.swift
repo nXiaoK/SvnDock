@@ -85,34 +85,23 @@ extension WorkingCopyEngine {
         }
     }
 
-    /// Returns the checked-out relative paths for a sparse working copy, or `nil`
-    /// when the working copy root is at full `infinity` depth.
+    /// Returns the checked-out relative paths for a sparse working copy (including
+    /// working copies with excluded children beneath `infinity` directories), or `nil`
+    /// when the working copy has no sparse restrictions or exclusions.
     func sparseCheckedOutTargets(rootInfo: SVNInfo) async throws -> [String]? {
-        guard let rootDepth = rootInfo.depth?.lowercased(), rootDepth != "infinity" else {
-            return nil
-        }
+        let rootDepth = rootInfo.depth?.lowercased()
+        let rootIsSparse = rootDepth != nil && rootDepth != "infinity"
         let root = Self.physicalPath(copy.localPath) + "/"
         let rawRoot = copy.localPath.standardizedFileURL.path + "/"
-        var targets: [String] = []
-        var queue: [String?] = [nil]
-        var visited: Set<String> = [""]
-        while !queue.isEmpty {
-            let current = queue.removeFirst()
-            try Task.checkCancellation()
-            let infos = try await client.immediateChildrenInfo(in: copy, at: current)
-            let prefix = current.map { $0 + "/" } ?? ""
+
+        func immediateChildren(at subpath: String?) async throws -> (included: [SVNInfo], hasExclusions: Bool) {
+            let infos = try await client.immediateChildrenInfo(in: copy, at: subpath)
+            let prefix = subpath.map { $0 + "/" } ?? ""
+            var included: [SVNInfo] = []
+            var hasExclusions = false
             for item in infos {
-                let depth = item.depth?.lowercased()
-                if depth == "exclude" { continue }
-                let relative: String
-                if item.path.hasPrefix(root) {
-                    relative = String(item.path.dropFirst(root.count))
-                } else if item.path.hasPrefix(rawRoot) {
-                    relative = String(item.path.dropFirst(rawRoot.count))
-                } else {
-                    relative = item.path
-                }
-                guard !relative.isEmpty, relative != ".", relative != current else { continue }
+                let relative = relativePath(of: item.path, root: root, rawRoot: rawRoot)
+                guard !relative.isEmpty, relative != ".", relative != subpath else { continue }
                 if !prefix.isEmpty {
                     guard relative.hasPrefix(prefix) else { continue }
                     let remainder = relative.dropFirst(prefix.count)
@@ -120,10 +109,58 @@ extension WorkingCopyEngine {
                 } else if relative.contains("/") {
                     continue
                 }
+                if item.depth?.lowercased() == "exclude" {
+                    hasExclusions = true
+                    continue
+                }
                 if item.schedule?.lowercased() == "add" { continue }
-                if item.kind == .directory, let depth, depth != "infinity" {
-                    if visited.insert(relative).inserted {
-                        queue.append(relative)
+                included.append(item)
+            }
+            return (included, hasExclusions)
+        }
+
+        let rootChildren = try await immediateChildren(at: nil)
+        let rootHasNonInfinityChild = rootChildren.included.contains {
+            $0.kind == .directory && $0.depth != nil && $0.depth?.lowercased() != "infinity"
+        }
+        if !rootIsSparse, !rootChildren.hasExclusions, !rootHasNonInfinityChild {
+            return nil
+        }
+
+        var targets: [String] = []
+        var queue: [(path: String?, children: [SVNInfo]?)] = [(nil, rootChildren.included)]
+        var visited: Set<String> = [""]
+        while !queue.isEmpty {
+            let entry = queue.removeFirst()
+            try Task.checkCancellation()
+            let children: [SVNInfo]
+            if let preloaded = entry.children {
+                children = preloaded
+            } else {
+                children = try await immediateChildren(at: entry.path).included
+            }
+            for item in children {
+                let relative = relativePath(of: item.path, root: root, rawRoot: rawRoot)
+                let depth = item.depth?.lowercased()
+                if item.kind == .directory {
+                    if let depth, depth != "infinity" {
+                        if visited.insert(relative).inserted {
+                            queue.append((relative, nil))
+                        }
+                    } else {
+                        // Even an `infinity` directory may have direct children marked `exclude`
+                        // or narrower sparse depth after post-checkout exclusion.
+                        let nested = try await immediateChildren(at: relative)
+                        let nestedHasSparseChild = nested.included.contains {
+                            $0.kind == .directory && $0.depth != nil && $0.depth?.lowercased() != "infinity"
+                        }
+                        if nested.hasExclusions || nestedHasSparseChild {
+                            if visited.insert(relative).inserted {
+                                queue.append((relative, nested.included))
+                            }
+                        } else {
+                            targets.append(relative)
+                        }
                     }
                 } else {
                     targets.append(relative)
@@ -131,6 +168,16 @@ extension WorkingCopyEngine {
             }
         }
         return targets.sorted()
+    }
+
+    private func relativePath(of path: String, root: String, rawRoot: String) -> String {
+        if path.hasPrefix(root) {
+            return String(path.dropFirst(root.count))
+        }
+        if path.hasPrefix(rawRoot) {
+            return String(path.dropFirst(rawRoot.count))
+        }
+        return path
     }
 
     func filteredLog(_ query: LogQuery, info: WorkingCopyInfo, target: RepositoryTarget?,
