@@ -9,14 +9,33 @@ struct AlignedTextGrid: NSViewRepresentable {
     let loading: Bool
     var context: CompareContext = .changes
     var revertHunk: ((Int) -> Void)?
+    @Binding var splitRatio: CGFloat
     @Environment(\.colorScheme) private var scheme
     @Environment(\.svndockTheme) private var design
     @UsesIncreasedContrast private var increasedContrast
+
+    init(display: CompareDisplay, model: CompareModel, options: ComparisonOptions, loading: Bool,
+         context: CompareContext = .changes, revertHunk: ((Int) -> Void)? = nil,
+         splitRatio: Binding<CGFloat> = .constant(0.5)) {
+        self.display = display
+        self.model = model
+        self.options = options
+        self.loading = loading
+        self.context = context
+        self.revertHunk = revertHunk
+        _splitRatio = splitRatio
+    }
 
     func makeNSView(context: Context) -> AlignedTextGridView { AlignedTextGridView() }
 
     func updateNSView(_ grid: AlignedTextGridView, context: Context) {
         grid.setHunkAction(revertHunk)
+        grid.onSplitRatioChange = { ratio in
+            if abs(splitRatio - ratio) > 0.0001 {
+                splitRatio = ratio
+            }
+        }
+        grid.setSplitRatio(splitRatio)
         if loading {
             grid.beginLoad()
             return
@@ -31,6 +50,9 @@ struct AlignedTextGrid: NSViewRepresentable {
 final class AlignedTextGridView: NSView {
     private(set) var panes: [TextGridPane] = []
     private let ruler = CompareRulerView()
+    private let splitHandle = SplitDividerHandle()
+    private(set) var splitRatio: CGFloat = 0.5
+    var onSplitRatioChange: ((CGFloat) -> Void)?
     private var display: CompareDisplay?
     private var mergeDisplay: MergeDisplay?
     private(set) var mergeControls: MergeGridControls?
@@ -66,6 +88,50 @@ final class AlignedTextGridView: NSView {
         ruler.clipsToBounds = true
         ruler.onJump = { [weak self] fraction in self?.jump(to: fraction) }
         addSubview(ruler)
+        splitHandle.isHidden = true
+        splitHandle.onDrag = { [weak self] x in self?.dragSplit(to: x) }
+        splitHandle.onReset = { [weak self] in self?.resetSplitRatio() }
+        addSubview(splitHandle)
+    }
+
+    static func clampedSplitRatio(_ ratio: CGFloat, availableWidth: CGFloat) -> CGFloat {
+        guard availableWidth > 0 else { return 0.5 }
+        let minPane = min(140, availableWidth * 0.45)
+        let minRatio = max(0.15, minPane / availableWidth)
+        let maxRatio = 1 - minRatio
+        return min(max(ratio, minRatio), maxRatio)
+    }
+
+    func setSplitRatio(_ ratio: CGFloat) {
+        let clamped = min(max(ratio, 0.15), 0.85)
+        guard abs(splitRatio - clamped) > 0.0001 else { return }
+        splitRatio = clamped
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    private func dragSplit(to x: CGFloat) {
+        guard panes.count == 2, mergeDisplay == nil else { return }
+        let separator = DesignMetrics.paneSeparator
+        let available = max(0, bounds.width - DesignMetrics.compareRulerWidth - separator)
+        guard available > 0 else { return }
+        let next = Self.clampedSplitRatio((x - separator / 2) / available, availableWidth: available)
+        guard abs(splitRatio - next) > 0.0001 else { return }
+        splitRatio = next
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+        needsDisplay = true
+        onSplitRatioChange?(next)
+    }
+
+    private func resetSplitRatio() {
+        guard panes.count == 2, mergeDisplay == nil else { return }
+        guard abs(splitRatio - 0.5) > 0.0001 else { return }
+        splitRatio = 0.5
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+        needsDisplay = true
+        onSplitRatioChange?(0.5)
     }
 
     required init?(coder: NSCoder) { nil }
@@ -426,6 +492,7 @@ final class AlignedTextGridView: NSView {
             addSubview(pane)
             return pane
         }
+        addSubview(splitHandle, positioned: .above, relativeTo: nil)
     }
 
     private func applyScrollRequest() {
@@ -459,12 +526,35 @@ final class AlignedTextGridView: NSView {
         let separator = mergeDisplay == nil ? DesignMetrics.paneSeparator : DesignMetrics.mergeGutterWidth
         let width = max(0, bounds.width - rulerWidth - CGFloat(panes.count - 1) * separator)
         let scale = window?.backingScaleFactor ?? 1
-        let paneWidth = floor(width * scale / CGFloat(panes.count)) / scale
-        for (index, pane) in panes.enumerated() {
-            let x = CGFloat(index) * (paneWidth + separator)
-            pane.frame = NSRect(x: x, y: 0, width: paneWidth, height: bounds.height)
-            pane.place(sharedWidth: bodyWidth)
-            scroll(pane, to: origin)
+        if panes.count == 2, mergeDisplay == nil {
+            let ratio = Self.clampedSplitRatio(splitRatio, availableWidth: width)
+            let leftWidth: CGFloat
+            let rightWidth: CGFloat
+            if abs(ratio - 0.5) < 0.0001 {
+                let half = floor(width * scale / 2) / scale
+                leftWidth = half
+                rightWidth = half
+            } else {
+                leftWidth = floor(width * ratio * scale) / scale
+                rightWidth = max(0, width - leftWidth)
+            }
+            panes[0].frame = NSRect(x: 0, y: 0, width: leftWidth, height: bounds.height)
+            panes[1].frame = NSRect(x: leftWidth + separator, y: 0, width: rightWidth, height: bounds.height)
+            for pane in panes {
+                pane.place(sharedWidth: bodyWidth)
+                scroll(pane, to: origin)
+            }
+            splitHandle.isHidden = false
+            splitHandle.frame = NSRect(x: max(0, leftWidth - 2), y: 0, width: 7, height: bounds.height)
+        } else {
+            splitHandle.isHidden = true
+            let paneWidth = floor(width * scale / CGFloat(panes.count)) / scale
+            for (index, pane) in panes.enumerated() {
+                let x = CGFloat(index) * (paneWidth + separator)
+                pane.frame = NSRect(x: x, y: 0, width: paneWidth, height: bounds.height)
+                pane.place(sharedWidth: bodyWidth)
+                scroll(pane, to: origin)
+            }
         }
         let rulerX = panes.last?.frame.maxX ?? bounds.width - rulerWidth
         ruler.frame = NSRect(x: rulerX, y: 0, width: bounds.width - rulerX, height: bounds.height)
@@ -577,6 +667,33 @@ private final class HunkRevertButton: NSButton {
         NSColor.controlBackgroundColor.setFill()
         background.fill()
         super.draw(dirtyRect)
+    }
+}
+
+@MainActor
+private final class SplitDividerHandle: NSView {
+    var onDrag: ((CGFloat) -> Void)?
+    var onReset: (() -> Void)?
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .resizeLeftRight)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2 {
+            onReset?()
+            return
+        }
+        guard let superview else { return }
+        NSCursor.resizeLeftRight.push()
+        defer { NSCursor.pop() }
+        var current: NSEvent? = event
+        while let active = current {
+            if active.type == .leftMouseUp { break }
+            let point = superview.convert(active.locationInWindow, from: nil)
+            onDrag?(point.x)
+            current = window?.nextEvent(matching: [.leftMouseDragged, .leftMouseUp])
+        }
     }
 }
 

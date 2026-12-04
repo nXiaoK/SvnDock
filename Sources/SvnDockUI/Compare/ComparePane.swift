@@ -28,6 +28,8 @@ enum CompareContext: Equatable, Sendable {
 
 struct ComparePane: View {
     @Environment(\.svndockTheme) private var theme
+    @State private var splitRatio: CGFloat = 0.5
+    @State private var hoveringHeaderDivider = false
     let copy: WorkingCopyModel
     let app: AppModel
     var context: CompareContext = .changes
@@ -239,19 +241,69 @@ struct ComparePane: View {
                        compactMessage: "已忽略换行符差异（\(change)）",
                        actionTitle: "显示换行符差异", action: showEndings)
             }
-            HStack(spacing: 0) {
-                ForEach(display.columns.indices, id: \.self) { index in
-                    if index > 0 { Divider() }
-                    let side = display.columns[index].side
-                    compareHeader(side, unversioned: row.status == .unversioned || row.status == .ignored)
+            if display.columns.count == 2 {
+                GeometryReader { proxy in
+                    let available = max(0, proxy.size.width - DesignMetrics.paneSeparator)
+                    let ratio = AlignedTextGridView.clampedSplitRatio(splitRatio, availableWidth: available)
+                    let leftWidth = floor(available * ratio)
+                    let rightWidth = max(0, available - leftWidth)
+                    let unversioned = row.status == .unversioned || row.status == .ignored
+                    HStack(spacing: 0) {
+                        compareHeader(display.columns[0].side, unversioned: unversioned)
+                            .frame(width: leftWidth)
+                        Divider()
+                            .frame(width: DesignMetrics.paneSeparator)
+                        compareHeader(display.columns[1].side, unversioned: unversioned)
+                            .frame(width: rightWidth)
+                    }
+                    .overlay(alignment: .leading) {
+                        Color.clear
+                            .frame(width: 8, height: proxy.size.height)
+                            .contentShape(Rectangle())
+                            .offset(x: max(0, leftWidth - 3))
+                            .gesture(
+                                DragGesture(minimumDistance: 0, coordinateSpace: .named("compare-header-split"))
+                                    .onChanged { value in
+                                        guard available > 0 else { return }
+                                        splitRatio = AlignedTextGridView.clampedSplitRatio(
+                                            (value.location.x - DesignMetrics.paneSeparator / 2) / available,
+                                            availableWidth: available
+                                        )
+                                    }
+                            )
+                            .onTapGesture(count: 2) { splitRatio = 0.5 }
+                            .onHover { hovering in
+                                guard hovering != hoveringHeaderDivider else { return }
+                                hoveringHeaderDivider = hovering
+                                if hovering { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+                            }
+                            .onDisappear {
+                                if hoveringHeaderDivider {
+                                    hoveringHeaderDivider = false
+                                    NSCursor.pop()
+                                }
+                            }
+                    }
+                    .coordinateSpace(name: "compare-header-split")
                 }
+                .padding(.trailing, DesignMetrics.compareRulerWidth)
+                .frame(height: DesignMetrics.comparePaneHeaderHeight)
+                .overlay(alignment: .bottom) { Divider() }
+            } else {
+                HStack(spacing: 0) {
+                    ForEach(display.columns.indices, id: \.self) { index in
+                        if index > 0 { Divider() }
+                        let side = display.columns[index].side
+                        compareHeader(side, unversioned: row.status == .unversioned || row.status == .ignored)
+                    }
+                }
+                .padding(.trailing, DesignMetrics.compareRulerWidth)
+                .frame(height: DesignMetrics.comparePaneHeaderHeight)
+                .overlay(alignment: .bottom) { Divider() }
             }
-            .padding(.trailing, DesignMetrics.compareRulerWidth)
-            .frame(height: DesignMetrics.comparePaneHeaderHeight)
-            .overlay(alignment: .bottom) { Divider() }
             if display.rowCount > 0 {
                 AlignedTextGrid(display: display, model: model, options: options, loading: loading,
-                                context: context, revertHunk: hunkAction(display))
+                                context: context, revertHunk: hunkAction(display), splitRatio: $splitRatio)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 EmptyState("文件没有文本内容", symbol: "doc")
