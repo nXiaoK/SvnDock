@@ -85,7 +85,56 @@ extension WorkingCopyEngine {
         }
     }
 
+    /// Returns the checked-out relative paths for a sparse working copy, or `nil`
+    /// when the working copy root is at full `infinity` depth.
+    func sparseCheckedOutTargets(rootInfo: SVNInfo) async throws -> [String]? {
+        guard let rootDepth = rootInfo.depth?.lowercased(), rootDepth != "infinity" else {
+            return nil
+        }
+        let root = Self.physicalPath(copy.localPath) + "/"
+        let rawRoot = copy.localPath.standardizedFileURL.path + "/"
+        var targets: [String] = []
+        var queue: [String?] = [nil]
+        var visited: Set<String> = [""]
+        while !queue.isEmpty {
+            let current = queue.removeFirst()
+            try Task.checkCancellation()
+            let infos = try await client.immediateChildrenInfo(in: copy, at: current)
+            let prefix = current.map { $0 + "/" } ?? ""
+            for item in infos {
+                let depth = item.depth?.lowercased()
+                if depth == "exclude" { continue }
+                let relative: String
+                if item.path.hasPrefix(root) {
+                    relative = String(item.path.dropFirst(root.count))
+                } else if item.path.hasPrefix(rawRoot) {
+                    relative = String(item.path.dropFirst(rawRoot.count))
+                } else {
+                    relative = item.path
+                }
+                guard !relative.isEmpty, relative != ".", relative != current else { continue }
+                if !prefix.isEmpty {
+                    guard relative.hasPrefix(prefix) else { continue }
+                    let remainder = relative.dropFirst(prefix.count)
+                    guard !remainder.isEmpty, !remainder.contains("/") else { continue }
+                } else if relative.contains("/") {
+                    continue
+                }
+                if item.schedule?.lowercased() == "add" { continue }
+                if item.kind == .directory, let depth, depth != "infinity" {
+                    if visited.insert(relative).inserted {
+                        queue.append(relative)
+                    }
+                } else {
+                    targets.append(relative)
+                }
+            }
+        }
+        return targets.sorted()
+    }
+
     func filteredLog(_ query: LogQuery, info: WorkingCopyInfo, target: RepositoryTarget?,
+                     sparseScope: (url: URL, paths: [String])? = nil,
                      credentials: SvnCredentials?) async throws -> LogPage {
         let latest: Int
         if let cursor = query.beforeRevision {
@@ -109,16 +158,28 @@ extension WorkingCopyEngine {
         var high = latest
         var matches: [SVNLogEntry] = []
         var startsAtBase = false
+        var sparsePeg: Int?
         while high >= 1 {
             try Task.checkCancellation()
             let low = max(1, high - (window - 1))
             let slice = LogQuery(path: query.path, limit: window, startingRevision: high, search: query.search)
             let entries: [SVNLogEntry]
             do {
-                entries = try await client.log(slice, in: copy, earliestRevision: low, target: target, credentials: credentials)
+                entries = try await client.log(
+                    slice, in: copy, earliestRevision: low, target: target,
+                    repositoryURL: sparseScope?.url, sparsePaths: sparseScope?.paths,
+                    pegRevision: sparsePeg, credentials: credentials
+                )
             } catch let error where error.kind == .pathNotFound && !startsAtBase && target == nil
-                    && query.beforeRevision == nil && query.startingRevision == nil && query.path != .root
+                    && query.beforeRevision == nil && query.startingRevision == nil
                     && high == latest {
+                if sparseScope != nil, let local = info.revision, local > 0, local < high {
+                    startsAtBase = true
+                    sparsePeg = local
+                    high = local
+                    continue
+                }
+                guard query.path != .root else { throw error }
                 let local = try await client.info(at: [query.path], in: copy).first?.revision
                 guard let local, local < high else { throw error }
                 startsAtBase = true

@@ -103,11 +103,14 @@ extension SvnClient {
     }
 
     public func log(_ query: LogQuery, in copy: WorkingCopy, startAtBase: Bool = false, earliestRevision: Int? = nil,
-                    target: RepositoryTarget? = nil, credentials: SvnCredentials? = nil) async throws(SvnError) -> [SVNLogEntry] {
+                    target: RepositoryTarget? = nil, repositoryURL: URL? = nil, sparsePaths: [String]? = nil,
+                    pegRevision: Int? = nil, credentials: SvnCredentials? = nil) async throws(SvnError) -> [SVNLogEntry] {
+        let logPaths = sparsePaths ?? [query.path.value]
         let result = try await run(
-            .log(paths: [query.path.value], limit: query.limit, beforeRevision: query.beforeRevision,
+            .log(paths: logPaths, limit: query.limit, beforeRevision: query.beforeRevision,
                  startAtBase: startAtBase, search: query.search, startingRevision: query.startingRevision,
-                 earliestRevision: earliestRevision, target: target),
+                 earliestRevision: earliestRevision, target: target,
+                 repositoryURL: repositoryURL, pegRevision: pegRevision),
             in: copy, paths: [query.path], network: true, credentials: credentials
         )
         return try result.parse(SVNXMLParser.parseLog)
@@ -125,9 +128,22 @@ extension SvnClient {
     }
 
     func countRevisions(from newest: Int, through oldest: Int, in copy: WorkingCopy,
+                        repositoryURL: URL? = nil, sparsePaths: [String]? = nil,
                         credentials: SvnCredentials?) async throws(SvnError) -> Int {
-        let command = invocation(["log", "--xml", "--quiet", "--revision", "\(newest):\(oldest)", "--", "."],
-                                 directory: copy.localPath)
+        var arguments = ["log", "--xml", "--quiet", "--revision", "\(newest):\(oldest)", "--"]
+        if let repositoryURL, let sparsePaths, !sparsePaths.isEmpty {
+            let validated: [String]
+            do {
+                validated = try SVNCheckout.validatedChildNames(sparsePaths)
+            } catch {
+                throw SvnError(kind: .other, detail: error.localizedDescription)
+            }
+            arguments.append(try Self.repositoryArgument(repositoryURL, at: .head))
+            arguments.append(contentsOf: validated)
+        } else {
+            arguments.append(".")
+        }
+        let command = invocation(arguments, directory: copy.localPath)
         let result = try await execute(command, workingCopyID: copy.id, network: true, credentials: credentials)
         return try result.parse { try SVNXMLParser.parseLog($0).count }
     }

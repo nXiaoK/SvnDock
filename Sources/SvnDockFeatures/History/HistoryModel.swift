@@ -169,6 +169,10 @@ public final class HistoryModel {
         updateDetail()
     }
 
+    func refreshIfLoaded() {
+        if didLoad { refresh() }
+    }
+
     @discardableResult
     public func refresh() -> Task<Void, Never>? {
         let limit = min(10_000, max(HistoryPageRequest.pageSize, didLoad ? revisions.count : restoredCount))

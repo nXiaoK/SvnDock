@@ -573,6 +573,7 @@ public final class WorkingCopyModel: Identifiable {
                 let report = await store.saveUpdateResult(result, id: id)
                 latestUpdate = report
                 updated = !stopped && changes.phase == .idle
+                if updated { history.refreshIfLoaded() }
                 return (.succeeded, .update(report))
             case .failure(let error):
                 if error is CancellationError || (error as? SvnError)?.kind == .cancelled { return (.cancelled, nil) }
