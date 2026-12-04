@@ -170,7 +170,10 @@ public final class HistoryModel {
     }
 
     func refreshIfLoaded() {
-        if didLoad { refresh() }
+        guard didLoad else { return }
+        let limit = min(10_000, max(HistoryPageRequest.pageSize, revisions.count))
+        _ = load(.init(limit: limit, startingRevision: startingRevision, search: activeSearch, filters: filters,
+                       locatesRevision: missingRevision != nil, resetsSelection: true, scope: scope))
     }
 
     @discardableResult
