@@ -337,7 +337,8 @@ public struct SVNCommandBuilder: Sendable {
                 arguments.append(contentsOf: ["--", path])
             }
 
-        case let .log(paths, limit, beforeRevision, startAtBase, search, startingRevision, requestedEarliest, target):
+        case let .log(paths, limit, beforeRevision, startAtBase, search, startingRevision, requestedEarliest, target,
+                      repositoryURL, pegRevision):
             guard (1...10_000).contains(limit) else {
                 throw SVNCommandBuilderError.invalidLogLimit(limit)
             }
@@ -362,6 +363,9 @@ public struct SVNCommandBuilder: Sendable {
             } else if let target, case .number(let pin) = target.revision {
                 try validateHistoryRevision(pin)
                 revisionRange = "\(pin):\(earliestRevision)"
+            } else if let pegRevision {
+                try validateHistoryRevision(pegRevision)
+                revisionRange = "\(pegRevision):\(earliestRevision)"
             } else {
                 revisionRange = "\(startAtBase == true ? "BASE" : "HEAD"):\(earliestRevision)"
             }
@@ -385,6 +389,18 @@ public struct SVNCommandBuilder: Sendable {
                 }
                 try validateHistoryRevision(pin)
                 arguments.append(try repositoryTarget(target.url, revision: pin))
+            } else if let repositoryURL {
+                let relativePaths = try SVNCheckout.validatedChildNames(paths)
+                guard !relativePaths.isEmpty else {
+                    throw SVNCommandBuilderError.invalidArgument("repository log requires at least one relative path")
+                }
+                if let pegRevision {
+                    try validateHistoryRevision(pegRevision)
+                    arguments.append(try repositoryTarget(repositoryURL, revision: pegRevision))
+                } else {
+                    arguments.append(try repositoryHeadTarget(repositoryURL))
+                }
+                arguments.append(contentsOf: relativePaths)
             } else {
                 arguments.append(contentsOf: try safePaths(
                     paths, root: root, emptyMeansRoot: true, escapePegRevision: true
@@ -477,6 +493,15 @@ public struct SVNCommandBuilder: Sendable {
             throw SVNCommandBuilderError.invalidArgument("Invalid SVN repository URL")
         }
         return url.absoluteString + "@" + String(revision)
+    }
+
+    private func repositoryHeadTarget(_ url: URL) throws -> String {
+        guard let scheme = url.scheme, ["file", "http", "https", "svn", "svn+ssh"].contains(scheme),
+              url.query == nil, url.fragment == nil,
+              !url.absoluteString.contains("\0") else {
+            throw SVNCommandBuilderError.invalidArgument("Invalid SVN repository URL")
+        }
+        return url.absoluteString + "@HEAD"
     }
 
     private func appendTargets(_ targets: [String], to arguments: inout [String], files: inout [ProcessArgumentFile]) {

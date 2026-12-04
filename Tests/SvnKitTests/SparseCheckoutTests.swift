@@ -246,4 +246,125 @@ struct SparseCheckoutTests {
         #expect(FileManager.default.fileExists(atPath: checkedOutRoot.appendingPathComponent("trunk/sourcecode/AppB/code.txt").path))
         #expect(!FileManager.default.fileExists(atPath: checkedOutRoot.appendingPathComponent("trunk/sourcecode/AppA").path))
     }
+
+    @Test func sparseWorkingCopyHistoryShowsOnlyCheckedOutSubtrees() async throws {
+        let fixture = try await Sandbox().fixture(.incoming)
+        let client = try makeClient(fixture.sandbox, log: DefaultSvnLog(directory: fixture.sandbox.paths.logs))
+
+        let seedDir = fixture.sandbox.root.appendingPathComponent("history-seed")
+        _ = try await WorkingCopyEngine.checkout(.init(repository: fixture.repository, destination: seedDir), client: client)
+        let seedEngine = WorkingCopyEngine(root: seedDir, id: UUID(), client: client)
+
+        let files = [
+            "trunk/docment/readme.txt",
+            "trunk/sourcecode/gczj-ui/app.txt",
+            "trunk/sourcecode/gczj/other.txt",
+            "branches/v1/FileTypeEnums.java"
+        ]
+        var added = Set<String>()
+        var seedPaths: [RelativePath] = []
+        for file in files {
+            let url = seedDir.appendingPathComponent(file)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("init-\(file)\n".utf8).write(to: url)
+            var walk = ""
+            for segment in file.split(separator: "/") {
+                walk = walk.isEmpty ? String(segment) : "\(walk)/\(segment)"
+                if added.insert(walk).inserted {
+                    seedPaths.append(try RelativePath(walk))
+                }
+            }
+        }
+        try await seedEngine.add(seedPaths)
+        _ = await seedEngine.commit(CommitRequest(paths: seedPaths, message: "Initial layout", author: "tester"))
+
+        // Commit separately to checked-out and unchecked subtrees.
+        func commitEdit(_ path: String, content: String, message: String) async throws -> Int {
+            try Data(content.utf8).write(to: seedDir.appendingPathComponent(path))
+            let outcome = await seedEngine.commit(CommitRequest(
+                paths: [try RelativePath(path)],
+                message: message,
+                author: "tester"
+            ))
+            guard case .committed(let rev) = outcome else {
+                Issue.record("Expected commit \(message) to succeed, got \(outcome)")
+                return 0
+            }
+            return rev
+        }
+
+        let docRev = try await commitEdit("trunk/docment/readme.txt", content: "v2\n", message: "Docment commit")
+        let branchRev = try await commitEdit("branches/v1/FileTypeEnums.java", content: "v2\n", message: "Branch-only commit")
+        let uncheckedSiblingRev = try await commitEdit("trunk/sourcecode/gczj/other.txt", content: "v2\n", message: "Unchecked sibling commit")
+        let uiRev = try await commitEdit("trunk/sourcecode/gczj-ui/app.txt", content: "v2\n", message: "UI commit")
+
+        // Sparse checkout only trunk/docment and trunk/sourcecode/gczj-ui.
+        let sparseRoot = fixture.sandbox.root.appendingPathComponent("sparse-history-wc")
+        let checkedOutRoot = try await WorkingCopyEngine.checkout(
+            .init(repository: fixture.repository, destination: sparseRoot,
+                  selectedChildren: ["trunk/docment", "trunk/sourcecode/gczj-ui"]),
+            client: client
+        )
+        let sparseEngine = WorkingCopyEngine(root: checkedOutRoot, id: UUID(), client: client)
+
+        // 1. Unfiltered history only includes commits touching checked-out subtrees.
+        let page = try await sparseEngine.log(LogQuery(path: .root, limit: 50))
+        let revisions = Set(page.entries.map(\.revision))
+        #expect(revisions.contains(docRev))
+        #expect(revisions.contains(uiRev))
+        #expect(!revisions.contains(branchRev))
+        #expect(!revisions.contains(uncheckedSiblingRev))
+
+        // 2. Filtered/searched history also excludes unchecked subtrees.
+        let filtered = try await sparseEngine.log(LogQuery(path: .root, limit: 50, search: "*commit*"))
+        let filteredRevisions = Set(filtered.entries.map(\.revision))
+        #expect(filteredRevisions.contains(docRev))
+        #expect(filteredRevisions.contains(uiRev))
+        #expect(!filteredRevisions.contains(branchRev))
+        #expect(!filteredRevisions.contains(uncheckedSiblingRev))
+
+        // 3. Incoming revision count only counts revisions touching checked-out subtrees.
+        let baseRev = uiRev
+        _ = try await commitEdit("branches/v1/FileTypeEnums.java", content: "v3\n", message: "Another branch-only commit")
+        let newUIRev = try await commitEdit("trunk/sourcecode/gczj-ui/app.txt", content: "v3\n", message: "Second UI commit")
+        let incomingCount = try await sparseEngine.countIncomingRevisions(after: baseRev, through: newUIRev)
+        #expect(incomingCount == 1)
+
+        // 4. Excluding trunk/docment removes Docment commit from history.
+        _ = try await sparseEngine.updateSparseChildren(include: [], exclude: ["trunk/docment"])
+        let afterExclude = try await sparseEngine.log(LogQuery(path: .root, limit: 50))
+        let afterExcludeRevs = Set(afterExclude.entries.map(\.revision))
+        #expect(!afterExcludeRevs.contains(docRev))
+        #expect(afterExcludeRevs.contains(uiRev))
+        #expect(afterExcludeRevs.contains(newUIRev))
+        #expect(!afterExcludeRevs.contains(branchRev))
+
+        // 5. Full (infinity) checkout with an excluded top-level directory also hides excluded history.
+        let fullRoot = fixture.sandbox.root.appendingPathComponent("full-then-exclude-wc")
+        let fullCheckedOut = try await WorkingCopyEngine.checkout(
+            .init(repository: fixture.repository, destination: fullRoot),
+            client: client
+        )
+        let fullEngine = WorkingCopyEngine(root: fullCheckedOut, id: UUID(), client: client)
+        _ = try await fullEngine.updateSparseChildren(include: [], exclude: ["branches"])
+        let fullAfterExclude = try await fullEngine.log(LogQuery(path: .root, limit: 50))
+        let fullAfterExcludeRevs = Set(fullAfterExclude.entries.map(\.revision))
+        #expect(!fullAfterExcludeRevs.contains(branchRev))
+        #expect(fullAfterExcludeRevs.contains(docRev))
+        #expect(fullAfterExcludeRevs.contains(uiRev))
+
+        // 6. Paging / jumping to a revision before a newer checked-out subproject existed still returns older subproject history.
+        let newerDir = seedDir.appendingPathComponent("trunk/newer-app", isDirectory: true)
+        try FileManager.default.createDirectory(at: newerDir, withIntermediateDirectories: true)
+        try Data("new\n".utf8).write(to: newerDir.appendingPathComponent("main.txt"))
+        let newerPaths = [try RelativePath("trunk/newer-app"), try RelativePath("trunk/newer-app/main.txt")]
+        try await seedEngine.add(newerPaths)
+        _ = await seedEngine.commit(CommitRequest(paths: newerPaths, message: "Create newer-app", author: "tester"))
+        _ = try await sparseEngine.updateSparseChildren(include: ["trunk/newer-app"], exclude: [])
+
+        let pagedBeforeNewer = try await sparseEngine.log(LogQuery(path: .root, limit: 50, startingRevision: uiRev))
+        let pagedRevs = Set(pagedBeforeNewer.entries.map(\.revision))
+        #expect(pagedRevs.contains(uiRev))
+        #expect(!pagedRevs.contains(branchRev))
+    }
 }

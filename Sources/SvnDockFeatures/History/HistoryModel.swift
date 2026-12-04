@@ -169,6 +169,13 @@ public final class HistoryModel {
         updateDetail()
     }
 
+    func refreshIfLoaded() {
+        guard didLoad else { return }
+        let limit = min(10_000, max(HistoryPageRequest.pageSize, revisions.count))
+        _ = load(.init(limit: limit, startingRevision: startingRevision, search: activeSearch, filters: filters,
+                       locatesRevision: missingRevision != nil, resetsSelection: true, scope: scope))
+    }
+
     @discardableResult
     public func refresh() -> Task<Void, Never>? {
         let limit = min(10_000, max(HistoryPageRequest.pageSize, didLoad ? revisions.count : restoredCount))

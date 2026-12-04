@@ -85,7 +85,153 @@ extension WorkingCopyEngine {
         }
     }
 
+    /// Returns the checked-out relative paths for a sparse working copy (including
+    /// working copies with excluded children beneath `infinity` directories), or `nil`
+    /// when the working copy has no sparse restrictions or exclusions.
+    func sparseCheckedOutTargets(rootInfo: SVNInfo) async throws -> [String]? {
+        let rootDepth = rootInfo.depth?.lowercased()
+        let rootIsSparse = rootDepth != nil && rootDepth != "infinity"
+        let root = Self.physicalPath(copy.localPath) + "/"
+        let rawRoot = copy.localPath.standardizedFileURL.path + "/"
+
+        func immediateChildren(at subpath: String?) async throws -> (included: [SVNInfo], hasExclusions: Bool) {
+            let infos = try await client.immediateChildrenInfo(in: copy, at: subpath)
+            let prefix = subpath.map { $0 + "/" } ?? ""
+            var included: [SVNInfo] = []
+            var hasExclusions = false
+            for item in infos {
+                let relative = relativePath(of: item.path, root: root, rawRoot: rawRoot)
+                guard !relative.isEmpty, relative != ".", relative != subpath else { continue }
+                if !prefix.isEmpty {
+                    guard relative.hasPrefix(prefix) else { continue }
+                    let remainder = relative.dropFirst(prefix.count)
+                    guard !remainder.isEmpty, !remainder.contains("/") else { continue }
+                } else if relative.contains("/") {
+                    continue
+                }
+                if item.depth?.lowercased() == "exclude" {
+                    hasExclusions = true
+                    continue
+                }
+                if item.schedule?.lowercased() == "add" { continue }
+                included.append(item)
+            }
+            return (included, hasExclusions)
+        }
+
+        let rootChildren = try await immediateChildren(at: nil)
+        let rootHasNonInfinityChild = rootChildren.included.contains {
+            $0.kind == .directory && $0.depth != nil && $0.depth?.lowercased() != "infinity"
+        }
+        if !rootIsSparse, !rootChildren.hasExclusions, !rootHasNonInfinityChild {
+            return nil
+        }
+
+        var targets: [String] = []
+        var queue: [(path: String?, children: [SVNInfo]?)] = [(nil, rootChildren.included)]
+        var visited: Set<String> = [""]
+        while !queue.isEmpty {
+            let entry = queue.removeFirst()
+            try Task.checkCancellation()
+            let children: [SVNInfo]
+            if let preloaded = entry.children {
+                children = preloaded
+            } else {
+                children = try await immediateChildren(at: entry.path).included
+            }
+            for item in children {
+                let relative = relativePath(of: item.path, root: root, rawRoot: rawRoot)
+                let depth = item.depth?.lowercased()
+                if item.kind == .directory {
+                    if let depth, depth != "infinity" {
+                        if visited.insert(relative).inserted {
+                            queue.append((relative, nil))
+                        }
+                    } else {
+                        // Even an `infinity` directory may have direct children marked `exclude`
+                        // or narrower sparse depth after post-checkout exclusion.
+                        let nested = try await immediateChildren(at: relative)
+                        let nestedHasSparseChild = nested.included.contains {
+                            $0.kind == .directory && $0.depth != nil && $0.depth?.lowercased() != "infinity"
+                        }
+                        if nested.hasExclusions || nestedHasSparseChild {
+                            if visited.insert(relative).inserted {
+                                queue.append((relative, nested.included))
+                            }
+                        } else {
+                            targets.append(relative)
+                        }
+                    }
+                } else {
+                    targets.append(relative)
+                }
+            }
+        }
+        return targets.sorted()
+    }
+
+    private func relativePath(of path: String, root: String, rawRoot: String) -> String {
+        if path.hasPrefix(root) {
+            return String(path.dropFirst(root.count))
+        }
+        if path.hasPrefix(rawRoot) {
+            return String(path.dropFirst(rawRoot.count))
+        }
+        return path
+    }
+
+    /// Queries `svn log` for multiple sparse relative paths under `sparseScope.url`.
+    /// Fast path runs a single `svn log URL@REV path1 path2 ...` call; if any path does
+    /// not exist at the requested revision range (e.g. paging or searching before a
+    /// newer subproject was created), falls back to per-path queries and merges results.
+    func sparseLog(
+        _ query: LogQuery,
+        earliestRevision: Int? = nil,
+        sparseScope: (url: URL, paths: [String]),
+        pegRevision: Int? = nil,
+        baseRevision: Int?,
+        credentials: SvnCredentials?
+    ) async throws -> (entries: [SVNLogEntry], startsAtBase: Bool) {
+        do {
+            let entries = try await client.log(
+                query, in: copy, earliestRevision: earliestRevision,
+                repositoryURL: sparseScope.url, sparsePaths: sparseScope.paths,
+                pegRevision: pegRevision, credentials: credentials
+            )
+            return (entries, pegRevision != nil)
+        } catch let error where error.kind == .pathNotFound {
+            var byRevision: [Int: SVNLogEntry] = [:]
+            var startsAtBase = pegRevision != nil
+            for path in sparseScope.paths {
+                try Task.checkCancellation()
+                do {
+                    let entries = try await client.log(
+                        query, in: copy, earliestRevision: earliestRevision,
+                        repositoryURL: sparseScope.url, sparsePaths: [path],
+                        pegRevision: pegRevision, credentials: credentials
+                    )
+                    for entry in entries { byRevision[entry.revision] = entry }
+                } catch let pathError where pathError.kind == .pathNotFound {
+                    if pegRevision == nil, query.beforeRevision == nil, query.startingRevision == nil,
+                       let baseRevision, baseRevision > 0 {
+                        if let entries = try? await client.log(
+                            query, in: copy, earliestRevision: earliestRevision,
+                            repositoryURL: sparseScope.url, sparsePaths: [path],
+                            pegRevision: baseRevision, credentials: credentials
+                        ) {
+                            startsAtBase = true
+                            for entry in entries { byRevision[entry.revision] = entry }
+                        }
+                    }
+                }
+            }
+            let merged = byRevision.values.sorted { $0.revision > $1.revision }
+            return (Array(merged.prefix(query.limit)), startsAtBase)
+        }
+    }
+
     func filteredLog(_ query: LogQuery, info: WorkingCopyInfo, target: RepositoryTarget?,
+                     sparseScope: (url: URL, paths: [String])? = nil,
                      credentials: SvnCredentials?) async throws -> LogPage {
         let latest: Int
         if let cursor = query.beforeRevision {
@@ -114,16 +260,27 @@ extension WorkingCopyEngine {
             let low = max(1, high - (window - 1))
             let slice = LogQuery(path: query.path, limit: window, startingRevision: high, search: query.search)
             let entries: [SVNLogEntry]
-            do {
-                entries = try await client.log(slice, in: copy, earliestRevision: low, target: target, credentials: credentials)
-            } catch let error where error.kind == .pathNotFound && !startsAtBase && target == nil
-                    && query.beforeRevision == nil && query.startingRevision == nil && query.path != .root
-                    && high == latest {
-                let local = try await client.info(at: [query.path], in: copy).first?.revision
-                guard let local, local < high else { throw error }
-                startsAtBase = true
-                high = local
-                continue
+            if let sparseScope {
+                let result = try await sparseLog(
+                    slice, earliestRevision: low, sparseScope: sparseScope,
+                    baseRevision: info.revision, credentials: credentials
+                )
+                entries = result.entries
+                if result.startsAtBase { startsAtBase = true }
+            } else {
+                do {
+                    entries = try await client.log(
+                        slice, in: copy, earliestRevision: low, target: target, credentials: credentials
+                    )
+                } catch let error where error.kind == .pathNotFound && !startsAtBase && target == nil
+                        && query.beforeRevision == nil && query.startingRevision == nil
+                        && query.path != .root && high == latest {
+                    let local = try await client.info(at: [query.path], in: copy).first?.revision
+                    guard let local, local < high else { throw error }
+                    startsAtBase = true
+                    high = local
+                    continue
+                }
             }
             for entry in entries where Self.matchesFilters(entry, query: query) {
                 matches.append(entry)
