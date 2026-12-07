@@ -261,7 +261,7 @@ struct MainWindow: View {
         ToolbarItemGroup(placement: .primaryAction) {
             if theme.isNative {
                 Button { model.selected?.update() } label: {
-                    let count = model.selected?.incoming?.count ?? 0
+                    let count = WorkspaceCopy.incomingCount(model.selected?.incoming)
                     Label {
                         HStack(spacing: DesignMetrics.tight) {
                             Text(WorkspaceCopy.update)
@@ -273,7 +273,7 @@ struct MainWindow: View {
                         Image(systemName: "arrow.down")
                     }
                     .labelStyle(.titleAndIcon)
-                    .accessibilityLabel(count > 0 ? "更新，\(DesignFormat.count(count)) 个传入更改" : WorkspaceCopy.update)
+                    .accessibilityLabel(WorkspaceCopy.incomingSummary(model.selected?.incoming).map { "更新，" + $0 } ?? WorkspaceCopy.update)
                 }
                 .disabled(model.selected?.canUpdate != true)
                 .help(WorkspaceCopy.update)
@@ -305,7 +305,7 @@ struct MainWindow: View {
                 .accessibilityIdentifier("toolbar-command-palette")
 
                 Button { model.selected?.update() } label: {
-                    let count = model.selected?.incoming?.count ?? 0
+                    let count = WorkspaceCopy.incomingCount(model.selected?.incoming)
                     HStack(spacing: 5) {
                         Image(systemName: "arrow.down").font(.system(size: 11.5))
                         Text(WorkspaceCopy.update)

@@ -85,21 +85,47 @@ extension WorkingCopyEngine {
         }
     }
 
-    public func update(to revision: RevisionSpec, comparisonDirectory: URL? = nil,
+    /// Pins `revision` to a number and asks the repository which paths an update to it will change.
+    public func planUpdate(to revision: RevisionSpec) async throws -> UpdatePlan {
+        try await lane.withRead {
+            try await self.updatePlan(to: revision, info: try await self.validateRoot())
+        }
+    }
+
+    private func updatePlan(to revision: RevisionSpec, info: SVNInfo) async throws -> UpdatePlan {
+        let credentials = await self.client.session.credential(for: info.repositoryRootURL)
+        var target = revision
+        if revision == .head, let url = info.url,
+           let remote = try? await self.client.repositoryInfo(at: url, directory: self.copy.localPath, credentials: credentials),
+           let number = remote.revision {
+            target = .number(number)
+        }
+        try Task.checkCancellation()
+        let paths = try? await self.client.updateComparisonPaths(to: target, in: self.copy, credentials: credentials)
+        try Task.checkCancellation()
+        var changesNothing = target != .head && paths?.isEmpty == true
+        // The summary lists the root with unchanged properties even when nothing differs, so a status against
+        // `HEAD`, which is never older than the pinned revision, settles whether anything is out of date.
+        if !changesNothing, revision == .head, target != .head, paths == [.root] {
+            changesNothing = (try? await self.incoming(info: info))?.entries.isEmpty == true
+            try Task.checkCancellation()
+        }
+        return .init(revision: target, paths: paths, changesNothing: changesNothing)
+    }
+
+    /// A `plan` read for the same revision replaces the prediction this update would otherwise repeat.
+    public func update(to revision: RevisionSpec, comparisonDirectory: URL? = nil, following plan: UpdatePlan? = nil,
                        events: @escaping @Sendable (TransferEvent) -> Void = { _ in }) async throws -> UpdateResult {
         try await withWrite { info in
             let credentials = await self.client.session.credential(for: info.repositoryRootURL)
             guard let comparisonDirectory else {
-                return try await self.client.update(to: revision, in: self.copy, credentials: credentials, events: events)
+                return try await self.client.update(to: plan?.revision ?? revision, in: self.copy, credentials: credentials,
+                                                    events: events)
             }
-            var target = revision
-            if revision == .head, let url = info.url,
-               let remote = try? await self.client.repositoryInfo(at: url, directory: self.copy.localPath, credentials: credentials),
-               let number = remote.revision {
-                target = .number(number)
-            }
+            let plan = if let plan { plan } else { try await self.updatePlan(to: revision, info: info) }
+            let target = plan.revision
             let capture = WorkingCopyUpdateCapture(directory: comparisonDirectory, root: self.copy.localPath)
-            let candidates = (try? await self.client.updateComparisonPaths(to: target, in: self.copy, credentials: credentials)) ?? []
+            let candidates = plan.paths ?? []
             let before = (try? capture.prepare(paths: candidates)) ?? [:]
             try Task.checkCancellation()
             let result = try await self.client.update(to: target, in: self.copy, credentials: credentials, events: events)

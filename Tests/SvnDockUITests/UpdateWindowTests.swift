@@ -20,7 +20,8 @@ struct UpdateWindowTests {
         #expect(OverviewPane(copy: copy).serverStatus == "未检查")
         await copy.checkServer().value
         #expect(copy.incoming?.count == 3)
-        #expect(OverviewPane(copy: copy).serverStatus.hasPrefix("有 3 个传入更改"))
+        #expect(OverviewPane(copy: copy).serverStatus.hasPrefix("落后 1 个版本，3 个传入更改"))
+        #expect(copy.incoming?.pendingRevisions == 1)
 
         let window = WindowSnapshot(MainWindow(model: app), appearance: appearance)
         defer { window.close() }

@@ -124,6 +124,59 @@ struct SessionSnapshotTests {
         #expect(try String(contentsOf: page, encoding: .utf8) == "local page\n")
     }
 
+    @Test func takesNoSnapshotForAnUpdateThatChangesNothing() async throws {
+        let fixture = try await Sandbox().fixture(.incoming)
+        let app = try await writeFixtureApp([fixture])
+        let copy = try #require(app.selected)
+
+        await copy.update()?.value
+        let first = try #require(app.activity.records.first { $0.action == .update })
+        #expect(app.canRestoreSnapshot(first))
+        let current = try await state(fixture)
+
+        await copy.update()?.value
+        let second = try #require(app.activity.records.first { $0.action == .update })
+        #expect(second.id != first.id)
+        #expect(second.result == .succeeded)
+        #expect(!app.canRestoreSnapshot(second))
+        #expect(app.canRestoreSnapshot(first))
+        #expect(try await state(fixture) == current)
+    }
+
+    @Test func snapshotsAnUpToDateCopyWhoseMissingFilesTheUpdateRestores() async throws {
+        let fixture = try await Sandbox().fixture(.incoming)
+        let app = try await writeFixtureApp([fixture])
+        let copy = try #require(app.selected)
+        await copy.update()?.value
+        let page = fixture.workingCopy.appendingPathComponent("docs/page9.md")
+        try FileManager.default.removeItem(at: page)
+        await copy.refresh()
+
+        await copy.update()?.value
+        let record = try #require(app.activity.records.first { $0.action == .update })
+        #expect(app.canRestoreSnapshot(record))
+        #expect(FileManager.default.fileExists(atPath: page.path))
+    }
+
+    @Test func checksEveryServerAfterLaunchWithoutUpdating() async throws {
+        let sandbox = try Sandbox()
+        async let behind = sandbox.fixture(.incoming)
+        async let other = sandbox.fixture(.missing)
+        let (fixture, current) = try await (behind, other)
+        let app = try await writeFixtureApp([fixture, current])
+        let before = try await state(fixture)
+        #expect(app.workingCopies.allSatisfy { $0.incoming == nil })
+
+        await app.checkServersAfterLaunch()
+        let copy = try #require(app.workingCopies.first)
+        #expect(copy.incoming?.count == 3)
+        #expect((copy.incoming?.pendingRevisions ?? 0) > 0)
+        #expect(app.workingCopies.last?.incoming?.count == 0)
+        #expect(app.workingCopies.last?.incoming?.pendingRevisions == nil)
+        #expect(try await state(fixture) == before)
+        #expect(!app.activity.records.contains { $0.action == .update })
+    }
+
     @Test func refusesToRestoreWhenTheCurrentStateCannotBeSaved() async throws {
         let fixture = try await Sandbox().fixture(.missing)
         let directory = fixture.sandbox.paths.state.appendingPathComponent("Snapshots", isDirectory: true)

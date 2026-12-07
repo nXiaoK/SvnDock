@@ -225,6 +225,19 @@ public final class AppModel {
         for copy in workingCopies { copy.refreshIfStale(at: date) }
     }
 
+    /// Asks every repository whether its working copy is behind, without updating anything.
+    public func checkServersAfterLaunch() async {
+        guard loadState == .ready else { return }
+        await withTaskGroup(of: Void.self) { group in
+            for copy in workingCopies where copy.operation == nil && !copy.isCheckingServer {
+                group.addTask { [slots] in
+                    await slots.run { await copy.checkServer(reportingFailure: false).value }
+                }
+            }
+        }
+        await activity.waitForPersistence()
+    }
+
     public func flushDrafts() async {
         await registryTask?.value
         await preferencesTask.wait()

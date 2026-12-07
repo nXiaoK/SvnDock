@@ -19,6 +19,19 @@ enum WorkspaceCopy {
     static let stopManaging = "停止管理…"
     static let refresh = "刷新"
     static let checkServer = "检查服务器"
+
+    /// The number shown beside an update control: revisions behind, or incoming paths when the log gave no count.
+    static func incomingCount(_ incoming: IncomingStatus?) -> Int {
+        guard let incoming, incoming.count > 0 else { return 0 }
+        return incoming.pendingRevisions ?? incoming.count
+    }
+
+    static func incomingSummary(_ incoming: IncomingStatus?) -> String? {
+        guard let incoming, incoming.count > 0 else { return nil }
+        let changes = "\(DesignFormat.count(incoming.count)) 个传入更改"
+        guard let revisions = incoming.pendingRevisions else { return "有 " + changes }
+        return "落后 \(DesignFormat.count(revisions)) 个版本，" + changes
+    }
     static let update = "更新"
     static let updateRevision = "更新到指定修订…"
     static let updateAll = "全部更新"

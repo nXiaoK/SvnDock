@@ -142,7 +142,7 @@ struct OverviewPane: View {
     var serverStatus: String {
         guard let incoming = copy.incoming else { return "未检查" }
         let time = incoming.checkedAt.formatted(.dateTime.hour().minute())
-        let status = incoming.count > 0 ? "有 \(DesignFormat.count(incoming.count)) 个传入更改" : "已是最新"
+        let status = WorkspaceCopy.incomingSummary(incoming) ?? "已是最新"
         return status + "（" + time + "）"
     }
 

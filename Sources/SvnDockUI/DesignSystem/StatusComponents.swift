@@ -70,7 +70,7 @@ struct StatusBadge: View {
 struct CountPill: View {
     @Environment(\.svndockTheme) private var theme
     enum Kind {
-        case count(Int), conflict(Int), incoming(Int), unread, working
+        case count(Int), conflict(Int), incoming(Int), behind(Int), unread, working
     }
 
     let kind: Kind
@@ -96,6 +96,11 @@ struct CountPill: View {
                      background: theme.isNative ? palette.background : palette.background.opacity(0.16))
             case .incoming(let count):
                 pill(text: DesignFormat.count(count), label: "\(DesignFormat.count(count)) 个传入更改",
+                     icon: "arrow.down",
+                     foreground: theme.kind == .linear || theme.isNative ? theme.accent : .primary,
+                     background: theme.incomingFill)
+            case .behind(let count):
+                pill(text: DesignFormat.count(count), label: "落后 \(DesignFormat.count(count)) 个版本",
                      icon: "arrow.down",
                      foreground: theme.kind == .linear || theme.isNative ? theme.accent : .primary,
                      background: theme.incomingFill)

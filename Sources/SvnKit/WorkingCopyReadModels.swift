@@ -64,7 +64,17 @@ public struct RepositoryPin: Sendable, Equatable {
     }
 }
 
+/// The revision an update will move to and the paths it will change, read before the update starts.
+public struct UpdatePlan: Sendable {
+    public let revision: RevisionSpec
+    /// `nil` when the repository could not report the difference.
+    public let paths: [RelativePath]?
+    /// Whether the repository proved that updating to `revision` changes no versioned item.
+    public let changesNothing: Bool
+}
+
 public struct IncomingSummary: Sendable {
+    public let workingRevision: Int?
     public let repositoryRevision: Int?
     public let entries: [StatusEntry]
 }

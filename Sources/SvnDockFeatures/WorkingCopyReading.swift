@@ -23,8 +23,23 @@ public struct CopyCounts: Equatable, Sendable {
 }
 
 public struct IncomingStatus: Codable, Equatable, Sendable {
+    /// Paths the next update will change.
     public let count: Int
+    /// Revisions the working copy is behind. Absent when nothing is incoming or the log could not be read.
+    public let revisions: Int?
     public let checkedAt: Date
+
+    public init(count: Int, revisions: Int? = nil, checkedAt: Date) {
+        self.count = count
+        self.revisions = revisions
+        self.checkedAt = checkedAt
+    }
+
+    /// Revisions to update through, when the log reported any.
+    public var pendingRevisions: Int? {
+        guard count > 0, let revisions, revisions > 0 else { return nil }
+        return revisions
+    }
 }
 
 struct CopyScan: Codable, Sendable {
@@ -114,8 +129,13 @@ actor EngineReader: CopyReader, ContentReading, Committing, Updating, SparseMana
     }
 
     func readIncoming() async throws -> IncomingStatus {
-        let summary = try await workingCopyEngine().incoming()
-        return IncomingStatus(count: summary.entries.count, checkedAt: .now)
+        let engine = try await workingCopyEngine()
+        let summary = try await engine.incoming()
+        var revisions: Int?
+        if !summary.entries.isEmpty, let base = summary.workingRevision, let newest = summary.repositoryRevision {
+            revisions = try? await engine.countIncomingRevisions(after: base, through: newest)
+        }
+        return IncomingStatus(count: summary.entries.count, revisions: revisions, checkedAt: .now)
     }
 
     func readBase(_ target: CompareTarget, limit: Int?) async throws -> ComparedFile {
@@ -214,10 +234,14 @@ extension EngineReader {
         return try await workingCopyEngine().recoverLineEndings()
     }
 
-    func update(to revision: Int?, comparisonDirectory: URL,
+    func planUpdate(to revision: Int?) async throws -> UpdatePlan {
+        try await workingCopyEngine().planUpdate(to: revision.map(RevisionSpec.number) ?? .head)
+    }
+
+    func update(to revision: Int?, following plan: UpdatePlan?, comparisonDirectory: URL,
                 events: @escaping @Sendable (TransferEvent) -> Void) async throws -> UpdateResult {
         try await workingCopyEngine().update(to: revision.map(RevisionSpec.number) ?? .head,
-                                            comparisonDirectory: comparisonDirectory, events: events)
+                                            comparisonDirectory: comparisonDirectory, following: plan, events: events)
     }
 
     func listRemoteChildren(at subpath: String?) async throws

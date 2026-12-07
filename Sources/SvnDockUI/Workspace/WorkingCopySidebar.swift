@@ -269,7 +269,9 @@ private struct WorkingCopyRow: View {
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: DesignMetrics.tight) {
-                if let incoming = copy.incoming, incoming.count > 0 { CountPill(.incoming(incoming.count)) }
+                if let incoming = copy.incoming, incoming.count > 0 {
+                    CountPill(incoming.pendingRevisions.map(CountPill.Kind.behind) ?? .incoming(incoming.count))
+                }
                 if let count = copy.counts?.conflicts, count > 0 { CountPill(.conflict(count)) }
                 changesPill
             }

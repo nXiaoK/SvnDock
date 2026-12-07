@@ -20,7 +20,8 @@ enum CommitMilestone: String {
 }
 
 protocol Updating: Sendable {
-    func update(to revision: Int?, comparisonDirectory: URL,
+    func planUpdate(to revision: Int?) async throws -> UpdatePlan
+    func update(to revision: Int?, following plan: UpdatePlan?, comparisonDirectory: URL,
                 events: @escaping @Sendable (TransferEvent) -> Void) async throws -> UpdateResult
 }
 

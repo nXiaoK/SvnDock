@@ -208,10 +208,13 @@ public final class WorkingCopyModel: Identifiable {
     }
 
     @discardableResult
-    public func checkServer() -> Task<Void, Never> {
+    public func checkServer() -> Task<Void, Never> { checkServer(reportingFailure: true) }
+
+    /// A check nobody asked for records its failure in the activity list only.
+    func checkServer(reportingFailure: Bool) -> Task<Void, Never> {
         guard isManaged else { return Task {} }
         isCheckingServer = true
-        return incomingTask.start { [weak self] in await self?.readIncoming() }
+        return incomingTask.start { [weak self] in await self?.readIncoming(reportingFailure: reportingFailure) }
     }
 
     func refreshIfStale(at date: Date = .now) {
@@ -584,6 +587,12 @@ public final class WorkingCopyModel: Identifiable {
         return updated
     }
 
+    /// An update brings back missing and incomplete items even when the repository has nothing new.
+    private var restoresLocalItems: Bool {
+        guard let entries = changes.cached?.scan.status.entries else { return true }
+        return entries.contains { $0.status == .missing || $0.status == .incomplete }
+    }
+
     private func performUpdate(to revision: Int?, updater: any Updating) async -> Bool {
         guard let progress = operation else { return false }
         failedUpdate = nil
@@ -596,10 +605,17 @@ public final class WorkingCopyModel: Identifiable {
         let id = UUID()
         let directory = store.updateArchive(id)
         var updated = false
-        await activity.recordWrite(progress, stop: stopWrite) {
+        await activity.recordWrite(progress, snapshot: false, stop: stopWrite) {
+            let plan = await write.transfer(activity: activity) { _ in try? await updater.planUpdate(to: revision) }
+            // An update that changes no file leaves nothing to restore, so it takes no snapshot.
+            if operation?.stage != .stopping, !(plan?.changesNothing ?? false) || restoresLocalItems {
+                await activity.captureSnapshot(progress)
+            }
             let result: Result<UpdateResult, any Error> = await write.transfer(activity: activity) { events in
-                do { return .success(try await updater.update(to: revision, comparisonDirectory: directory, events: events)) }
-                catch { return .failure(error) }
+                do {
+                    return .success(try await updater.update(to: revision, following: plan, comparisonDirectory: directory,
+                                                             events: events))
+                } catch { return .failure(error) }
             }
             let stopped = operation?.stage == .stopping
             write.setStage(.refreshingAfterWrite, activity: activity)
@@ -686,7 +702,7 @@ public final class WorkingCopyModel: Identifiable {
         saveState()
     }
 
-    private func readIncoming() async {
+    private func readIncoming(reportingFailure: Bool) async {
         defer { if !Task.isCancelled { isCheckingServer = false } }
 
         do {
@@ -700,7 +716,7 @@ public final class WorkingCopyModel: Identifiable {
             saveState()
             await waitForSavedState()
         } catch {
-            operationFinished(.checkServer, result: .failure(error))
+            if reportingFailure { operationFinished(.checkServer, result: .failure(error)) }
         }
     }
 

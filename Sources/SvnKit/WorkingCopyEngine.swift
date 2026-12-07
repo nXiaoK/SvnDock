@@ -132,18 +132,19 @@ public actor WorkingCopyEngine {
     }
 
     public func incoming() async throws -> IncomingSummary {
-        try await lane.withRead {
-            let info = try await self.validateRoot()
-            let credentials = await self.client.session.credential(for: info.repositoryRootURL)
-            let status = try await self.client.scanStatus(in: self.copy, options: .init(showRemoteUpdates: true, ignoreExternals: true),
-                                                          credentials: credentials)
-            let entries = status.entries.filter { entry in
-                if entry.repositoryPropertyStatus?.isLocalChange == true { return true }
-                guard let remote = entry.repositoryStatus, remote.isLocalChange else { return false }
-                return remote != .modified || !entry.isDirectory
-            }
-            return .init(repositoryRevision: status.repositoryRevision, entries: entries)
+        try await lane.withRead { try await self.incoming(info: try await self.validateRoot()) }
+    }
+
+    func incoming(info: SVNInfo) async throws -> IncomingSummary {
+        let credentials = await client.session.credential(for: info.repositoryRootURL)
+        let status = try await client.scanStatus(in: copy, options: .init(showRemoteUpdates: true, ignoreExternals: true),
+                                                 credentials: credentials)
+        let entries = status.entries.filter { entry in
+            if entry.repositoryPropertyStatus?.isLocalChange == true { return true }
+            guard let remote = entry.repositoryStatus, remote.isLocalChange else { return false }
+            return remote != .modified || !entry.isDirectory
         }
+        return .init(workingRevision: info.revision, repositoryRevision: status.repositoryRevision, entries: entries)
     }
 
     public func log(_ query: LogQuery, pinnedTo pin: RepositoryPin? = nil) async throws -> LogPage {

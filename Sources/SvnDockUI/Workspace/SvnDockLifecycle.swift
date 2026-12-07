@@ -91,6 +91,8 @@ public final class SvnDockLifecycle: NSObject, NSApplicationDelegate {
             await model.start()
             await model.consumePendingFinderCommands()
             if model.loadState != .ready { self?.startup = nil }
+            // Commands that wait for startup do not wait for the repositories to answer.
+            Task { await model.checkServersAfterLaunch() }
         }
         startup = task
         return task

@@ -128,16 +128,22 @@ struct CopyActivity {
         }
     }
 
-    func recordWrite(_ progress: CopyWriteProgress, stop: @escaping @MainActor () -> Void,
+    /// Pass `snapshot: false` when `perform` decides itself whether to call `captureSnapshot`.
+    func recordWrite(_ progress: CopyWriteProgress, snapshot: Bool = true, stop: @escaping @MainActor () -> Void,
                      perform: @MainActor () async -> (ActivityResult, ActivityWriteDetail?)) async {
         let id = await begin(progress.action, progress.stage, nil, stop)
         advance(id, progress.stage, progress)
         let scoped: nonisolated(nonsending) () async -> (ActivityResult, ActivityWriteDetail?) = {
-            if progress.action.takesSessionSnapshot { await capture(id, progress) }
+            if snapshot, progress.action.takesSessionSnapshot { await capture(id, progress) }
             return await perform()
         }
         let (result, detail) = await SvnActivityScope.$id.withValue(id, operation: scoped)
         await finish(id, result, detail)
+    }
+
+    /// Clones the working copy for the write being recorded.
+    func captureSnapshot(_ progress: CopyWriteProgress) async {
+        if let id = SvnActivityScope.id { await capture(id, progress) }
     }
 
     func setStage(_ stage: ActivityStage) {
