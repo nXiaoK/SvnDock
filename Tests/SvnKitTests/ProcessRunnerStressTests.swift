@@ -32,6 +32,30 @@ final class ProcessRunnerStressTests: XCTestCase {
         }
     }
 
+    func testMoreProcessesThanDispatchWorkerThreadsAllFinish() async throws {
+        let count = 96
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for _ in 0..<count {
+                group.addTask {
+                    let result = try await ProcessRunner().run(ProcessInvocation(
+                        executableURL: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "sleep 1; printf done"]))
+                    guard result.succeeded, result.standardOutputString == "done" else { throw StressFailure.incompleteOutput }
+                }
+            }
+            group.addTask {
+                try await Task.sleep(for: .seconds(30))
+                throw StressFailure.timedOut
+            }
+            do {
+                for _ in 0..<count { try await group.next() }
+                group.cancelAll()
+            } catch {
+                group.cancelAll()
+                throw error
+            }
+        }
+    }
+
     func testStreamingRetainsOnlyRequestedStreamsAndDeliversEveryChunk() async throws {
         for retention in [ProcessOutputRetention.standardError, .none] {
             let counter = StreamCounter()

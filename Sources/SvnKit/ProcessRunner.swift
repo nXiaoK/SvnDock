@@ -193,11 +193,12 @@ public struct ProcessRunner: ProcessRunning, Sendable {
 
         let state = RunningProcessState()
         return try await withTaskCancellationHandler {
-            // Process.waitUntilExit and FileHandle I/O block threads. Keep them
-            // off Swift's cooperative executor so other async work can run even
-            // when several repositories have commands in flight.
+            // Waiting for a child and reading its pipes block threads. Keep them
+            // off Swift's cooperative executor, and off Dispatch's bounded global
+            // pool: once every pool thread waits for a child, the readers those
+            // waits depend on can never start.
             try await withCheckedThrowingContinuation { continuation in
-                DispatchQueue.global(qos: .utility).async {
+                Thread.detachNewThread {
                     continuation.resume(with: Result {
                         try Self.runBlocking(invocation, state: state, onOutput: onOutput)
                     })
@@ -328,14 +329,14 @@ public struct ProcessRunner: ProcessRunning, Sendable {
         let delivery = ProcessOutputDelivery(handler: onOutput)
 
         drains.enter()
-        DispatchQueue.global(qos: .utility).async {
+        Thread.detachNewThread {
             readOutput(from: outputPipe.fileHandleForReading, stream: .standardOutput,
                        limit: invocation.outputByteLimit, retain: invocation.outputRetention.retains(.standardOutput), into: output, delivery: delivery)
             drains.leave()
         }
 
         drains.enter()
-        DispatchQueue.global(qos: .utility).async {
+        Thread.detachNewThread {
             readOutput(from: errorPipe.fileHandleForReading, stream: .standardError,
                        limit: invocation.outputByteLimit, retain: invocation.outputRetention.retains(.standardError), into: errors, delivery: delivery)
             drains.leave()
