@@ -114,7 +114,8 @@ struct CommitExecutionTests {
         copy.changes.setCommitMessage("测试停止事务")
         let commit = try #require(copy.commit())
         defer { copy.stopWrite() }
-        _ = try await firstEvent(in: ready.events)
+        // Reaching the hook is not a timed check. Leave room for a fully loaded parallel round.
+        _ = try await firstEvent(in: ready.events, timeout: .seconds(60))
         #expect(copy.operation?.action == .commit)
         #expect(!copy.changes.acceptsDraftEdits)
         #expect(copy.changes.compare.display?.id == initialDisplay.id)
@@ -223,7 +224,7 @@ struct CommitExecutionTests {
         copy.changes.setCommitMessage(message)
         let commit = try #require(copy.commit())
         defer { copy.stopWrite() }
-        _ = try await firstEvent(in: ready.events)
+        _ = try await firstEvent(in: ready.events, timeout: .seconds(60))
         copy.stopWrite()
         await commit.value
         #expect(copy.lastCommitResult == .uncertain)

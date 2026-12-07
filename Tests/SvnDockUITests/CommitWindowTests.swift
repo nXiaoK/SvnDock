@@ -114,7 +114,7 @@ struct CommitWindowTests {
         #expect(editor.isEditable)
         let write = try #require(copy.commit())
         defer { copy.stopWrite() }
-        _ = try await firstEvent(in: ready.events)
+        _ = try await firstEvent(in: ready.events, timeout: .seconds(60))
         while copy.operation?.stage != .awaitingServer {
             let (updated, announce) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingNewest(1))
             withObservationTracking { _ = copy.operation } onChange: { announce.yield(true) }
