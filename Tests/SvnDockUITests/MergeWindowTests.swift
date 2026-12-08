@@ -249,7 +249,7 @@ struct MergeWindowTests {
         _ = try #require(model.display)
         let write = try #require(copy.saveConflict())
         await write.value
-        try await firstEvent(in: gate.blocked, timeout: .seconds(60))
+        try await firstEvent(in: gate.blocked)
         #expect(model.path == ChangePath("src/RulesAgain.txt"))
         #expect(model.display == nil)
         #expect(model.layoutDisplay != nil)

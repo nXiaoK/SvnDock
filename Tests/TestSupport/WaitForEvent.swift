@@ -3,8 +3,10 @@ public enum EventWaitError: Error {
     case streamEnded
 }
 
+/// Waits for a synchronization point. The timeout only stops a hung test; a fully loaded parallel round
+/// can keep the main actor busy for many seconds, so it is not a timed check.
 public func firstEvent<Value: Sendable>(
-    in stream: AsyncStream<Value>, timeout: Duration = .seconds(10)
+    in stream: AsyncStream<Value>, timeout: Duration = .seconds(60)
 ) async throws -> Value {
     try await withThrowingTaskGroup(of: Value.self) { group in
         group.addTask {

@@ -172,7 +172,7 @@ public final class WindowSnapshot {
         for _ in 0..<60 {
             await layoutForCapture(captured)
             link.isPaused = false
-            try await firstEvent(in: refresh.ticks.stream, timeout: .seconds(60))
+            try await firstEvent(in: refresh.ticks.stream)
             do {
                 let image = try image(of: captured)
                 if captured !== window || Self.coversFrame(image) { return image }
