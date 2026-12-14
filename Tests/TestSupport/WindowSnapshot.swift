@@ -37,6 +37,7 @@ public final class WindowSnapshot {
     public enum CaptureError: Error {
         case missingWindowServerSymbol
         case displayUnavailable
+        case displayRefreshTimedOut(snapshot: String, appearance: String)
         case windowImageUnavailable
         case attachedSheetUnavailable
         case invalidImageSize(width: Int, height: Int)
@@ -148,8 +149,13 @@ public final class WindowSnapshot {
 
     @discardableResult
     public func save(_ name: String, milestone: String = "M1", includingSheet: Bool = false) async throws -> URL {
-        let base = try await captureAfterLayout(window)
-        let fitted = if includingSheet { try await imageIncludingSheet(base) } else { base }
+        let fitted: CGImage
+        do {
+            let base = try await captureAfterLayout(window)
+            fitted = if includingSheet { try await imageIncludingSheet(base) } else { base }
+        } catch EventWaitError.timedOut {
+            throw CaptureError.displayRefreshTimedOut(snapshot: name, appearance: appearance.rawValue)
+        }
         guard let data = NSBitmapImageRep(cgImage: fitted).representation(using: .png, properties: [:]) else {
             throw CaptureError.pngEncodingFailed
         }

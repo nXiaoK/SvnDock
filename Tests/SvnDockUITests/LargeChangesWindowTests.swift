@@ -1,5 +1,4 @@
 import AppKit
-import Observation
 @testable import SvnDockFeatures
 import SvnDockShared
 import SvnKit
@@ -102,11 +101,9 @@ struct LargeChangesWindowTests {
     }
 
     private func filter(_ query: String, in model: ChangesModel) async throws {
-        let changes = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        withObservationTracking { _ = model.outline.id } onChange: { changes.continuation.yield(()) }
         model.setFilter(query)
-        try await firstEvent(in: changes.stream)
-        #expect(model.outline.filter == query)
+        await model.waitForFilter()
+        try #require(model.outline.filter == query)
     }
 }
 

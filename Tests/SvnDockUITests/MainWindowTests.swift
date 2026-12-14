@@ -1,7 +1,6 @@
 import AppKit
 import Foundation
-import Observation
-import SvnDockFeatures
+@testable import SvnDockFeatures
 import SvnDockShared
 @testable import SvnDockUI
 import SwiftUI
@@ -194,10 +193,9 @@ struct MainWindowTests {
     }
 
     private func filter(_ model: ChangesModel, to query: String, in snapshot: WindowSnapshot) async throws {
-        let (events, notify) = AsyncStream<Bool>.makeStream()
-        withObservationTracking { _ = model.outline.id } onChange: { notify.yield(true) }
         model.setFilter(query)
-        _ = try await firstEvent(in: events)
+        await model.waitForFilter()
+        try #require(model.outline.filter == query)
         await snapshot.layout()
     }
 

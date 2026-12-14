@@ -375,6 +375,11 @@ public final class ChangesModel {
         }
     }
 
+    func waitForFilter() async {
+        await filterTask.wait()
+        await projectionTask.wait()
+    }
+
     @discardableResult
     public func setStyle(_ style: ChangeViewStyle) -> Task<Void, Never>? {
         guard style != options.style else { return nil }
