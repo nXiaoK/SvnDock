@@ -1,7 +1,7 @@
 import Foundation
 
 extension WorkingCopyEngine {
-    private struct MixedFileWrite {
+    struct MixedFileWrite {
         let original: ConflictFileObservation
         let bytes: Data
     }
@@ -50,19 +50,20 @@ extension WorkingCopyEngine {
             }
         }
         guard remaining.isEmpty else { throw changed }
-        try await applyMixedResolution(description, file: file, edits: edits, oldProperties: oldProperties)
+        try await applyResolution(description, file: file, edits: edits, oldProperties: oldProperties)
     }
 
-    private func applyMixedResolution(_ description: ConflictDescription, file: MixedFileWrite?,
-                                      edits: [ConflictResolution.Property], oldProperties: [String: Data]) async throws {
+    func applyResolution(_ description: ConflictDescription, file: MixedFileWrite? = nil,
+                         edits: [ConflictResolution.Property], oldProperties: [String: Data]) async throws {
         let path = description.path
-        var appliedEdits: [ConflictResolution.Property] = []
+        var attemptedEdits: [ConflictResolution.Property] = []
         var writtenFile: WorkingFileFingerprint?
         var attemptedMark = false
         do {
             for edit in edits {
+                // A cancelled child can have written the property before exiting.
+                attemptedEdits.append(edit)
                 try await client.setProperty(edit, at: path, in: copy)
-                appliedEdits.append(edit)
             }
             if let file, let original = file.original.bytes {
                 writtenFile = try SafeFileWriter.replace(path, in: copy.localPath, expected: original,
@@ -71,24 +72,32 @@ extension WorkingCopyEngine {
             guard try await readConflictDescription(path) == description else {
                 throw SvnError(kind: .changedOnDisk, paths: [path])
             }
-            // This marks the already prepared working state without choosing a side for any category.
             attemptedMark = true
-            _ = try await client.run(.markResolvedWorking(path: path.value), in: copy, paths: [path])
-            try await verifyResolved(path)
+            if description.kinds == [.property] {
+                try await markResolved(path, accepting: .working)
+            } else {
+                // Mark the prepared working state without choosing a side for any category.
+                _ = try await client.run(.markResolvedWorking(path: path.value), in: copy, paths: [path])
+                try await verifyResolved(path)
+            }
         } catch {
-            if attemptedMark, (try? await verifyResolved(path)) != nil { return }
-            if (try? await readConflictDescription(path)) == description {
+            // Keep the write lease while reconciling even when the caller cancelled the operation.
+            let recovery = Task { [attemptedMark, attemptedEdits, writtenFile] in
+                if attemptedMark, (try? await verifyResolved(path)) != nil { return true }
+                guard (try? await readConflictDescription(path)) == description else { return false }
                 if let file, let original = file.original.bytes, let writtenFile {
                     _ = try? SafeFileWriter.replace(path, in: copy.localPath, expected: file.bytes,
                                                      with: original, fingerprint: writtenFile)
                 }
-                if !appliedEdits.isEmpty, let current = try? await propertyIndex(at: path, base: false) {
-                    for edit in appliedEdits.reversed() where current[edit.name]?.bytes == edit.bytes {
-                        try? await client.setProperty(.init(name: edit.name, bytes: oldProperties[edit.name]),
-                                                      at: path, in: copy)
-                    }
+                for edit in attemptedEdits.reversed() {
+                    guard let current = try? await propertyIndex(at: path, base: false),
+                          current[edit.name]?.bytes == edit.bytes else { continue }
+                    try? await client.setProperty(.init(name: edit.name, bytes: oldProperties[edit.name]),
+                                                  at: path, in: copy)
                 }
+                return false
             }
+            if await recovery.value { return }
             throw error
         }
     }

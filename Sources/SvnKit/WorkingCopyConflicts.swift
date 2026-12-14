@@ -48,8 +48,9 @@ extension WorkingCopyEngine {
         case let .properties(edits):
             guard entry.propertyStatus == .conflicted, entry.status != .conflicted, !entry.isTreeConflicted,
                   !edits.isEmpty else { throw SvnError(kind: .changedOnDisk, paths: [path]) }
-            for edit in edits { try await client.setProperty(edit, at: path, in: copy) }
-            try await markResolved(path, accepting: .working)
+            let description = try await readConflictDescription(path)
+            let working = try await propertyIndex(at: path, base: false).mapValues(\.bytes)
+            try await applyResolution(description, edits: edits, oldProperties: working)
         case let .binary(snapshot, side):
             guard Self.hasOnlyFileConflict(entry), snapshot.description.path == path,
                   snapshot.description.kinds == [.binary] || snapshot.description.kinds == [.text]
@@ -135,10 +136,8 @@ extension WorkingCopyEngine {
               try await readConflictDescription(path) == snapshot.description
         else { throw SvnError(kind: .changedOnDisk, paths: [path]) }
         try await validatePropertyEdits(snapshot, edits: edits, at: path)
-        for edit in edits where snapshot.working[edit.name] != edit.bytes {
-            try await client.setProperty(edit, at: path, in: copy)
-        }
-        try await markResolved(path, accepting: .working)
+        let changes = edits.filter { snapshot.working[$0.name] != $0.bytes }
+        try await applyResolution(snapshot.description, edits: changes, oldProperties: snapshot.working)
     }
 
     func validatePropertyEdits(_ snapshot: PropertyConflictSnapshot, edits: [ConflictResolution.Property],
