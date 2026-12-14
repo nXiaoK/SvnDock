@@ -71,6 +71,7 @@ extension WorkingCopyEngine {
         let state = ClassificationState()
         try state.save(to: stateFile)
         classificationState = state
+        lineEndingPreviews.removeAll()
         observedStatus = nil
     }
 
@@ -209,6 +210,7 @@ extension WorkingCopyEngine {
         }
         if cacheChanged {
             classificationState.entries = classificationState.entries.filter { statuses[$0.key]?.status == .modified }
+            lineEndingPreviews = lineEndingPreviews.filter { statuses[$0.key]?.hasLocalChanges == true }
             classificationState.status = snapshot
             try classificationState.save(to: stateFile)
         }

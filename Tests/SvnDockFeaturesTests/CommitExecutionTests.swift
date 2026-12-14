@@ -19,6 +19,7 @@ struct CommitExecutionTests {
         #expect(copy.changes.selection.isEmpty)
         #expect(copy.changes.checkedCount == 5)
         #expect(copy.changes.counts?.lineEndings == 1_970)
+        await copy.waitForCommitOptions()
         #expect(copy.lineEndingPreview.eligibleCount == 4)
         #expect(copy.changes.keepsRepositoryLineEndings)
         let clock = ContinuousClock()

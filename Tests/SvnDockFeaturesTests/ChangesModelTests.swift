@@ -77,6 +77,8 @@ struct ChangesModelTests {
         await other.history.refresh()?.value
         #expect(!other.history.revisions.isEmpty)
         await other.changes.refresh().value
+        await copy.waitForCommitOptions()
+        await other.waitForCommitOptions()
         let beforeSwitch = await log.commands.count
         for _ in 0..<3 {
             app.select(other.id)

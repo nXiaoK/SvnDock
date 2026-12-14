@@ -23,6 +23,7 @@ struct CommitWindowTests {
             }
             changes.setSelection([])
             changes.setCommitMessage("")
+            await app.selected?.waitForCommitOptions()
             let window = WindowSnapshot(MainWindow(model: app), appearance: appearance)
             defer { window.close() }
             try await window.save("composer-disabled", milestone: "M2")
@@ -100,6 +101,7 @@ struct CommitWindowTests {
         let changes = copy.changes
         let message = "保留仓库换行符，提交服务校验"
         changes.setCommitMessage(message)
+        await copy.waitForCommitOptions()
         #expect(copy.lineEndingPreview.eligibleCount == 3)
         #expect(changes.keepsRepositoryLineEndings)
 

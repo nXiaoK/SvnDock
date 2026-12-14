@@ -37,6 +37,7 @@ public final class AppModel {
     let recoveryTask = LatestTask()
     private let slots = RefreshSlots()
     private let serverCheckSlots = RefreshSlots()
+    private let previewSlots = RefreshSlots()
     private let makeReader: (RegisteredWorkingCopy, ClassificationCache?) -> any CopyReader
     private let localCommitAuthor: String?
     private let preferencesTask = LatestTask()
@@ -137,7 +138,7 @@ public final class AppModel {
 
     func makeCopy(_ copy: RestoredCopy) -> WorkingCopyModel {
         let reader = makeReader(copy.registration, copy.state.snapshot?.classification.cache)
-        let model = WorkingCopyModel(restored: copy, reader: reader, store: store, slots: slots,
+        let model = WorkingCopyModel(restored: copy, reader: reader, store: store, slots: slots, previewSlots: previewSlots,
                                 activity: activity.scope(copyID: copy.registration.id, name: copy.registration.name,
                                                          snapshotter: reader as? any WorkingCopySnapshotting),
                                 localCommitAuthor: localCommitAuthor, includesFinderStatus: badgePublisher != nil)

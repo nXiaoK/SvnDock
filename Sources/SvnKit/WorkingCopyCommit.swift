@@ -13,6 +13,14 @@ struct CommitVerificationPlan: Sendable {
     let author: String?
 }
 
+struct LineEndingPreviewEntry: Sendable {
+    let fingerprint: WorkingFileFingerprint
+    let revision: Int
+    let source: URL
+    let properties: SVNPropertyListEntry?
+    let convertible: Bool
+}
+
 extension WorkingCopyEngine {
     public func commit(_ request: CommitRequest,
                        events: @escaping @Sendable (TransferEvent) -> Void = { _ in }) async -> CommitOutcome {
@@ -41,17 +49,47 @@ extension WorkingCopyEngine {
         guard !paths.isEmpty else { return .init() }
         return try await lane.withRead {
             _ = try await self.validateRoot()
-            var preview = LineEndingPreservationPreview()
-            for path in paths {
+            return try await self.previewWithinLease(paths)
+        }
+    }
+
+    private func previewWithinLease(_ paths: [RelativePath]) async throws -> LineEndingPreservationPreview {
+        var preview = LineEndingPreservationPreview()
+        let resolver = try SVNLocalPathResolver(rootURL: copy.localPath)
+        for batch in Self.targetBatches(paths) {
+            // A mixed-revision checkout can change an individual BASE without changing the root revision.
+            // A local property edit can also change value while still reporting the same modified status.
+            let infos = try await client.info(at: batch, in: copy)
+            let properties = try await lineEndingProperties(batch)
+            for info in infos {
                 try Task.checkCancellation()
-                switch try await self.lineEndingEdit(path) {
-                case .none: break
-                case .skipped: preview.skipped.insert(path)
-                case .eligible: preview.eligible.insert(path)
+                let path = try RelativePath(resolver.relativePath(info.path))
+                guard info.kind == .file, let revision = info.revision, let source = info.url,
+                      let fingerprint = try? SafeFileWriter.observe(path, in: copy.localPath, limit: 0).fingerprint
+                else { continue }
+                let values = properties[path]
+                guard Self.isTextFile(values) else { continue }
+                let convertible: Bool
+                if let cached = lineEndingPreviews[path], cached.fingerprint == fingerprint,
+                   cached.revision == revision, cached.source == source, cached.properties == values {
+                    convertible = cached.convertible
+                } else {
+                    guard let edit = try await lineEndingEdit(path) else { continue }
+                    guard fingerprint == (try? SafeFileWriter.observe(path, in: copy.localPath, limit: 0).fingerprint)
+                    else { continue }
+                    convertible = edit.replacement != nil
+                    lineEndingPreviews[path] = .init(fingerprint: fingerprint, revision: revision, source: source, properties: values,
+                                                     convertible: convertible)
+                }
+                guard convertible else { continue }
+                if values?.value(forProperty: "svn:eol-style") != nil {
+                    preview.skipped.insert(path)
+                } else {
+                    preview.eligible.insert(path)
                 }
             }
-            return preview
         }
+        return preview
     }
 
     private func commitWithinLease(_ request: CommitRequest, root: SVNInfo,
@@ -90,13 +128,32 @@ extension WorkingCopyEngine {
             pending = CommitVerificationPlan(repository: repository, previousHead: head, paths: logPaths,
                                              author: knownUsername ?? fileUsername ?? request.author)
             if request.keepRepositoryLineEndings {
-                for path in selection.paths where selection.entries[path]?.status == .modified
-                    && selection.infos[path]?.kind == .file {
-                    try Task.checkCancellation()
-                    if let entry = try await prepareLineEndingEdit(path, journal: journal) { staged.append(entry) }
+                let files = selection.paths.filter {
+                    selection.entries[$0]?.status == .modified && selection.infos[$0]?.kind == .file
+                }
+                // Previews are advisory. Read current properties, working bytes and BASE in the write lane.
+                for batch in Self.targetBatches(files) {
+                    let properties = try await lineEndingProperties(batch)
+                    for path in batch {
+                        try Task.checkCancellation()
+                        guard Self.canPreserveLineEndings(properties[path]),
+                              let edit = try await lineEndingEdit(path),
+                              let replacement = edit.replacement else { continue }
+                        guard let journal else {
+                            throw SvnError(kind: .other, paths: [path], detail: "line-ending journal directory is required")
+                        }
+                        staged.append(try journal.prepare(path: path, original: edit.original, replacement: replacement))
+                    }
                 }
             }
             _ = try await validateRoot()
+            // An external property edit can leave the SVN status at "modified" throughout preparation.
+            for batch in Self.targetBatches(staged.map(\.path)) {
+                let current = try await lineEndingProperties(batch)
+                for path in batch where !Self.canPreserveLineEndings(current[path]) {
+                    throw SvnError(kind: .changedOnDisk, paths: [path])
+                }
+            }
             if let expected = request.expected {
                 // Network and line-ending preparation may have taken time since the initial scan.
                 let current = try await targetStatus(selection.paths)
@@ -175,24 +232,29 @@ extension WorkingCopyEngine {
         return revision
     }
 
-    private func prepareLineEndingEdit(_ path: RelativePath, journal: LineEndingJournal?) async throws -> LineEndingJournal.Entry? {
-        guard case let .eligible(working, replacement) = try await lineEndingEdit(path) else { return nil }
-        guard let journal else { throw SvnError(kind: .other, paths: [path], detail: "line-ending journal directory is required") }
-        return try journal.prepare(path: path, original: working, replacement: replacement)
+    private func lineEndingProperties(_ paths: [RelativePath]) async throws -> [RelativePath: SVNPropertyListEntry] {
+        let entries = try await client.properties(of: paths, in: copy, names: ["svn:eol-style", "svn:mime-type"])
+        let resolver = try SVNLocalPathResolver(rootURL: copy.localPath)
+        var properties: [RelativePath: SVNPropertyListEntry] = [:]
+        for entry in entries {
+            let path = try RelativePath(resolver.relativePath(entry.path))
+            properties[path] = entry
+        }
+        return properties
     }
 
-    private enum LineEndingEdit: Sendable {
-        case none, skipped, eligible(original: Data, replacement: Data)
+    private static func canPreserveLineEndings(_ properties: SVNPropertyListEntry?) -> Bool {
+        isTextFile(properties) && properties?.value(forProperty: "svn:eol-style") == nil
     }
 
-    private func lineEndingEdit(_ path: RelativePath) async throws -> LineEndingEdit {
-        let properties = try await client.properties(of: [path], in: copy, names: ["svn:eol-style", "svn:mime-type"]).first
-        if let mime = properties?.value(forProperty: "svn:mime-type"), !mime.hasPrefix("text/") { return .none }
-        guard let working = try? SafeFileWriter.read(path, in: copy.localPath) else { return .none }
+    private static func isTextFile(_ properties: SVNPropertyListEntry?) -> Bool {
+        properties?.value(forProperty: "svn:mime-type")?.hasPrefix("text/") ?? true
+    }
+
+    private func lineEndingEdit(_ path: RelativePath) async throws -> (original: Data, replacement: Data?)? {
+        guard let working = try? SafeFileWriter.read(path, in: copy.localPath) else { return nil }
         let base = try await client.baseContent(of: path, in: copy)
-        guard let replacement = LineEndingConversion.preserving(base: base, working: working) else { return .none }
-        if properties?.value(forProperty: "svn:eol-style") != nil { return .skipped }
-        return .eligible(original: working, replacement: replacement)
+        return (working, LineEndingConversion.preserving(base: base, working: working))
     }
 
     private nonisolated func lineEndingJournal(for root: SVNInfo) -> LineEndingJournal? {

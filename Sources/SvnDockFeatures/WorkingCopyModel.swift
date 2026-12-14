@@ -71,6 +71,7 @@ public final class WorkingCopyModel: Identifiable {
     private let saveTask = LatestTask()
     private let draftSaveTask = LatestTask()
     private let previewTask = LatestTask()
+    private let previewSlots: RefreshSlots
     let write = CopyWriteOperation()
     var hunkUndo: UndoToken?
     private var persistedDraft: CommitDraft
@@ -97,7 +98,8 @@ public final class WorkingCopyModel: Identifiable {
     }
 
     init(restored: RestoredCopy, reader: any CopyReader, store: WorkingCopyStateStore, slots: RefreshSlots,
-         activity: CopyActivity, localCommitAuthor: String? = nil, includesFinderStatus: Bool = false) {
+         previewSlots: RefreshSlots, activity: CopyActivity, localCommitAuthor: String? = nil, includesFinderStatus: Bool = false) {
+        self.previewSlots = previewSlots
         id = restored.registration.id
         name = restored.registration.name
         localPath = restored.registration.path
@@ -148,7 +150,6 @@ public final class WorkingCopyModel: Identifiable {
             self?.history.setWorkingRevision(self?.info?.revision)
             self?.refreshLineEndingPreview()
             if case .success = result { await self?.onSnapshot?() }
-            await self?.waitForCommitOptions()
         }
         changes.compare.onFinished = { [weak self] action, path, result in
             self?.operationFinished(action, path: path, result: result)
@@ -682,10 +683,12 @@ public final class WorkingCopyModel: Identifiable {
             preview = .empty
             return
         }
-        previewTask.start { [weak self] in
-            let result = try? await committer.previewLineEndings(paths)
-            guard !Task.isCancelled else { return }
-            self?.preview = result ?? .empty
+        previewTask.start { [weak self, previewSlots] in
+            await previewSlots.run { [weak self] in
+                let result = try? await committer.previewLineEndings(paths)
+                guard !Task.isCancelled else { return }
+                self?.preview = result ?? .empty
+            }
         }
     }
 

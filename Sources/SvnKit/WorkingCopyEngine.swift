@@ -9,6 +9,7 @@ public actor WorkingCopyEngine {
     let stateFile: URL?
     var classificationState: ClassificationState
     var observedStatus: StatusSnapshot?
+    var lineEndingPreviews: [RelativePath: LineEndingPreviewEntry] = [:]
     let journalDirectory: URL?
     var pendingCommits: [UUID: PendingCommit] = [:]
     private var clientGeneration = 0
