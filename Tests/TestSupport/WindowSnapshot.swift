@@ -182,8 +182,8 @@ public final class WindowSnapshot {
             do {
                 let image = try image(of: captured)
                 if captured !== window || Self.coversFrame(image) { return image }
-            } catch CaptureError.invalidImageSize(_, _) {
-                // WindowServer is still showing the backing image from before the resize.
+            } catch CaptureError.invalidImageSize(_, _), CaptureError.windowImageUnavailable {
+                // WindowServer may still have the old backing image or no frame during a transition.
             }
         }
         return try image(of: captured)
