@@ -1,4 +1,5 @@
 import Foundation
+import SvnKit
 
 struct CommitDraft: Codable, Equatable, Sendable {
     var message = ""
@@ -21,11 +22,14 @@ struct CommitDraft: Codable, Equatable, Sendable {
 
 public enum CommitBlock: Equatable, Sendable {
     case nothingChecked, missingMessage, operationRunning, scopeUpdating
+    case missingParent(ChangePath)
 }
 
 struct CommitScope: Equatable, Sendable {
     var paths: Set<ChangePath> = []
     var requiredParents: Set<ChangePath> = []
+    var missingParent: ChangePath?
+    var expected: [ChangePath: CommitChange] = [:]
     var lineEndingCandidates: Set<ChangePath> = []
     var count: Int { paths.count - requiredParents.count }
 }
@@ -34,33 +38,40 @@ struct CommitCandidates: Sendable {
     let actual: Set<ChangePath>
     let noise: Set<ChangePath>
     let conflicts: Set<ChangePath>
-    private let addedDirectories: Set<ChangePath>
-    private let additions: Set<ChangePath>
+    private let changes: [ChangePath: CommitChange]
+    private let hasRequiredParents: Bool
     private let modifiedFiles: Set<ChangePath>
 
-    init(_ sections: [ChangeSection]) {
+    init(_ sections: [ChangeSection], changes: [ChangePath: CommitChange]) {
         let rows = sections.first { $0.kind == .changes }?.rows ?? []
-        let added = rows.filter { $0.status == .added }
+        self.changes = changes
+        hasRequiredParents = rows.contains { $0.isDirectory && changes[$0.path]?.requiresParentSelection == true }
         actual = Set(rows.map(\.path))
         modifiedFiles = Set(rows.lazy.filter { $0.status == .modified && !$0.isDirectory }.map(\.path))
         noise = Set(sections.first { $0.kind == .lineEndings }?.rows.map(\.path) ?? [])
         conflicts = Set(sections.first { $0.kind == .conflicts }?.rows.map(\.path) ?? [])
-        addedDirectories = Set(added.filter(\.isDirectory).map(\.path))
-        additions = Set(added.map(\.path))
     }
 
     func scope(for draft: CommitDraft) -> CommitScope {
         var paths = actual.subtracting(draft.excluded).union(noise.intersection(draft.includedNoise))
         var required: Set<ChangePath> = []
-        for addition in additions.intersection(paths) {
-            var ancestor = addition.parent
-            while let parent = ancestor, addedDirectories.contains(parent) {
-                required.insert(parent)
-                ancestor = parent.parent
+        var missing: Set<ChangePath> = []
+        if hasRequiredParents {
+            for path in paths {
+                var ancestor = path.parent
+                while let parent = ancestor {
+                    if let change = changes[parent], change.requiresParentSelection {
+                        if change.canIncludeImplicitly { required.insert(parent) }
+                        else if !paths.contains(parent) { missing.insert(parent) }
+                    }
+                    ancestor = parent.parent
+                }
             }
         }
         paths.formUnion(required)
-        return CommitScope(paths: paths, requiredParents: required, lineEndingCandidates: modifiedFiles.intersection(paths))
+        let missingParent = missing.min { $0.value.utf8.lexicographicallyPrecedes($1.value.utf8) }
+        return CommitScope(paths: paths, requiredParents: required, missingParent: missingParent,
+                           expected: changes.filter { paths.contains($0.key) }, lineEndingCandidates: modifiedFiles.intersection(paths))
     }
 
     func prune(_ draft: inout CommitDraft) {

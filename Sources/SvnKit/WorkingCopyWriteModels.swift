@@ -1,21 +1,41 @@
 import Darwin
 import Foundation
 
+/// The operation shown for a path when the user reviewed the commit.
+public struct CommitChange: Equatable, Sendable {
+    let status: SVNStatus
+    let kind: SVNNodeKind
+    let isCopied: Bool
+    let propertiesModified: Bool
+
+    public init(_ entry: StatusEntry) {
+        status = entry.status
+        kind = entry.kind
+        isCopied = entry.isCopied
+        propertiesModified = entry.propertyStatus == .modified
+    }
+
+    public var requiresParentSelection: Bool { status == .added || status == .replaced }
+    public var canIncludeImplicitly: Bool { status == .added && !isCopied }
+}
+
 public struct CommitRequest: Sendable {
     public let id: UUID
     public let paths: [RelativePath]
     public let message: String
     public let author: String?
     public let keepRepositoryLineEndings: Bool
+    public let expected: [RelativePath: CommitChange]?
 
     public init(id: UUID = UUID(), paths: [RelativePath], message: String, author: String? = nil,
-                keepRepositoryLineEndings: Bool = false) {
+                keepRepositoryLineEndings: Bool = false, expected: [RelativePath: CommitChange]? = nil) {
         self.id = id
         self.paths = paths
         self.message = message.replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         self.author = author
         self.keepRepositoryLineEndings = keepRepositoryLineEndings
+        self.expected = expected
     }
 }
 

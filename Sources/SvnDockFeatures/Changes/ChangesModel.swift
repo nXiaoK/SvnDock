@@ -32,6 +32,7 @@ public final class ChangesModel {
         if !acceptsDraftEdits { return .operationRunning }
         if isProjectingCommitScope { return .scopeUpdating }
         if checkedCount == 0 { return .nothingChecked }
+        if let parent = outline.commitScope.missingParent { return .missingParent(parent) }
         if draft.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .missingMessage }
         return nil
     }

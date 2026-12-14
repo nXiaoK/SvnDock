@@ -35,6 +35,7 @@ public struct CopyIssue: Identifiable, Sendable {
         case .authentication: .signIn
         case .forbidden: .switchAccount
         case .untrustedCertificate: .certificateHelp
+        case .changedOnDisk where action == .commit: .editAndRetry
         case .network, .timeout, .workingCopyUnavailable, .fileUnavailable, .changedOnDisk: .retry
         case .lineEndingRecovery, .cannotEncodeHunk, .registrationNotWorkingCopy, .checkoutLocation,
              .relocationRepositoryMismatch, .relocationPathMismatch: nil

@@ -76,7 +76,7 @@ extension WorkingCopyEngine {
             validatedCopy.repositoryUUID = root.repositoryUUID
             let planner = try SVNSelectedCommit(executableURL: client.executableURL, runner: client.loggedRunner(workingCopyID: copy.id))
             let selection = try await planner.prepare(targets: request.paths.map(\.value), in: validatedCopy,
-                                                       includingRequiredParents: true)
+                                                       includingRequiredParents: request.expected == nil)
             let head = try await repositoryHead(repository, credentials: credentials)
             let deletedDirectories = Set(selection.paths.filter { path in
                 selection.entries[path]?.status == .deleted && selection.infos[path]?.kind == .directory
@@ -97,6 +97,17 @@ extension WorkingCopyEngine {
                 }
             }
             _ = try await validateRoot()
+            if let expected = request.expected {
+                // Network and line-ending preparation may have taken time since the initial scan.
+                let current = try await targetStatus(selection.paths)
+                guard expected.count == selection.paths.count else { throw SvnError(kind: .changedOnDisk) }
+                for path in selection.paths {
+                    guard let entry = current[path], !Self.isConflicted(entry), !entry.isSwitched,
+                          entry.isFileExternal != true, expected[path] == CommitChange(entry) else {
+                        throw SvnError(kind: .changedOnDisk, paths: [path])
+                    }
+                }
+            }
             try checkBoundary(selection.paths)
             let result = try await client.run(
                 .commit(paths: selection.paths.map(\.value), message: request.message, keepLocks: false, depth: .empty),

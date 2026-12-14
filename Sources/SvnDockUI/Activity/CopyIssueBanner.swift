@@ -125,7 +125,7 @@ enum IssueCopy {
             issue.detail.isEmpty ? "无法完成操作" : issue.detail
         case .workingCopyUnavailable: "工作副本目录不可用"
         case .fileUnavailable: issue.action == .relocate ? "无法读取新仓库地址，请检查地址和路径" : "无法读取所选文件"
-        case .changedOnDisk: "文件或工作副本已在磁盘上更改"
+        case .changedOnDisk: issue.action == .commit ? "变更状态已改变，请重新核对提交范围" : "文件或工作副本已在磁盘上更改"
         case .relocationRepositoryMismatch: "新地址指向另一个 SVN 仓库"
         case .relocationPathMismatch: "新地址指向仓库内的其它目录。请输入仓库根地址或当前检出目录的新地址。"
         case .cannotEncodeHunk: "仓库内容无法用工作文件的编码写入"

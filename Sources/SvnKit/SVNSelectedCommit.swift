@@ -59,7 +59,7 @@ public struct SVNSelectedCommit: Sendable {
             for target in requested {
                 var ancestor = target.parent
                 while let path = ancestor {
-                    if let entry = indexed[path], entry.status == .added || entry.status == .replaced {
+                    if let entry = indexed[path], CommitChange(entry).canIncludeImplicitly {
                         included.insert(path)
                     }
                     ancestor = path.parent
@@ -72,7 +72,7 @@ public struct SVNSelectedCommit: Sendable {
             while let path = ancestor {
                 if externalPaths.contains(path) { throw SVNSelectedCommitError.externalWorkingCopy(target.value) }
                 if switchedPaths.contains(path) { throw SVNSelectedCommitError.switchedTarget(target.value) }
-                if let entry = indexed[path], entry.status == .added || entry.status == .replaced,
+                if let entry = indexed[path], CommitChange(entry).requiresParentSelection,
                    !included.contains(path) { throw SVNSelectedCommitError.missingParent(path.value) }
                 ancestor = path.parent
             }

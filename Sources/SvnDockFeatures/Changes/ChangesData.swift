@@ -256,6 +256,7 @@ struct ChangesData: Sendable {
         self.provisional = provisional
         var bySection: [ChangeSectionKind: [ChangeRow]] = [:]
         var targets: [ChangePath: CompareTarget] = [:]
+        var commitChanges: [ChangePath: CommitChange] = [:]
         var incomplete = false
         for entry in scan.status.entries where entry.isFileExternal != true && entry.status != .external {
             if entry.status == .incomplete { incomplete = true }
@@ -263,6 +264,7 @@ struct ChangesData: Sendable {
                   let row = Self.row(entry, relative, nature: natures[relative]),
                   targets[row.change.path] == nil else { continue }
             targets[row.change.path] = CompareTarget(row: row.change, entry: entry, nature: natures[relative])
+            if !provisional, row.section.allowsCommit { commitChanges[row.change.path] = CommitChange(entry) }
             bySection[row.section, default: []].append(row.change)
         }
         bySection[.missing] = bySection[.missing].map { Self.topmost($0) }
@@ -273,7 +275,7 @@ struct ChangesData: Sendable {
         }
         self.sections = sections
         hasIncompleteUpdate = incomplete
-        commitCandidates = CommitCandidates(provisional ? [] : sections)
+        commitCandidates = CommitCandidates(provisional ? [] : sections, changes: commitChanges)
         paths = Set(sections.flatMap { $0.rows.map(\.path) })
         comparisonTargets = targets
         changedPaths = Array(targets.keys)

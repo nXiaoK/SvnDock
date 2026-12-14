@@ -149,6 +149,7 @@ private extension CommitBlock {
     var title: String {
         switch self {
         case .nothingChecked: "没有勾选任何文件"
+        case .missingParent(let parent): "请先勾选复制或替换的上级目录“\(parent.value)”"
         case .missingMessage: "请填写提交说明"
         case .operationRunning: "正在执行其它操作"
         case .scopeUpdating: "正在更新勾选范围"

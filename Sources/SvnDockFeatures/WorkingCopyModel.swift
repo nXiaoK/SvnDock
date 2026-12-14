@@ -331,13 +331,14 @@ public final class WorkingCopyModel: Identifiable {
     public func commit() -> Task<Void, Never>? {
         guard canCommit, let committer else { return nil }
         let scope = changes.outline.commitScope
-        let paths = scope.paths.subtracting(scope.requiredParents)
-        // The engine also validates these targets and adds any required parents in its write lane.
-        guard let targets = try? paths.map({ try RelativePath($0.value) }), !targets.isEmpty else { return nil }
+        let paths = scope.paths
+        guard let expected = try? Dictionary(uniqueKeysWithValues: scope.expected.map {
+            (try RelativePath($0.key.value), $0.value)
+        }), expected.count == paths.count, !paths.isEmpty else { return nil }
         let message = changes.commitMessage
         let author = info?.repositoryURL?.isFileURL == true ? localCommitAuthor : nil
-        let request = CommitRequest(paths: targets, message: message, author: author,
-                                    keepRepositoryLineEndings: changes.keepsRepositoryLineEndings)
+        let request = CommitRequest(paths: Array(expected.keys), message: message, author: author,
+                                    keepRepositoryLineEndings: changes.keepsRepositoryLineEndings, expected: expected)
         let noise = changes.commitCandidates?.noise.intersection(paths) ?? []
         let intent = CommitIntent(request: request, paths: scope.paths, noise: noise, originalMessage: message,
                                   count: scope.count, base: info?.revision ?? 0)
@@ -509,7 +510,10 @@ public final class WorkingCopyModel: Identifiable {
             case .failed(let error):
                 lastCommitResult = .notCommitted(verified: false)
                 if error is CancellationError || (error as? SvnError)?.kind == .cancelled { return (.cancelled, nil) }
-                if let issue = operationFinished(.commit, result: .failure(error)) { failedCommit = (issue.id, intent) }
+                if let issue = operationFinished(.commit, result: .failure(error)) {
+                    if issue.reason == .changedOnDisk { await changes.refresh().value }
+                    else { failedCommit = (issue.id, intent) }
+                }
                 return (.failed, nil)
             case .uncertain(let error):
                 unconfirmed = intent
