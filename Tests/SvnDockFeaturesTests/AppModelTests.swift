@@ -105,6 +105,36 @@ struct AppModelTests {
         #expect(await WorkingCopyStateStore(paths: sandbox.paths).load(id: id, path: sandbox.root.path)?.snapshot != nil)
     }
 
+    @Test func launchChecksLeaveLocalRefreshAvailableAndSkipCopiesThatBecameBusy() async throws {
+        let sandbox = try Sandbox()
+        let registrations = (0..<4).map { index in
+            RegisteredWorkingCopy(id: UUID(), path: sandbox.root.appendingPathComponent("wc-\(index)").path,
+                                  name: "Copy \(index)", order: index)
+        }
+        try await WorkingCopyRegistry(location: .init(paths: sandbox.paths)).save(registrations)
+        let probe = LaunchCheckProbe(scan: makeScan())
+        let app = AppModel(paths: sandbox.paths) { _, _ in probe }
+        await app.start()
+        let checks = Task { await app.checkServersAfterLaunch() }
+        defer { Task { await probe.release() } }
+        try await firstEvent(in: probe.saturated.stream)
+        let queued = try #require(app.workingCopies.first { !$0.isCheckingServer })
+        let local = queued.changes.refresh(reason: .fileEvents)
+        try await firstEvent(in: probe.localRefresh.stream)
+        await local.value
+        #expect(queued.phase == .idle)
+
+        let gate = AsyncStream<Void>.makeStream()
+        defer { gate.continuation.finish() }
+        let write = try #require(queued.startWrite(.cleanup) { for await _ in gate.stream {} })
+        await probe.release()
+        await checks.value
+        #expect(await probe.checks == 3)
+        #expect(queued.incoming == nil)
+        gate.continuation.finish()
+        await write.value
+    }
+
     @Test func movesFilteredSidebarRowsAndRestoresTheOrder() async throws {
         let sandbox = try Sandbox()
         let entries = (0..<4).map { index in
@@ -174,6 +204,39 @@ private actor ScanProbe: CopyReader {
 
     func open() {
         opened = true
+        for waiter in waiting { waiter.resume() }
+        waiting.removeAll()
+    }
+}
+
+private actor LaunchCheckProbe: CopyReader {
+    let saturated = AsyncStream<Void>.makeStream()
+    let localRefresh = AsyncStream<Void>.makeStream()
+    private let scan: CopyScan
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    private(set) var checks = 0
+
+    init(scan: CopyScan) { self.scan = scan }
+
+    func readStatus(includeIgnored: Bool) async throws -> CopyScan {
+        if waiting.count == 3 { localRefresh.continuation.yield(()) }
+        return scan
+    }
+
+    func classify(_ scan: CopyScan) async throws -> CopyClassification { .init(natures: [:], cache: .init()) }
+
+    func readIncoming() async throws -> IncomingStatus {
+        checks += 1
+        if checks <= 3 {
+            await withCheckedContinuation { continuation in
+                waiting.append(continuation)
+                if waiting.count == 3 { saturated.continuation.yield(()) }
+            }
+        }
+        return .init(count: 0, checkedAt: .now)
+    }
+
+    func release() {
         for waiter in waiting { waiter.resume() }
         waiting.removeAll()
     }

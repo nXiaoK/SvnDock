@@ -36,6 +36,7 @@ public final class AppModel {
     @ObservationIgnored var retryAfterSettings: (@MainActor () -> Task<Void, Never>?)?
     let recoveryTask = LatestTask()
     private let slots = RefreshSlots()
+    private let serverCheckSlots = RefreshSlots()
     private let makeReader: (RegisteredWorkingCopy, ClassificationCache?) -> any CopyReader
     private let localCommitAuthor: String?
     private let preferencesTask = LatestTask()
@@ -230,8 +231,11 @@ public final class AppModel {
         guard loadState == .ready else { return }
         await withTaskGroup(of: Void.self) { group in
             for copy in workingCopies where copy.operation == nil && !copy.isCheckingServer {
-                group.addTask { [slots] in
-                    await slots.run { await copy.checkServer(reportingFailure: false).value }
+                group.addTask { [serverCheckSlots] in
+                    await serverCheckSlots.run {
+                        guard copy.operation == nil, !copy.isCheckingServer else { return }
+                        await copy.checkServer(reportingFailure: false).value
+                    }
                 }
             }
         }
