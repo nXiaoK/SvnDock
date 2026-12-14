@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 extension WorkingCopyEngine {
     public func revisionRange(older: Int, newer: Int) async throws -> RepositoryRevisionRange {
@@ -89,95 +90,32 @@ extension WorkingCopyEngine {
     /// working copies with excluded children beneath `infinity` directories), or `nil`
     /// when the working copy has no sparse restrictions or exclusions.
     func sparseCheckedOutTargets(rootInfo: SVNInfo) async throws -> [String]? {
-        let rootDepth = rootInfo.depth?.lowercased()
-        let rootIsSparse = rootDepth != nil && rootDepth != "infinity"
-        let root = Self.physicalPath(copy.localPath) + "/"
-        let rawRoot = copy.localPath.standardizedFileURL.path + "/"
-
-        func immediateChildren(at subpath: String?) async throws -> (included: [SVNInfo], hasExclusions: Bool) {
-            let infos = try await client.immediateChildrenInfo(in: copy, at: subpath)
-            let prefix = subpath.map { $0 + "/" } ?? ""
-            var included: [SVNInfo] = []
-            var hasExclusions = false
-            for item in infos {
-                let relative = relativePath(of: item.path, root: root, rawRoot: rawRoot)
-                guard !relative.isEmpty, relative != ".", relative != subpath else { continue }
-                if !prefix.isEmpty {
-                    guard relative.hasPrefix(prefix) else { continue }
-                    let remainder = relative.dropFirst(prefix.count)
-                    guard !remainder.isEmpty, !remainder.contains("/") else { continue }
-                } else if relative.contains("/") {
-                    continue
-                }
-                if item.depth?.lowercased() == "exclude" {
-                    hasExclusions = true
-                    continue
-                }
-                if item.schedule?.lowercased() == "add" { continue }
-                included.append(item)
+        let resolver = try SVNLocalPathResolver(rootURL: copy.localPath)
+        let exceptions = try await client.sparseDepths(in: copy)
+        var partial: Set<RelativePath> = []
+        if let depth = rootInfo.depth, depth != "infinity" { partial.insert(.root) }
+        for item in exceptions where item.schedule != "add" {
+            let path = try RelativePath(resolver.relativePath(item.path))
+            // An infinity directory can still contain sparse descendants at any depth.
+            var ancestor = item.depth == "exclude" ? path.parent : path
+            while let current = ancestor, partial.insert(current).inserted {
+                ancestor = current.parent
             }
-            return (included, hasExclusions)
         }
+        guard !partial.isEmpty else { return nil }
 
-        let rootChildren = try await immediateChildren(at: nil)
-        let rootHasNonInfinityChild = rootChildren.included.contains {
-            $0.kind == .directory && $0.depth != nil && $0.depth?.lowercased() != "infinity"
-        }
-        if !rootIsSparse, !rootChildren.hasExclusions, !rootHasNonInfinityChild {
-            return nil
-        }
-
+        // One batched query supplies the siblings of every restricted path. Each full
+        // subtree is represented by its root, avoiding per-directory SVN processes.
         var targets: [String] = []
-        var queue: [(path: String?, children: [SVNInfo]?)] = [(nil, rootChildren.included)]
-        var visited: Set<String> = [""]
-        while !queue.isEmpty {
-            let entry = queue.removeFirst()
+        for batch in Self.targetBatches(Array(partial)) {
             try Task.checkCancellation()
-            let children: [SVNInfo]
-            if let preloaded = entry.children {
-                children = preloaded
-            } else {
-                children = try await immediateChildren(at: entry.path).included
-            }
-            for item in children {
-                let relative = relativePath(of: item.path, root: root, rawRoot: rawRoot)
-                let depth = item.depth?.lowercased()
-                if item.kind == .directory {
-                    if let depth, depth != "infinity" {
-                        if visited.insert(relative).inserted {
-                            queue.append((relative, nil))
-                        }
-                    } else {
-                        // Even an `infinity` directory may have direct children marked `exclude`
-                        // or narrower sparse depth after post-checkout exclusion.
-                        let nested = try await immediateChildren(at: relative)
-                        let nestedHasSparseChild = nested.included.contains {
-                            $0.kind == .directory && $0.depth != nil && $0.depth?.lowercased() != "infinity"
-                        }
-                        if nested.hasExclusions || nestedHasSparseChild {
-                            if visited.insert(relative).inserted {
-                                queue.append((relative, nested.included))
-                            }
-                        } else {
-                            targets.append(relative)
-                        }
-                    }
-                } else {
-                    targets.append(relative)
-                }
+            let children = try await client.info(at: batch, in: copy, depth: .immediates)
+            for item in children where item.depth != "exclude" && item.schedule != "add" {
+                let path = try RelativePath(resolver.relativePath(item.path))
+                if !partial.contains(path) { targets.append(path.value) }
             }
         }
         return targets.sorted()
-    }
-
-    private func relativePath(of path: String, root: String, rawRoot: String) -> String {
-        if path.hasPrefix(root) {
-            return String(path.dropFirst(root.count))
-        }
-        if path.hasPrefix(rawRoot) {
-            return String(path.dropFirst(rawRoot.count))
-        }
-        return path
     }
 
     /// Queries `svn log` for multiple sparse relative paths under `sparseScope.url`.
@@ -299,5 +237,55 @@ extension WorkingCopyEngine {
         if let from = query.from, entry.date.map({ $0 >= from }) != true { return false }
         if let before = query.before, entry.date.map({ $0 < before }) != true { return false }
         return true
+    }
+}
+
+private extension SvnClient {
+    func sparseDepths(in copy: WorkingCopy) async throws -> [SVNInfo] {
+        // --show-item depth omits file exclusions. Stream the XML so a full
+        // checkout never retains the metadata of every versioned file.
+        let request = invocation(["info", "--xml", "--incremental", "--depth", "infinity", "--", "."],
+                                 directory: copy.localPath, retaining: .standardError)
+        let scan = OSAllocatedUnfairLock(initialState: SparseDepthScan())
+        let result = try await execute(request, workingCopyID: copy.id) { chunk in
+            guard chunk.stream == .standardOutput else { return }
+            scan.withLock { $0.consume(chunk.data) }
+        }
+        return try result.parse { _ in try scan.withLock { try $0.finish() } }
+    }
+}
+
+private struct SparseDepthScan {
+    private static let endEntry = Data("</entry>".utf8)
+    private static let sparseDepths = ["exclude", "empty", "files", "immediates"].map { Data("<depth>\($0)</depth>".utf8) }
+    private var buffer = Data()
+    private var exceptions: [SVNInfo] = []
+    private var failure: (any Error)?
+
+    mutating func consume(_ bytes: Data) {
+        guard failure == nil else { return }
+        buffer.append(bytes)
+        guard buffer.count >= 64 * 1024,
+              let boundary = buffer.range(of: Self.endEntry, options: .backwards)?.upperBound else { return }
+        do {
+            try scan(buffer.prefix(upTo: boundary))
+            buffer.removeSubrange(..<boundary)
+        } catch {
+            failure = error
+        }
+    }
+
+    mutating func finish() throws -> [SVNInfo] {
+        if let failure { throw failure }
+        try scan(buffer)
+        return exceptions
+    }
+
+    private mutating func scan(_ entries: Data) throws {
+        // The usual case is a batch of entirely full-depth entries. Only parse
+        // batches with an exception, using SVN's XML paths and schedules verbatim.
+        guard Self.sparseDepths.contains(where: { entries.range(of: $0) != nil }) else { return }
+        let infos = try SVNXMLParser.parseInfos(Data("<info>".utf8) + entries + Data("</info>".utf8))
+        exceptions += infos.filter { $0.depth != nil && $0.depth != "infinity" }
     }
 }

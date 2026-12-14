@@ -247,6 +247,49 @@ struct SparseCheckoutTests {
         #expect(!FileManager.default.fileExists(atPath: checkedOutRoot.appendingPathComponent("trunk/sourcecode/AppA").path))
     }
 
+    @Test func fullCheckoutHistoryOmitsDeeplyExcludedDirectoriesAndFiles() async throws {
+        let fixture = try await Sandbox().fixture(.incoming)
+        let sandbox = fixture.sandbox
+        let other = fixture.root.appendingPathComponent("other")
+        let module = "trunk/示例 & module"
+        let folder = module + "/optional"
+        let excluded = folder + "/item.txt"
+        let excludedFile = module + "/standalone.txt"
+        let included = module + "/included.txt"
+        try FileManager.default.createDirectory(at: other.appendingPathComponent(folder), withIntermediateDirectories: true)
+        for file in [excluded, excludedFile, included] {
+            try Data("first\n".utf8).write(to: other.appendingPathComponent(file))
+        }
+        // Push the excluded entries beyond the first XML buffer without adding log targets per file.
+        let fullTree = other.appendingPathComponent("trunk/full")
+        try FileManager.default.createDirectory(at: fullTree, withIntermediateDirectories: false)
+        for index in 0..<120 {
+            try Data("unchanged\n".utf8).write(to: fullTree.appendingPathComponent("item-\(index).txt"))
+        }
+        _ = try await sandbox.svn(["add", "--", "trunk"], in: other)
+        _ = try await sandbox.svn(["commit", "-m", "Create nested directories", "--", "trunk"], in: other)
+        let log = DefaultSvnLog(directory: sandbox.paths.logs)
+        let client = try makeClient(sandbox, log: log)
+        let root = try await WorkingCopyEngine.checkout(
+            .init(repository: fixture.repository, destination: sandbox.root.appendingPathComponent("full")), client: client
+        )
+        let engine = WorkingCopyEngine(root: root, id: UUID(), client: client)
+        _ = try await engine.updateSparseChildren(include: [], exclude: [folder, excludedFile])
+        for file in [excluded, excludedFile, included] {
+            try Data("second\n".utf8).write(to: other.appendingPathComponent(file))
+            _ = try await sandbox.svn(["commit", "-m", "Nested edit \(file)", "--", file], in: other)
+        }
+
+        let start = await log.entries().count
+        let page = try await engine.log(.init(path: .root, limit: 10))
+        #expect(page.entries.map(\.revision) == [6, 3, 2, 1])
+        let commands = await log.entries().dropFirst(start)
+        #expect(commands.count { $0.command == "info" } <= 3)
+        let filtered = try await engine.log(.init(path: .root, limit: 10, search: "*Nested edit*"))
+        #expect(filtered.entries.map(\.revision) == [6])
+        #expect(try await engine.countIncomingRevisions(after: 3, through: 6) == 1)
+    }
+
     @Test func sparseWorkingCopyHistoryShowsOnlyCheckedOutSubtrees() async throws {
         let fixture = try await Sandbox().fixture(.incoming)
         let client = try makeClient(fixture.sandbox, log: DefaultSvnLog(directory: fixture.sandbox.paths.logs))
