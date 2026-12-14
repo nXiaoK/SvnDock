@@ -65,6 +65,31 @@ struct RegistryTests {
         #expect(try await registry.loadOrImport().isEmpty)
     }
 
+    @Test func rejectsUnreadableRegistriesAtStartupAndBeforeSavingAfterMigration() async throws {
+        let sandbox = try Sandbox()
+        let location = SharedLocation(paths: sandbox.paths)
+        let registry = WorkingCopyRegistry(location: location)
+        let entry = RegisteredWorkingCopy(id: UUID(), path: sandbox.root.path, name: "Fixture", order: 0)
+        try await registry.save([entry])
+        _ = try await registry.loadForStartup(identity: production)
+        let valid = try Data(contentsOf: location.registryFile)
+        var newer = try #require(try JSONSerialization.jsonObject(with: valid) as? [String: Any])
+        newer["schemaVersion"] = 3
+        for data in [Data("malformed".utf8), try JSONSerialization.data(withJSONObject: newer)] {
+            try data.write(to: location.registryFile)
+            for identity in [production, nil] {
+                await #expect(throws: WorkingCopyRegistry.Error.invalidEntries) {
+                    try await registry.loadForStartup(identity: identity)
+                }
+            }
+            #expect(try WorkingCopyRegistry.readPublished(at: location).isEmpty)
+            await #expect(throws: WorkingCopyRegistry.Error.invalidEntries) { try await registry.save([]) }
+            #expect(try Data(contentsOf: location.registryFile) == data)
+        }
+        try valid.write(to: location.registryFile)
+        #expect(try await registry.loadForStartup(identity: production).copies == [entry])
+    }
+
     @Test func productionMergesNewLegacyPathsBeforeArchivingAndKeepsThePreviewEntries() async throws {
         let sandbox = try Sandbox()
         let location = SharedLocation(paths: sandbox.paths)

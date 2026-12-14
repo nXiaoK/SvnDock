@@ -55,6 +55,10 @@ public actor WorkingCopyRegistry {
 
     public func loadOrImport() throws -> [RegisteredWorkingCopy] {
         if let data = try SharedFiles.read(location.registryFile) { return Self.decode(data) }
+        return try importLegacy()
+    }
+
+    private func importLegacy() throws -> [RegisteredWorkingCopy] {
         guard let data = try SharedFiles.read(location.legacyRegistryFile),
               let imported = Self.decodeLegacy(data), Self.valid(imported) else { return [] }
         try save(imported)
@@ -62,13 +66,18 @@ public actor WorkingCopyRegistry {
     }
 
     public func loadForStartup(identity: SvnDockIdentity?) throws -> (copies: [RegisteredWorkingCopy], archive: LegacySharedArchive.Report?) {
-        guard let identity, LegacySharedArchive.isEnabled(for: identity) else { return (try loadOrImport(), nil) }
+        guard let identity, LegacySharedArchive.isEnabled(for: identity) else {
+            let existing = try Self.existingRegistry(SharedFiles.read(location.registryFile))
+            return (try existing ?? importLegacy(), nil)
+        }
         return try LegacySharedArchive(location: location).run(identity: identity) { root, device, data in
             try self.mergeLegacy(data, in: root, device: device)
         }
     }
 
     public func save(_ entries: [RegisteredWorkingCopy]) throws {
+        // A newer version may have replaced the registry since this app started.
+        _ = try Self.existingRegistry(SharedFiles.read(location.registryFile))
         try location.write(Self.encode(entries), to: location.registryFile)
         notifier?.postChange()
     }
@@ -86,9 +95,8 @@ public actor WorkingCopyRegistry {
         let shared = try SharedFiles.openOwnedDirectory("Shared", in: root, owner: owner, device: device)
         defer { if let shared { close(shared) } }
         let published = try shared.flatMap { try SharedFiles.read("registry.json", in: $0, ownedBy: owner) }
-        let existing = published.flatMap(Self.decodeDocument)
+        let existing = try Self.existingRegistry(published)
         guard let data else { return existing ?? [] }
-        guard published == nil || existing != nil else { throw Error.invalidEntries }
         guard let legacy = Self.decodeLegacy(data), legacy.allSatisfy({ Self.valid([$0]) }) else {
             throw Error.invalidLegacyRegistry
         }
@@ -115,6 +123,12 @@ public actor WorkingCopyRegistry {
 
     private static func decode(_ data: Data) -> [RegisteredWorkingCopy] {
         decodeDocument(data) ?? []
+    }
+
+    private static func existingRegistry(_ data: Data?) throws -> [RegisteredWorkingCopy]? {
+        guard let data else { return nil }
+        guard let entries = decodeDocument(data) else { throw Error.invalidEntries }
+        return entries
     }
 
     private static func decodeDocument(_ data: Data) -> [RegisteredWorkingCopy]? {
