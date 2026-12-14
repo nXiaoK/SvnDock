@@ -7,6 +7,40 @@ import TestSupport
 
 @MainActor
 struct UpdateResultsTests {
+    @Test func skippedIncomingEditsStayUncheckedUntilTheNextServerCheck() async throws {
+        let fixture = try await Sandbox().fixture(.incoming)
+        let app = try await writeFixtureApp([fixture])
+        let copy = try #require(app.selected)
+        await copy.update()?.value
+        try #require(copy.latestUpdate?.conflictCount == 1)
+        let other = fixture.root.appendingPathComponent("other")
+        try Data("another edit\n".utf8).write(to: other.appendingPathComponent("docs/page0.md"))
+        _ = try await fixture.sandbox.svn(["commit", "-m", "Change the conflicted file again"], in: other)
+        await copy.update()?.value
+        #expect(copy.latestUpdate?.skippedCount == 1)
+        #expect(copy.incoming == nil)
+        await copy.checkServer().value
+        #expect(copy.incoming?.count == 1)
+    }
+
+    @Test func restoringAnOlderSnapshotInvalidatesPersistedServerStatus() async throws {
+        let fixture = try await Sandbox().fixture(.incoming)
+        _ = try await fixture.svn(["revert", "--", "docs/page0.md"])
+        let app = try await writeFixtureApp([fixture])
+        let copy = try #require(app.selected)
+        await copy.update()?.value
+        try #require(copy.incoming?.count == 0)
+        let record = try #require(app.activity.records.first { $0.action == .update })
+        let restore = try #require(app.restoreSnapshot(record))
+        await restore.value
+        #expect(copy.incoming == nil)
+        let state = await WorkingCopyStateStore(paths: fixture.sandbox.paths).load(id: copy.id, path: copy.localPath)
+        let saved = try #require(state)
+        #expect(saved.incoming == nil)
+        await copy.checkServer().value
+        #expect(copy.incoming?.count == 3)
+    }
+
     @Test func checksIncomingAndReopensTheBeforeAndAfterComparison() async throws {
         let sandbox = try Sandbox()
         let fixture = try await sandbox.fixture(.incoming)

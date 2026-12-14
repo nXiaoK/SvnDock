@@ -204,10 +204,14 @@ public final class WorkingCopyModel: Identifiable {
     }
 
     func didRelocateRepository() {
+        history.repositoryRelocated(reload: selected && mode == .history)
+        invalidateIncoming()
+    }
+
+    private func invalidateIncoming() {
         incomingTask.cancel()
         isCheckingServer = false
         incoming = nil
-        history.repositoryRelocated(reload: selected && mode == .history)
         saveState()
     }
 
@@ -218,7 +222,12 @@ public final class WorkingCopyModel: Identifiable {
     func checkServer(reportingFailure: Bool) -> Task<Void, Never> {
         guard isManaged else { return Task {} }
         isCheckingServer = true
-        return incomingTask.start { [weak self] in await self?.readIncoming(reportingFailure: reportingFailure) }
+        return incomingTask.start { [weak self] in
+            guard let self else { return }
+            if operation?.action == .update || operation?.action == .restoreSnapshot { await waitForWrite() }
+            guard !Task.isCancelled, isManaged else { return }
+            await readIncoming(reportingFailure: reportingFailure)
+        }
     }
 
     func refreshIfStale(at date: Date = .now) {
@@ -487,6 +496,7 @@ public final class WorkingCopyModel: Identifiable {
     func startWrite(_ action: ActivityAction, total: Int? = nil,
                     run: @escaping @MainActor () async -> Void) -> Task<Void, Never>? {
         guard isManaged, operation == nil else { return nil }
+        if action == .update || action == .restoreSnapshot { invalidateIncoming() }
         previewTask.cancel()
         previewKey = nil
         return write.start(action, total: total, run: run, didFinish: { [weak self] in
@@ -596,12 +606,6 @@ public final class WorkingCopyModel: Identifiable {
     private func performUpdate(to revision: Int?, updater: any Updating) async -> Bool {
         guard let progress = operation else { return false }
         failedUpdate = nil
-        incomingTask.cancel()
-        isCheckingServer = false
-        if incoming != nil {
-            incoming = nil
-            saveState()
-        }
         let id = UUID()
         let directory = store.updateArchive(id)
         var updated = false
@@ -625,11 +629,12 @@ public final class WorkingCopyModel: Identifiable {
             case .success(let result):
                 let report = await store.saveUpdateResult(result, id: id)
                 latestUpdate = report
-                if revision == nil, report.revision != nil, incoming == nil {
+                updated = !stopped && changes.phase == .idle
+                if updated, revision == nil, report.revision != nil, !changes.hasIncompleteUpdate,
+                   !report.groups.contains(where: { [.skipped, .obstructed, .conflicted].contains($0.action) }) {
                     incoming = IncomingStatus(count: 0, checkedAt: .now)
                     saveState()
                 }
-                updated = !stopped && changes.phase == .idle
                 return (.succeeded, .update(report))
             case .failure(let error):
                 await store.discardUpdateArchive(id)
