@@ -213,10 +213,11 @@ private extension UpdateResult {
             if text.hasPrefix("Updated to revision ") || text.hasPrefix("At revision ") {
                 revision = text.dropLast().split(separator: " ").last.flatMap { Int($0) }
             }
-            if text.hasPrefix("Skipped "), let start = text.firstIndex(of: "'"), let end = text.lastIndex(of: "'"),
+            if text.hasPrefix("Skipped ") || text.hasPrefix("Restored "),
+               let start = text.firstIndex(of: "'"), let end = text.lastIndex(of: "'"),
                start < end, let relative = try? resolver?.relativePath(String(text[text.index(after: start)..<end])),
                let path = try? RelativePath(relative) {
-                items.append(.init(path: path, action: .skipped))
+                items.append(.init(path: path, action: text.hasPrefix("Restored ") ? .restored : .skipped))
                 continue
             }
             let columns = Array(line.prefix(5))

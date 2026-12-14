@@ -103,13 +103,19 @@ extension WorkingCopyEngine {
         try Task.checkCancellation()
         let paths = try? await self.client.updateComparisonPaths(to: target, in: self.copy, credentials: credentials)
         try Task.checkCancellation()
-        var changesNothing = target != .head && paths?.isEmpty == true
-        // The summary lists the root with unchanged properties even when nothing differs, so a status against
-        // `HEAD`, which is never older than the pinned revision, settles whether anything is out of date.
-        if !changesNothing, revision == .head, target != .head, paths == [.root] {
-            changesNothing = (try? await self.incoming(info: info))?.entries.isEmpty == true
-            try Task.checkCancellation()
+        // A root-only summary can be spurious. Check HEAD for actual incoming changes in that case.
+        let checkRemote = revision == .head && paths == [.root]
+        guard target != .head, paths?.isEmpty == true || checkRemote else {
+            return .init(revision: target, paths: paths, changesNothing: false)
         }
+        // Even an empty repository diff can restore missing files. Check the current working copy
+        // before skipping its snapshot, reusing the remote status call when one is needed.
+        let status = try? await client.scanStatus(in: copy, options: .init(showRemoteUpdates: checkRemote, ignoreExternals: true),
+                                                  credentials: checkRemote ? credentials : nil)
+        try Task.checkCancellation()
+        let changesNothing = status?.entries.contains {
+            $0.status == .missing || $0.status == .incomplete || $0.hasIncomingChange
+        } == false
         return .init(revision: target, paths: paths, changesNothing: changesNothing)
     }
 

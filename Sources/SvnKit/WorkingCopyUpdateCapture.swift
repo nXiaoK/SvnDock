@@ -21,7 +21,9 @@ struct WorkingCopyUpdateCapture: Sendable {
     func finish(_ result: UpdateResult, before: [RelativePath: UpdatedFileVersion]) -> UpdateResult {
         var comparisons: [RelativePath: UpdatedFileComparison] = [:]
         for item in result.items where comparisons[item.path] == nil {
-            comparisons[item.path] = .init(before: before[item.path] ?? .unavailable, after: capture(item.path))
+            // A restoration can be absent from the repository diff. SVN restores missing nodes only.
+            let prior = before[item.path] ?? (item.action == .restored ? .absent : .unavailable)
+            comparisons[item.path] = .init(before: prior, after: capture(item.path))
         }
         for (path, version) in before where comparisons[path] == nil {
             if case .file(let id, _, _) = version { try? FileManager.default.removeItem(at: directory.appendingPathComponent(id.uuidString)) }

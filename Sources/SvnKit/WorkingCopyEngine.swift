@@ -139,11 +139,7 @@ public actor WorkingCopyEngine {
         let credentials = await client.session.credential(for: info.repositoryRootURL)
         let status = try await client.scanStatus(in: copy, options: .init(showRemoteUpdates: true, ignoreExternals: true),
                                                  credentials: credentials)
-        let entries = status.entries.filter { entry in
-            if entry.repositoryPropertyStatus?.isLocalChange == true { return true }
-            guard let remote = entry.repositoryStatus, remote.isLocalChange else { return false }
-            return remote != .modified || !entry.isDirectory
-        }
+        let entries = status.entries.filter(\.hasIncomingChange)
         return .init(workingRevision: info.revision, repositoryRevision: status.repositoryRevision, entries: entries)
     }
 

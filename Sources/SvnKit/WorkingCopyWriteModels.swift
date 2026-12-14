@@ -51,7 +51,7 @@ public struct LineEndingRecovery: Sendable {
 }
 
 public struct UpdateResult: Sendable {
-    public enum Action: Sendable { case updated, added, deleted, replaced, merged, conflicted, obstructed, skipped }
+    public enum Action: Sendable { case updated, restored, added, deleted, replaced, merged, conflicted, obstructed, skipped }
 
     public struct Item: Sendable {
         public let path: RelativePath

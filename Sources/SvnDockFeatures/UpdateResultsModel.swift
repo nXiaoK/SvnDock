@@ -49,7 +49,7 @@ public struct CopyUpdateReport: Identifiable, Codable, Equatable, Sendable {
             case .conflicted: .conflicted
             case .obstructed: .obstructed
             case .skipped: .skipped
-            case .updated: .updated
+            case .updated, .restored: .updated
             case .merged: .merged
             case .added: .added
             case .deleted: .deleted

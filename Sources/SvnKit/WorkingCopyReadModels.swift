@@ -7,6 +7,12 @@ public typealias RevisionDetail = SVNRevisionDetails
 
 public extension StatusEntry {
     var relativePath: RelativePath? { try? RelativePath(path) }
+
+    internal var hasIncomingChange: Bool {
+        if repositoryPropertyStatus?.isLocalChange == true { return true }
+        guard let remote = repositoryStatus, remote.isLocalChange else { return false }
+        return remote != .modified || !isDirectory
+    }
 }
 
 public struct StatusSnapshot: Sendable, Codable {
@@ -69,7 +75,7 @@ public struct UpdatePlan: Sendable {
     public let revision: RevisionSpec
     /// `nil` when the repository could not report the difference.
     public let paths: [RelativePath]?
-    /// Whether the repository proved that updating to `revision` changes no versioned item.
+    /// The pinned diff and current working copy status show no items to change or restore.
     public let changesNothing: Bool
 }
 

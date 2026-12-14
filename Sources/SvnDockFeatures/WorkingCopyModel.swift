@@ -587,12 +587,6 @@ public final class WorkingCopyModel: Identifiable {
         return updated
     }
 
-    /// An update brings back missing and incomplete items even when the repository has nothing new.
-    private var restoresLocalItems: Bool {
-        guard let entries = changes.cached?.scan.status.entries else { return true }
-        return entries.contains { $0.status == .missing || $0.status == .incomplete }
-    }
-
     private func performUpdate(to revision: Int?, updater: any Updating) async -> Bool {
         guard let progress = operation else { return false }
         failedUpdate = nil
@@ -608,7 +602,7 @@ public final class WorkingCopyModel: Identifiable {
         await activity.recordWrite(progress, snapshot: false, stop: stopWrite) {
             let plan = await write.transfer(activity: activity) { _ in try? await updater.planUpdate(to: revision) }
             // An update that changes no file leaves nothing to restore, so it takes no snapshot.
-            if operation?.stage != .stopping, !(plan?.changesNothing ?? false) || restoresLocalItems {
+            if operation?.stage != .stopping, plan?.changesNothing != true {
                 await activity.captureSnapshot(progress)
             }
             let result: Result<UpdateResult, any Error> = await write.transfer(activity: activity) { events in
