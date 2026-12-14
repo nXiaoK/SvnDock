@@ -146,6 +146,7 @@ struct CommitComposer: View {
             HStack(spacing: DesignMetrics.small) {
                 Spacer(minLength: 0)
                 Text(disabledReason).font(DesignType.secondary).foregroundStyle(.secondary)
+                    .lineLimit(2).truncationMode(.middle).help(disabledReason)
                 if let recovery {
                     Button(recovery.title, action: recovery.perform).buttonStyle(.themedLink)
                         .font(DesignType.secondary).fixedSize()

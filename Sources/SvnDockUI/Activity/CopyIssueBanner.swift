@@ -99,7 +99,7 @@ enum IssueCopy {
         case .conflicted(let count): "需先解决 \(DesignFormat.count(count)) 个冲突"
         case .authentication: "服务器需要登录"
         case .forbidden: "当前账号没有权限"
-        case .changedOnDisk: "磁盘上的文件已更改"
+        case .changedOnDisk: issue.action == .commit ? "请重新核对提交范围" : "磁盘上的文件已更改"
         case .workingCopyFormat: "工作副本格式不兼容"
         case .executableMissing: "未找到 SVN（需 1.10+）"
         case .unsupportedVersion: issue.detail.isEmpty ? "需要 SVN 1.10+" : "SVN \(issue.detail) · 需 1.10+"
