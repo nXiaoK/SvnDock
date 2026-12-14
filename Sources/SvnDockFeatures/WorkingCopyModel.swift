@@ -52,7 +52,7 @@ public final class WorkingCopyModel: Identifiable {
     public var hasUnconfirmedDraft: Bool {
         guard let unconfirmed else { return false }
         return changes.commitMessage == unconfirmed.originalMessage
-            && changes.outline.commitScope.paths == unconfirmed.paths
+            && changes.outline.commitScope.paths == unconfirmed.scope.paths
     }
 
     private let reader: any IncomingReading
@@ -91,10 +91,8 @@ public final class WorkingCopyModel: Identifiable {
 
     private struct CommitIntent: Sendable {
         let request: CommitRequest
-        let paths: Set<ChangePath>
-        let noise: Set<ChangePath>
+        let scope: CommitScope
         let originalMessage: String
-        let count: Int
         let base: Int
     }
 
@@ -130,7 +128,13 @@ public final class WorkingCopyModel: Identifiable {
         self.store = store
         self.activity = activity
         changes.onStateChanged = { [weak self] in self?.saveState() }
-        changes.onDraftChanged = { [weak self] in self?.saveDraftAfterDebounce() }
+        changes.onDraftChanged = { [weak self] in
+            guard let self else { return }
+            if let failedCommit, let issue = issues.first(where: { $0.id == failedCommit.issue }) {
+                dismissIssue(issue)
+            }
+            saveDraftAfterDebounce()
+        }
         changes.onCommitScopeChanged = { [weak self] in self?.refreshLineEndingPreview() }
         changes.onSelectionChanged = { [weak self] in
             self?.dismissOperationDetail()
@@ -224,6 +228,7 @@ public final class WorkingCopyModel: Identifiable {
 
     public func dismissIssue(_ issue: CopyIssue) {
         issues.removeAll { $0.id == issue.id }
+        if failedCommit?.issue == issue.id { failedCommit = nil }
         if failedLocalEdit?.issue == issue.id { failedLocalEdit = nil }
     }
 
@@ -339,9 +344,7 @@ public final class WorkingCopyModel: Identifiable {
         let author = info?.repositoryURL?.isFileURL == true ? localCommitAuthor : nil
         let request = CommitRequest(paths: Array(expected.keys), message: message, author: author,
                                     keepRepositoryLineEndings: changes.keepsRepositoryLineEndings, expected: expected)
-        let noise = changes.commitCandidates?.noise.intersection(paths) ?? []
-        let intent = CommitIntent(request: request, paths: scope.paths, noise: noise, originalMessage: message,
-                                  count: scope.count, base: info?.revision ?? 0)
+        let intent = CommitIntent(request: request, scope: scope, originalMessage: message, base: info?.revision ?? 0)
         return startWrite(.commit, total: scope.paths.count) { await self.performCommit(intent, committer: committer) }
     }
 
@@ -379,7 +382,7 @@ public final class WorkingCopyModel: Identifiable {
             dismissIssue(issue)
             return startWrite(.update) {
                 if await self.performUpdate(to: nil, updater: updater), self.canRetry(intent) {
-                    self.write.prepare(.commit, total: intent.paths.count)
+                    self.write.prepare(.commit, total: intent.scope.paths.count)
                     await self.performCommit(intent, committer: committer)
                 }
             }
@@ -391,7 +394,9 @@ public final class WorkingCopyModel: Identifiable {
     func canResumeIssue(_ issue: CopyIssue) -> Bool {
         guard isManaged, issues.contains(where: { $0.id == issue.id }) else { return false }
         switch issue.action {
-        case .commit: return operation == nil && failedCommit?.issue == issue.id
+        case .commit:
+            guard canCommit, let failedCommit, failedCommit.issue == issue.id else { return false }
+            return matchesDraft(failedCommit.intent)
         case .update: return canUpdate && failedUpdate?.issue == issue.id
         case .compare, .copyPatch: return issue.path != nil
         case .history: return history.canRetryPage
@@ -416,10 +421,7 @@ public final class WorkingCopyModel: Identifiable {
         case .history: return history.retryPage()
         case .blame: return history.blame.retry()
         case .revisionDetail, .revisionRange, .historyComparison, .revisionPatch: return history.detail.retry(issue.action)
-        case .commit:
-            guard let failedCommit, let committer else { return nil }
-            let intent = failedCommit.intent
-            return startWrite(.commit, total: intent.paths.count) { await self.performCommit(intent, committer: committer) }
+        case .commit: return commit()
         case .update:
             return update(to: failedUpdate?.revision)
         case .compare, .copyPatch:
@@ -477,7 +479,7 @@ public final class WorkingCopyModel: Identifiable {
     @discardableResult
     public func recheckCommit() -> Task<Void, Never>? {
         guard let unconfirmed, let committer else { return nil }
-        return startWrite(.commit, total: unconfirmed.paths.count) {
+        return startWrite(.commit, total: unconfirmed.scope.paths.count) {
             await self.confirmCommit(unconfirmed, committer: committer)
         }
     }
@@ -548,7 +550,7 @@ public final class WorkingCopyModel: Identifiable {
 
     private func completeCommit(_ intent: CommitIntent, revision: Int, verified: Bool) async -> CommitSummary {
         if unconfirmed?.request.id == intent.request.id { unconfirmed = nil }
-        let summary = CommitSummary(revision: revision, count: intent.count, verified: verified)
+        let summary = CommitSummary(revision: revision, count: intent.scope.count, verified: verified)
         operationFinished(.commit, result: .success(()))
         changes.recordSuccessfulCommit(intent.request.message, submittedFrom: intent.originalMessage)
         write.setStage(.refreshingAfterWrite, activity: activity)
@@ -640,12 +642,16 @@ public final class WorkingCopyModel: Identifiable {
         return updated
     }
 
+    private func matchesDraft(_ intent: CommitIntent) -> Bool {
+        changes.commitMessage == intent.originalMessage
+            && changes.keepsRepositoryLineEndings == intent.request.keepRepositoryLineEndings
+            && changes.outline.commitScope == intent.scope
+    }
+
     private func canRetry(_ intent: CommitIntent) -> Bool {
         guard let candidates = changes.commitCandidates else { return false }
-        let conflicts = candidates.conflicts.intersection(intent.paths)
-        let ready = intent.paths.subtracting(intent.noise).isSubset(of: candidates.actual)
-            && intent.noise.isSubset(of: candidates.noise.union(candidates.actual))
-        guard conflicts.isEmpty, ready else {
+        let conflicts = candidates.conflicts.intersection(intent.scope.paths)
+        guard conflicts.isEmpty, matchesDraft(intent) else {
             let reason: CopyIssue.Reason = conflicts.isEmpty ? .changedOnDisk : .conflicted(max(conflicts.count, counts?.conflicts ?? 0))
             let path = conflicts.min { $0.value.utf8.lexicographicallyPrecedes($1.value.utf8) }
             issues.insert(CopyIssue(action: .commit, reason: reason, path: path), at: 0)

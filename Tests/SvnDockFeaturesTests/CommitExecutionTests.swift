@@ -198,6 +198,51 @@ struct CommitExecutionTests {
         }
     }
 
+    enum DraftEdit: CaseIterable { case selection, message, lineEndings }
+
+    @Test(arguments: DraftEdit.allCases)
+    func editingTheDraftInvalidatesThePreviousRetry(edit: DraftEdit) async throws {
+        let fixture = try await Sandbox().fixture(.incoming)
+        let first = ChangePath("docs/page0.md")
+        let second = ChangePath("docs/page1.md")
+        try Data("# page 0 (local)\n\nline\n".utf8).write(to: fixture.workingCopy.appendingPathComponent(first.value))
+        let app = try await writeFixtureApp([fixture])
+        let copy = try #require(app.selected)
+        await copy.changes.onlyCommitPaths([first, second])?.value
+        copy.changes.setCommitMessage("Original draft")
+        await copy.commit()?.value
+        let issue = try #require(copy.issues.first { $0.reason == .outOfDate })
+        try #require(copy.canRecover(issue))
+        switch edit {
+        case .selection: await copy.changes.setIncluded(false, for: [second])?.value
+        case .message: copy.changes.setCommitMessage("Revised draft")
+        case .lineEndings: copy.changes.setKeepsRepositoryLineEndings(false)
+        }
+        #expect(!copy.canRecover(issue))
+        #expect(copy.retry(issue) == nil)
+        #expect(copy.resumeIssue(issue) == nil)
+        #expect(copy.canCommit)
+        #expect(!copy.issues.contains { $0.id == issue.id })
+        let head = try await fixture.svn(["info", "--show-item", "revision", "--", fixture.repository.absoluteString])
+        #expect(head.standardOutputString.trimmingCharacters(in: .whitespacesAndNewlines) == "2")
+    }
+
+    @Test func updateAndRetryStopsWhenASelectedPathChangesOperation() async throws {
+        let fixture = try await Sandbox().fixture(.incoming)
+        try Data("# page 0 (local)\n\nline\n".utf8).write(to: fixture.workingCopy.appendingPathComponent("docs/page0.md"))
+        let app = try await writeFixtureApp([fixture])
+        let copy = try #require(app.selected)
+        copy.changes.setCommitMessage("Two local edits")
+        await copy.commit()?.value
+        let issue = try #require(copy.issues.first { $0.reason == .outOfDate })
+        _ = try await fixture.svn(["delete", "--force", "--", "docs/page1.md"])
+        let retry = try #require(copy.retry(issue))
+        await retry.value
+        #expect(copy.issues.first?.reason == .changedOnDisk)
+        #expect(copy.changes.commitMessage == "Two local edits")
+        #expect(app.activity.records.count { $0.action == .commit } == 1)
+    }
+
     @Test func opensLatestHistoryWhenCommitVerificationIsUnavailable() async throws {
         let fixture = try await Sandbox().fixture(.unicode)
         let sandbox = fixture.sandbox

@@ -182,9 +182,12 @@ public final class ChangesModel {
     }
 
     func applyCommitPreferences(_ preferences: CommitPreferences) {
+        let previous = keepsRepositoryLineEndings
         commitPreferences = preferences
         if draft.recentMessages.count > preferences.recentMessageLimit {
             draft.trimRecentMessages(to: preferences.recentMessageLimit)
+            onDraftChanged?()
+        } else if previous != keepsRepositoryLineEndings {
             onDraftChanged?()
         }
     }
