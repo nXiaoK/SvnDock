@@ -565,6 +565,7 @@ public final class WorkingCopyModel: Identifiable {
         changes.recordSuccessfulCommit(intent.request.message, submittedFrom: intent.originalMessage)
         write.setStage(.refreshingAfterWrite, activity: activity)
         await changes.refresh().value
+        history.didCommit(visible: selected && mode == .history)
         onCommitMilestone?(.refreshFinished, .now)
         await flushDraft()
         onCommitMilestone?(.draftSaved, .now)

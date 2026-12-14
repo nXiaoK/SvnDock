@@ -124,6 +124,7 @@ public final class HistoryModel {
     private var nextBeforeRevision: Int?
     private var failedPage: HistoryPageRequest?
     private var didLoad = false
+    private var needsRefresh = false
     private var workingRevision: Int?
     private var countedIncoming: (revision: Int, count: Int)?
     private let restoredCount: Int
@@ -165,8 +166,17 @@ public final class HistoryModel {
     }
 
     func loadIfNeeded() {
-        if !didLoad, failedPage == nil, !isLoading { refresh() }
+        if !didLoad || needsRefresh, failedPage == nil, !isLoading { refresh() }
         updateDetail()
+    }
+
+    func didCommit(visible: Bool) {
+        guard startingRevision == nil, scope?.pin == nil, didLoad || isLoading || failedPage != nil else { return }
+        pageTask.cancel()
+        isLoading = false
+        failedPage = nil
+        needsRefresh = true
+        if visible { refresh() }
     }
 
     func refreshIfLoaded() {
@@ -396,6 +406,7 @@ public final class HistoryModel {
                     revisions.append(contentsOf: page.rows.filter { $0.number < before })
                 } else {
                     revisions = page.rows
+                    needsRefresh = false
                     countedIncoming = base.flatMap { base in page.incomingCount.map { (base, $0) } }
                 }
                 nextBeforeRevision = page.nextBeforeRevision

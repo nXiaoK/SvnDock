@@ -7,6 +7,35 @@ import TestSupport
 
 @MainActor
 struct HistoryListTests {
+    @Test func returningToHistoryAfterCommitRefreshesOnceAndPreservesTheAnchor() async throws {
+        let fixture = try await Sandbox().fixture(.unicode)
+        let app = try await writeFixtureApp([fixture])
+        let copy = try #require(app.selected)
+        let history = copy.history
+        copy.setMode(.history)
+        await history.waitForPage()
+        try #require(history.revisions.map(\.number) == [1])
+        let anchor = HistoryScrollAnchor(item: .revision(1), offset: 7)
+        history.setSelection([1])
+        history.rememberScroll(anchor)
+        copy.setMode(.changes)
+        await copy.changes.onlyCommitPaths([ChangePath("semi;colon.txt")])?.value
+        copy.changes.setCommitMessage("Save a local edit")
+        await copy.commit()?.value
+        try #require(copy.lastCommitResult == .committed(.init(revision: 2, count: 1, verified: false)))
+        #expect(!history.isLoading)
+        #expect(history.revisions.map(\.number) == [1])
+
+        copy.setMode(.history)
+        await history.waitForPage()
+        #expect(history.revisions.map(\.number) == [2, 1])
+        #expect(history.selection == [1])
+        #expect(history.scrollAnchor == anchor)
+        copy.setMode(.changes)
+        copy.setMode(.history)
+        #expect(!history.isLoading)
+    }
+
     @Test func refreshKeepsTheLastLoadedAnchorWhenTheServerAddsRevisions() async throws {
         let fixture = try await Sandbox().fixture(.history, small: true)
         let expected: HistoryFixtureExpected = try fixture.expected()

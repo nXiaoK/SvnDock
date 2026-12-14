@@ -148,6 +148,8 @@ struct CommitExecutionTests {
         await reload.value
         if committed {
             #expect(copy.lastCommitResult == .committed(.init(revision: 2, count: 1, verified: true)))
+            await copy.history.waitForPage()
+            #expect(copy.history.revisions.map(\.number) == [2, 1])
             #expect(copy.changes.commitMessage.isEmpty)
             #expect(try await changedPaths(fixture, revision: 2) == [stoppedPath.value])
         } else {
