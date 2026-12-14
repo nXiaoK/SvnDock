@@ -428,7 +428,7 @@ public final class CompareModel {
             let workingFile = target.hasWorking ? try CompareFileOnDisk(root: root, path: target.row.path) : nil
             let old: FilePair?
             if case let .files(pair) = previous?.payload { old = pair } else { old = nil }
-            let reusesBase = target.hasBase && previous?.target?.hasBase == true
+            let reusesBase = target.hasBase && old?.base != nil
                 && target.baseRevision == previous?.target?.baseRevision && target.baseModified == previous?.target?.baseModified
                 && (old?.base?.bytes != nil || limit != nil)
             let reusesWorking = workingFile != nil && old?.fingerprint == workingFile?.fingerprint

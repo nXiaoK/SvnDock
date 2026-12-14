@@ -8,6 +8,33 @@ import TestSupport
 
 @MainActor
 struct CompareModelTests {
+    @Test func readsBaseWhenTheSelectedPropertyChangeGainsTextEdits() async throws {
+        let fixture = try await Sandbox().fixture(.incoming)
+        let path = ChangePath("docs/page3.md")
+        _ = try await fixture.svn(["propset", "team", "example", "--", path.value])
+        let app = try await writeFixtureApp([fixture])
+        let copy = try #require(app.selected)
+        let compare = copy.changes.compare
+        copy.changes.setSelection([path])
+        await compare.waitForContent()
+        guard case .properties = compare.content else {
+            Issue.record("Expected only a property change before editing the file")
+            return
+        }
+
+        try Data("# page 3\n\nnew line\n".utf8).write(to: fixture.workingCopy.appendingPathComponent(path.value))
+        await copy.refresh()
+        await compare.waitForContent()
+        let display = try #require(compare.display)
+        #expect(display.columns.map(\.side) == [.base, .working])
+        #expect(display.statistics.added == 1)
+        #expect(display.statistics.removed == 1)
+        #expect(copy.canRevertHunk)
+        await copy.refresh()
+        await compare.waitForContent()
+        #expect(compare.display?.id == display.id)
+    }
+
     @Test func comparesFixtureBytesAndReusesThemAcrossOptionsAndRefresh() async throws {
         let sandbox = try Sandbox()
         let fixture = try await sandbox.fixture(.eolNoise, small: true)
